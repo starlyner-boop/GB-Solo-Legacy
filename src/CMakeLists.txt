@@ -49,6 +49,8 @@ add_library(gbrt STATIC
 target_include_directories(gbrt PUBLIC ${GBRT_DIR}/include ${GBRT_DIR}/vendor/imgui)
 target_link_libraries(gbrt PUBLIC SDL2::SDL2)
 target_compile_definitions(gbrt PUBLIC GB_HAS_SDL2 GBRT_ENABLE_NATIVE_PATCHES)
+# Code tiers (runtime, Dear ImGui) : pas d'avertissements dans la sortie du build
+target_compile_options(gbrt PRIVATE -w)
 
 # --- Exécutable -----------------------------------------------------------------
 add_executable(PokemonSolo

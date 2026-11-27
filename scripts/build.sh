@@ -8,20 +8,40 @@
 #   4. compile un exécutable unique (lanceur + Exchange Room + jeux)
 #   5. prépare dist/PokemonSolo/
 #
-# Usage : scripts/build.sh [--clean]
+# Usage : scripts/build.sh [--clean] [--keep]
+#   --clean  repart de zéro
+#   --keep   garde build/ et toolchain/ après la compilation (développement) ;
+#            par défaut ils sont supprimés pour ne garder que dist/
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-if [[ "${1:-}" == "--clean" ]]; then
-    rm -rf build dist/PokemonSolo/PokemonSolo.exe
-fi
+KEEP=0
+for arg in "$@"; do
+    case "$arg" in
+        --clean) rm -rf build dist/PokemonSolo/PokemonSolo.exe ;;
+        --keep) KEEP=1 ;;
+    esac
+done
+START=$SECONDS
+step() { echo ""; echo "[$1/5] $2"; }
+
+cat <<'BANNER'
+Pokémon Solo — compilation
+Chaque jeu est traduit de l'assembleur Game Boy vers du C, puis compilé en
+programme natif. C'est une vraie compilation : le processeur tourne à fond
+pendant 10 à 20 minutes, c'est normal. Le seul accès réseau est le
+téléchargement des outils (llvm-mingw, CMake, Ninja, SDL2) au premier build.
+BANNER
 
 # --- Toolchain ---------------------------------------------------------------
+step 1 "Outils de compilation"
 if [[ ! -f toolchain/env.sh ]] && ! command -v clang++ >/dev/null; then
-    echo "==> Téléchargement des outils portables (toolchain/)"
+    echo "   téléchargement des outils portables dans toolchain/ (~250 Mo)"
     bash scripts/setup_toolchain.sh
+else
+    echo "   déjà présents"
 fi
 if [[ -f toolchain/env.sh ]]; then
     # shellcheck disable=SC1091
@@ -37,14 +57,15 @@ PRET="$ROOT/third_party/pret"
 # --- gb-recompiled + nos modifications --------------------------------------
 PATCH="$ROOT/patches/gb-recompiled.patch"
 # Détection par le contenu (fonctionne aussi hors dépôt git, ex. archive zip).
+step 2 "Recompilateur gbrecomp"
 if ! grep -q "prefixed-symbols" "$GBR/recompiler/src/main.cpp"; then
-    echo "==> Application de patches/gb-recompiled.patch"
+    echo "   application de patches/gb-recompiled.patch"
     (cd "$GBR" && git apply --whitespace=nowarn "$PATCH")
     rm -f "$GBR/build/bin/gbrecomp" "$GBR/build/bin/gbrecomp.exe" # recompiler avec le patch
 fi
-echo "==> Compilation de gbrecomp"
 [[ -f "$GBR/build/build.ninja" ]] || cmake -G Ninja -S "$GBR" -B "$GBR/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-ninja -C "$GBR/build" gbrecomp | tail -1
+ninja -C "$GBR/build" gbrecomp >/dev/null
+echo "   prêt"
 GBRECOMP="$GBR/build/bin/gbrecomp"
 [[ -x "$GBRECOMP.exe" ]] && GBRECOMP="$GBRECOMP.exe"
 
@@ -69,6 +90,7 @@ declare -A DESKFN=([red]=CableClubNPC [blue]=CableClubNPC [yellow]=CableClubNPC
 declare -A INTROFN=([red]=PlayIntro [blue]=PlayIntro [yellow]=PlayIntro
                     [gold]=SplashScreen [silver]=SplashScreen [crystal]=SplashScreen)
 
+step 3 "Identification des ROMs (dossier Roms)"
 STAGE="$ROOT/build/roms"
 mkdir -p "$STAGE"
 declare -A FOUND=() ISVERIFIED=()
@@ -102,6 +124,7 @@ shopt -u nullglob nocaseglob
 [[ ${#FOUND[@]} -gt 0 ]] || { echo "Aucune ROM Pokémon prise en charge dans Roms/"; exit 1; }
 
 # --- Recompilation par jeu --------------------------------------------------
+step 4 "Traduction des jeux en C (environ 1 minute par jeu)"
 GEN="$ROOT/build/gen"
 mkdir -p "$GEN"
 GAMES=()
@@ -109,8 +132,8 @@ for id in red blue yellow gold silver crystal; do
     [[ -n "${FOUND[$id]:-}" ]] || { rm -rf "$GEN/$id"; continue; }
     GAMES+=("$id")
     rom="$STAGE/${FOUND[$id]}"
-    args=(--output-prefix "$id" --prefixed-symbols -j 0)
-    stamp_src="$(sha1sum "$rom" "$GBRECOMP" | cut -d' ' -f1)"
+    args=(--output-prefix "$id" --prefixed-symbols --no-comments -j 0)
+    stamp_src="$(sha1sum "$rom" "$GBRECOMP" | cut -d' ' -f1) ${args[*]}"
 
     if [[ "${ISVERIFIED[$id]}" == 1 ]]; then
         sym="$PRET/${SYMFILE[$id]}"
@@ -141,7 +164,8 @@ EOF
     fi
 
     if [[ "$(cat "$GEN/$id/.stamp" 2>/dev/null)" != "$stamp_src" ]]; then
-        echo "==> Recompilation de $id en C"
+        printf "   %-8s ... " "$id"
+        t0=$SECONDS
         rm -rf "$GEN/$id"
         if ! "$GBRECOMP" "$rom" -o "$GEN/$id" "${args[@]}" > "$ROOT/build/gen-$id.log" 2>&1; then
             grep -v '^\[\(ERROR\|ANALYSIS\)\]' "$ROOT/build/gen-$id.log" | tail -20
@@ -151,18 +175,29 @@ EOF
         # On compile le runtime une seule fois depuis third_party.
         rm -rf "$GEN/$id/runtime" "$GEN/$id/CMakeLists.txt"
         echo "$stamp_src" > "$GEN/$id/.stamp"
+        echo "ok ($((SECONDS - t0)) s)"
     else
-        echo "==> $id inchangé"
+        printf "   %-8s ... déjà traduit
+" "$id"
     fi
 done
 
 # --- Compilation ------------------------------------------------------------
-echo "==> Compilation de l'exécutable"
+step 5 "Compilation du C en programme natif (la partie la plus longue)"
 BUILD="$ROOT/build/cmake"
 GAMES_LIST="$(IFS=';'; echo "${GAMES[*]}")"
 cmake -G Ninja -S "$ROOT/src" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
     -DSOLO_GEN_DIR="$GEN" -DSOLO_GAMES="$GAMES_LIST" -DGBRT_DIR="$GBR/runtime" >/dev/null
-ninja -C "$BUILD"
+# Une seule ligne de progression ; les erreurs éventuelles restent affichées.
+set +e
+NINJA_STATUS="@@ %p (%f/%t) @@ " ninja -C "$BUILD" 2>&1 | awk '
+    /^@@/ { split($0, a, "@@"); printf "   progression : %s   ", a[2]; fflush(); next }
+    /^ninja: (Entering|no work)/ { next }
+    { print }'
+status=${PIPESTATUS[0]}
+set -e
+echo ""
+[[ $status -eq 0 ]] || { echo "La compilation a échoué."; exit 1; }
 
 # --- Distribution locale ----------------------------------------------------
 DIST="$ROOT/dist/PokemonSolo"
@@ -171,5 +206,15 @@ cp "$BUILD/PokemonSolo.exe" "$DIST/" 2>/dev/null || cp "$BUILD/PokemonSolo" "$DI
 if [[ -n "${CMAKE_PREFIX_PATH:-}" && -f "$CMAKE_PREFIX_PATH/bin/SDL2.dll" ]]; then
     cp "$CMAKE_PREFIX_PATH/bin/SDL2.dll" "$DIST/"
 fi
+# --- Nettoyage -----------------------------------------------------------------
+# Le C généré, les fichiers objets et le compilateur pèsent plusieurs Go et ne
+# servent qu'à compiler : seul dist/ est nécessaire pour jouer.
+if [[ $KEEP -eq 0 ]]; then
+    echo ""
+    echo "Nettoyage des fichiers intermédiaires (build/, toolchain/)..."
+    rm -rf "$ROOT/build" "$ROOT/toolchain" "$GBR/build"
+fi
+
 echo ""
-echo "Terminé : $DIST"
+echo "Terminé en $(( (SECONDS - START) / 60 )) min $(( (SECONDS - START) % 60 )) s."
+echo "Jeu prêt : $DIST ($(du -sh "$DIST" | cut -f1))"
