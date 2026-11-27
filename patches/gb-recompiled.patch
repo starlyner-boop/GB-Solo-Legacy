@@ -81,7 +81,7 @@ index cb01b84..f8545a8 100644
              if (!(joyp & 0x10)) res &= dpad;
              if (!(joyp & 0x20)) res &= buttons;
 diff --git a/runtime/src/platform_sdl.cpp b/runtime/src/platform_sdl.cpp
-index 9e4eeb7..a55667a 100644
+index 9e4eeb7..01198df 100644
 --- a/runtime/src/platform_sdl.cpp
 +++ b/runtime/src/platform_sdl.cpp
 @@ -151,6 +151,15 @@ static constexpr int GB_SAVESTATE_SLOT_COUNT = 10;
@@ -259,7 +259,24 @@ index 9e4eeb7..a55667a 100644
  /* ============================================================================
   * Audio - Simple Push Mode with SDL_QueueAudio
   * ========================================================================== */
-@@ -3836,6 +3906,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
+@@ -3414,6 +3484,16 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
+                 return true;
+             }
+ 
++            /* GB Solo Legacy : appuyer sur les deux sticks (L3 + R3) ouvre le menu. */
++            if (pressed && g_controller &&
++                (event->cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK ||
++                 event->cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) &&
++                SDL_GameControllerGetButton(g_controller, SDL_CONTROLLER_BUTTON_LEFTSTICK) &&
++                SDL_GameControllerGetButton(g_controller, SDL_CONTROLLER_BUTTON_RIGHTSTICK)) {
++                g_show_menu = true;
++                return true;
++            }
++
+             for (int action = 0; action < GB_INPUT_ACTION_COUNT; action++) {
+                 for (int slot = 0; slot < 2; slot++) {
+                     if (binding_matches_controller_button(g_controller_bindings[action][slot], event->cbutton.button)) {
+@@ -3836,6 +3916,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
  }
  
  static bool save_savestate_slot(GBContext* ctx, int slot) {
@@ -267,7 +284,7 @@ index 9e4eeb7..a55667a 100644
      if (!ctx) {
          set_savestate_status("Save", slot, false, "No active game context");
          return false;
-@@ -3849,6 +3920,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
+@@ -3849,6 +3930,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
  }
  
  static bool load_savestate_slot(GBContext* ctx, int slot) {
@@ -275,7 +292,7 @@ index 9e4eeb7..a55667a 100644
      if (!ctx) {
          set_savestate_status("Load", slot, false, "No active game context");
          return false;
-@@ -4144,6 +4216,10 @@ GBPlatformExitAction gb_platform_get_exit_action(void) {
+@@ -4144,6 +4226,10 @@ GBPlatformExitAction gb_platform_get_exit_action(void) {
      return GB_PLATFORM_EXIT_QUIT;
  }
  

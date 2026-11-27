@@ -43,7 +43,7 @@ index 9b511e5..e08c864 100644
      // Sweep superseded revision directories — they can only hold stale
      // translations no current binary will ever load.
 diff --git a/crates/recomp/src/play.rs b/crates/recomp/src/play.rs
-index 32db16d..8c83a57 100644
+index 32db16d..abe61bf 100644
 --- a/crates/recomp/src/play.rs
 +++ b/crates/recomp/src/play.rs
 @@ -129,7 +129,16 @@ fn reset_audio_counters(streams: &Arc<Mutex<AudioStreams>>) {
@@ -78,10 +78,12 @@ index 32db16d..8c83a57 100644
          if let Some(g) = self.pad.as_mut() {
              while g.next_event().is_some() {}
              let chosen = g
-@@ -356,6 +373,36 @@ impl PlayApp {
+@@ -356,6 +373,38 @@ impl PlayApp {
                  // too.) A chord like Start+Select is deliberately NOT a
                  // default: those are real in-game buttons.
                  nav.open |= gp.is_pressed(Gb::Mode);
++                // GB Solo Legacy: both stick clicks (L3 + R3) also open the menu.
++                nav.open |= gp.is_pressed(Gb::LeftThumb) && gp.is_pressed(Gb::RightThumb);
 +                turbo_a |= gp.is_pressed(Gb::West);
 +                turbo_b |= gp.is_pressed(Gb::North);
 +                speed_up |= gp.is_pressed(Gb::RightTrigger2);
@@ -115,7 +117,7 @@ index 32db16d..8c83a57 100644
              }
          }
          (keys, nav)
-@@ -461,7 +508,7 @@ impl PlayApp {
+@@ -461,7 +510,7 @@ impl PlayApp {
      /// can't overflow into permanent DEGRADED spam.
      fn handoff_audio(&mut self) {
          let bus = &mut self.machine.bus;
@@ -124,7 +126,7 @@ index 32db16d..8c83a57 100644
              bus.audio_buf.clear();
              bus.psg_tap.clear();
              bus.hle_tap.clear();
-@@ -838,9 +885,11 @@ impl ApplicationHandler for PlayApp {
+@@ -838,9 +887,11 @@ impl ApplicationHandler for PlayApp {
          // consumption, immune to display refresh rate (ProMotion) and window-
          // server throttling. Without a device, wall-clock pace at the hardware
          // frame rate (handled below).
@@ -137,7 +139,7 @@ index 32db16d..8c83a57 100644
                  // Both rings are live (the menu can crossfade between them), so
                  // pace on the emptier one — neither faithful nor enhanced may
                  // be allowed to starve.
-@@ -855,7 +904,17 @@ impl ApplicationHandler for PlayApp {
+@@ -855,7 +906,17 @@ impl ApplicationHandler for PlayApp {
                  break;
              }
              ran += 1;
@@ -156,7 +158,7 @@ index 32db16d..8c83a57 100644
          }
  
          // Once both rings first reach target, the buffer has primed: discard
-@@ -877,7 +936,7 @@ impl ApplicationHandler for PlayApp {
+@@ -877,7 +938,7 @@ impl ApplicationHandler for PlayApp {
              std::thread::sleep(Duration::from_millis(2));
              return;
          }
@@ -165,7 +167,7 @@ index 32db16d..8c83a57 100644
              self.next_frame += Duration::from_nanos(16_742_706); // 59.7275 Hz
              let now = Instant::now();
              if self.next_frame > now {
-@@ -1148,10 +1207,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1148,10 +1209,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
              (key, b.bit())
          })
          .collect();
@@ -181,7 +183,7 @@ index 32db16d..8c83a57 100644
  
      // Screen simulation (see crates/screen): temporal response on the emulated-
      // frame stream, color LUT to the display's colorspace, and a GPU grid pass.
-@@ -1238,6 +1298,9 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1238,6 +1300,9 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
          menu_enabled,
          menu: menu::Menu::new(true, false),
          paused: false,
