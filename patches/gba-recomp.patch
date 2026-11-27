@@ -43,10 +43,129 @@ index 9b511e5..e08c864 100644
      // Sweep superseded revision directories — they can only hold stale
      // translations no current binary will ever load.
 diff --git a/crates/recomp/src/play.rs b/crates/recomp/src/play.rs
-index 32db16d..d91c6d3 100644
+index 32db16d..8c83a57 100644
 --- a/crates/recomp/src/play.rs
 +++ b/crates/recomp/src/play.rs
-@@ -1148,10 +1148,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -129,7 +129,16 @@ fn reset_audio_counters(streams: &Arc<Mutex<AudioStreams>>) {
+ /// in; the window, GPU presenter, and software-blit surface are created in
+ /// [`ApplicationHandler::resumed`] (window creation is only valid once the
+ /// event loop is active).
++/// GB Solo Legacy: speed steps (R2 / L2, Tab / Backquote), as in the GB games.
++const SOLO_SPEEDS: [u32; 5] = [1, 2, 3, 5, 10];
++
+ struct PlayApp {
++    /// GB Solo Legacy: index into SOLO_SPEEDS.
++    solo_speed: usize,
++    /// GB Solo Legacy: previous (speed up, slow down) states for edges.
++    solo_speed_prev: (bool, bool),
++    /// GB Solo Legacy: audio taps are discarded while fast-forwarding.
++    solo_mute: bool,
+     // Core machine + persistence.
+     machine: Machine,
+     sav_path: String,
+@@ -303,6 +312,14 @@ impl PlayApp {
+             cancel: self.held.contains(&KeyCode::Escape),
+             open: self.held.contains(&KeyCode::Escape),
+         };
++        // GB Solo Legacy: auto-fire (keyboard C / V, pad X / Y) and speed steps
++        // (keyboard Tab / Backquote, pad R2 / L2). Auto-fire alternates every
++        // two emulated frames while held.
++        let turbo_on = (self.machine.bus.frames >> 1) & 1 == 0;
++        let mut turbo_a = self.held.contains(&KeyCode::KeyC);
++        let mut turbo_b = self.held.contains(&KeyCode::KeyV);
++        let mut speed_up = self.held.contains(&KeyCode::Tab);
++        let mut speed_down = self.held.contains(&KeyCode::Backquote);
+         if let Some(g) = self.pad.as_mut() {
+             while g.next_event().is_some() {}
+             let chosen = g
+@@ -356,6 +373,36 @@ impl PlayApp {
+                 // too.) A chord like Start+Select is deliberately NOT a
+                 // default: those are real in-game buttons.
+                 nav.open |= gp.is_pressed(Gb::Mode);
++                turbo_a |= gp.is_pressed(Gb::West);
++                turbo_b |= gp.is_pressed(Gb::North);
++                speed_up |= gp.is_pressed(Gb::RightTrigger2);
++                speed_down |= gp.is_pressed(Gb::LeftTrigger2);
++            }
++        }
++        if turbo_on && turbo_a {
++            keys &= !1; // A
++        }
++        if turbo_on && turbo_b {
++            keys &= !2; // B
++        }
++        let (up_prev, down_prev) = self.solo_speed_prev;
++        let before = self.solo_speed;
++        if speed_up && !up_prev && self.solo_speed + 1 < SOLO_SPEEDS.len() {
++            self.solo_speed += 1;
++        }
++        if speed_down && !down_prev && self.solo_speed > 0 {
++            self.solo_speed -= 1;
++        }
++        self.solo_speed_prev = (speed_up, speed_down);
++        if self.solo_speed != before {
++            reset_audio_counters(&self.streams);
++            if let Some(w) = self.window.as_ref() {
++                let x = SOLO_SPEEDS[self.solo_speed];
++                if x == 1 {
++                    w.set_title(&self.title);
++                } else {
++                    w.set_title(&format!("{} \u{2014} >> x{x}", self.title));
++                }
+             }
+         }
+         (keys, nav)
+@@ -461,7 +508,7 @@ impl PlayApp {
+     /// can't overflow into permanent DEGRADED spam.
+     fn handoff_audio(&mut self) {
+         let bus = &mut self.machine.bus;
+-        if self.stream.is_none() {
++        if self.stream.is_none() || self.solo_mute {
+             bus.audio_buf.clear();
+             bus.psg_tap.clear();
+             bus.hle_tap.clear();
+@@ -838,9 +885,11 @@ impl ApplicationHandler for PlayApp {
+         // consumption, immune to display refresh rate (ProMotion) and window-
+         // server throttling. Without a device, wall-clock pace at the hardware
+         // frame rate (handled below).
++        let speed = SOLO_SPEEDS[self.solo_speed];
++        let audio_paced = self.stream.is_some() && speed == 1;
+         let mut ran = 0u32;
+         while ran < 4 {
+-            if self.stream.is_some() {
++            if audio_paced {
+                 // Both rings are live (the menu can crossfade between them), so
+                 // pace on the emptier one — neither faithful nor enhanced may
+                 // be allowed to starve.
+@@ -855,7 +904,17 @@ impl ApplicationHandler for PlayApp {
+                 break;
+             }
+             ran += 1;
+-            self.run_one_frame();
++            if speed == 1 {
++                self.run_one_frame();
++            } else {
++                // Fast-forward: `speed` emulated frames per tick, sound muted.
++                self.solo_mute = true;
++                for _ in 0..speed {
++                    self.run_one_frame();
++                }
++                self.solo_mute = false;
++                reset_audio_counters(&self.streams);
++            }
+         }
+ 
+         // Once both rings first reach target, the buffer has primed: discard
+@@ -877,7 +936,7 @@ impl ApplicationHandler for PlayApp {
+             std::thread::sleep(Duration::from_millis(2));
+             return;
+         }
+-        if self.stream.is_none() {
++        if !audio_paced {
+             self.next_frame += Duration::from_nanos(16_742_706); // 59.7275 Hz
+             let now = Instant::now();
+             if self.next_frame > now {
+@@ -1148,10 +1207,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
              (key, b.bit())
          })
          .collect();
@@ -62,3 +181,13 @@ index 32db16d..d91c6d3 100644
  
      // Screen simulation (see crates/screen): temporal response on the emulated-
      // frame stream, color LUT to the display's colorspace, and a GPU grid pass.
+@@ -1238,6 +1298,9 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+         menu_enabled,
+         menu: menu::Menu::new(true, false),
+         paused: false,
++        solo_speed: 0,
++        solo_speed_prev: (false, false),
++        solo_mute: false,
+         // Starts visible (windowed); the loop reconciles against fullscreen.
+         cursor_visible: true,
+         suppress: 0,
