@@ -103,25 +103,25 @@ static const ImVec4 kExchangeAccent(0.30f, 0.78f, 0.62f, 1.0f);
 
 static SoloGame g_games[] = {
 #ifdef PS_HAS_RED
-    {solo::GAME_RED, "Pokémon Version Rouge", "Game Boy · 1996", kAccent[0], red_main, red__rom_data, &red__rom_size, red__gb_dispatch, red__gb_dispatch_call},
+    {solo::GAME_RED, "Pokémon Red Version", "Game Boy · 1996", kAccent[0], red_main, red__rom_data, &red__rom_size, red__gb_dispatch, red__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_BLUE
-    {solo::GAME_BLUE, "Pokémon Version Bleue", "Game Boy · 1996", kAccent[1], blue_main, blue__rom_data, &blue__rom_size, blue__gb_dispatch, blue__gb_dispatch_call},
+    {solo::GAME_BLUE, "Pokémon Blue Version", "Game Boy · 1996", kAccent[1], blue_main, blue__rom_data, &blue__rom_size, blue__gb_dispatch, blue__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_YELLOW
-    {solo::GAME_YELLOW, "Pokémon Version Jaune", "Game Boy Color · 1998", kAccent[2], yellow_main, yellow__rom_data,
+    {solo::GAME_YELLOW, "Pokémon Yellow Version", "Game Boy Color · 1998", kAccent[2], yellow_main, yellow__rom_data,
      &yellow__rom_size, yellow__gb_dispatch, yellow__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_GOLD
-    {solo::GAME_GOLD, "Pokémon Version Or", "Game Boy Color · 2000", kAccent[3], gold_main, gold__rom_data, &gold__rom_size,
+    {solo::GAME_GOLD, "Pokémon Gold Version", "Game Boy Color · 2000", kAccent[3], gold_main, gold__rom_data, &gold__rom_size,
      gold__gb_dispatch, gold__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_SILVER
-    {solo::GAME_SILVER, "Pokémon Version Argent", "Game Boy Color · 2000", kAccent[4], silver_main, silver__rom_data,
+    {solo::GAME_SILVER, "Pokémon Silver Version", "Game Boy Color · 2000", kAccent[4], silver_main, silver__rom_data,
      &silver__rom_size, silver__gb_dispatch, silver__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_CRYSTAL
-    {solo::GAME_CRYSTAL, "Pokémon Version Cristal", "Game Boy Color · 2001", kAccent[5], crystal_main, crystal__rom_data,
+    {solo::GAME_CRYSTAL, "Pokémon Crystal Version", "Game Boy Color · 2001", kAccent[5], crystal_main, crystal__rom_data,
      &crystal__rom_size, crystal__gb_dispatch, crystal__gb_dispatch_call},
 #endif
 };
@@ -204,7 +204,7 @@ static std::string file_date(const fs::path& path) {
         ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
     time_t t = std::chrono::system_clock::to_time_t(sys);
     char buf[64];
-    strftime(buf, sizeof(buf), "%d/%m/%Y %H:%M", localtime(&t));
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", localtime(&t));
     return buf;
 }
 
@@ -216,19 +216,19 @@ static CardStatus read_card_status(const SoloGame& g, const solo::Store& store) 
     unsigned id = 0;
     if (solo::read_sav(path, &sram) && solo::sram_trainer(g.game, sram.data(), &trainer, &id)) {
         st.has_save = true;
-        st.save_line = "Sauvegarde : " + trainer + " · " + file_date(path);
+        st.save_line = "Save: " + trainer + " · " + file_date(path);
         char buf[32];
-        snprintf(buf, sizeof(buf), "ID dresseur : %05u", id);
+        snprintf(buf, sizeof(buf), "Trainer ID: %05u", id);
         st.id_line = buf;
     } else {
-        st.save_line = "Nouvelle partie";
+        st.save_line = "New game";
     }
     const solo::Record& r = store.rec[g.game];
     if (r.state == solo::REC_TRADED) {
-        st.badge = "Échange prêt : " + solo::decode(r.recv.nick, solo::NAME_LENGTH) + " t'attend !";
+        st.badge = "Trade ready: " + solo::decode(r.recv.nick, solo::NAME_LENGTH) + " is waiting!";
         st.badge_ready = true;
     } else if (r.state == solo::REC_DEPOSITED) {
-        st.badge = "En attente d'échange : " + solo::decode(r.mon.nick, solo::NAME_LENGTH);
+        st.badge = "Waiting for trade: " + solo::decode(r.mon.nick, solo::NAME_LENGTH);
     }
     return st;
 }
@@ -246,11 +246,11 @@ struct GbaGame {
     ImVec4 accent;
 };
 static const GbaGame kGba[] = {
-    {"ruby", "Rubis", "Pokémon · GBA · 2003", ImVec4(0.80f, 0.16f, 0.28f, 1.0f)},
-    {"sapphire", "Saphir", "Pokémon · GBA · 2003", ImVec4(0.18f, 0.38f, 0.82f, 1.0f)},
-    {"emerald", "Émeraude", "Pokémon · GBA · 2005", ImVec4(0.14f, 0.64f, 0.42f, 1.0f)},
-    {"firered", "Rouge Feu", "Pokémon · GBA · 2004", ImVec4(0.92f, 0.42f, 0.14f, 1.0f)},
-    {"leafgreen", "Vert Feuille", "Pokémon · GBA · 2004", ImVec4(0.40f, 0.72f, 0.24f, 1.0f)},
+    {"ruby", "Ruby", "Pokémon · GBA · 2003", ImVec4(0.80f, 0.16f, 0.28f, 1.0f)},
+    {"sapphire", "Sapphire", "Pokémon · GBA · 2003", ImVec4(0.18f, 0.38f, 0.82f, 1.0f)},
+    {"emerald", "Emerald", "Pokémon · GBA · 2005", ImVec4(0.14f, 0.64f, 0.42f, 1.0f)},
+    {"firered", "FireRed", "Pokémon · GBA · 2004", ImVec4(0.92f, 0.42f, 0.14f, 1.0f)},
+    {"leafgreen", "LeafGreen", "Pokémon · GBA · 2004", ImVec4(0.40f, 0.72f, 0.24f, 1.0f)},
 };
 static const int kGbaCount = (int)(sizeof(kGba) / sizeof(kGba[0]));
 
@@ -316,12 +316,12 @@ static CardStatus read_gba_status(int k) {
     unsigned id = 0;
     if (gba_trainer(data, &trainer, &id)) {
         st.has_save = true;
-        st.save_line = "Sauvegarde : " + trainer + " · " + file_date(sav);
+        st.save_line = "Save: " + trainer + " · " + file_date(sav);
         char buf[32];
-        snprintf(buf, sizeof(buf), "ID dresseur : %05u", id);
+        snprintf(buf, sizeof(buf), "Trainer ID: %05u", id);
         st.id_line = buf;
     } else {
-        st.save_line = "Nouvelle partie";
+        st.save_line = "New game";
     }
     return st;
 }
@@ -582,14 +582,14 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                     out.anim = act.anim;
                     running = false;
                 } else {
-                    room.open("Échange enregistré !");
+                    room.open("Trade saved!");
                 }
             }
         } else {
             ImGui::SetWindowFontScale(title_scale);
             ImGui::TextUnformatted("GB Solo Legacy");
             ImGui::SetWindowFontScale(1.0f);
-            ImGui::TextDisabled("Choisis ta version, ou ouvre l'Exchange Room pour échanger des Pokémon entre tes parties.");
+            ImGui::TextDisabled("Pick a game, or open the Exchange Room to trade Pokémon between your save files.");
             ImGui::Spacing();
 
             /* Trois rangées (1re, 2e, 3e génération) + l'Exchange Room à droite. */
@@ -611,9 +611,9 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                     for (const CardStatus& st : status) {
                         if (!st.badge.empty() && !st.badge_ready) waiting++;
                     }
-                    ex.save_line = waiting ? std::to_string(waiting) + " Pokémon en attente" : "Aucun Pokémon en attente";
+                    ex.save_line = waiting ? std::to_string(waiting) + " Pokémon waiting" : "No Pokémon waiting";
                     ex.has_save = waiting > 0;
-                    activated = draw_card(i, "Exchange Room", "Échanges entre parties", kExchangeAccent, selected == i, w, h,
+                    activated = draw_card(i, "Exchange Room", "Trade between saves", kExchangeAccent, selected == i, w, h,
                                           &ex, true);
                 } else if (k >= 0) {
                     activated = draw_card(i, kGba[k].name, kGba[k].subtitle, kGba[k].accent, selected == i, w, h,
@@ -641,7 +641,7 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                 }
                 if (ImGui::IsItemFocused()) selected = i;
             };
-            static const char* kRowNames[3] = {"PREMIÈRE GÉNÉRATION", "DEUXIÈME GÉNÉRATION", "TROISIÈME GÉNÉRATION"};
+            static const char* kRowNames[3] = {"FIRST GENERATION", "SECOND GENERATION", "THIRD GENERATION"};
             for (int gen = 1; gen <= 3; gen++) {
                 const float y = origin.y + (gen - 1) * (label_h + row_h + spacing);
                 ImGui::SetCursorPos(ImVec2(origin.x, y));
@@ -658,7 +658,7 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                 for (size_t c = 0; c < row.size(); c++) card_at(row[c], origin.x + c * (w + spacing), y + label_h, w, row_h);
                 if (row.empty()) {
                     ImGui::SetCursorPos(ImVec2(origin.x, y + label_h + row_h * 0.4f));
-                    ImGui::TextDisabled("Aucune ROM de cette génération dans le dossier Roms.");
+                    ImGui::TextDisabled("No ROM of this generation in the Roms folder.");
                 }
             }
             card_at(exchange_card, origin.x + left_w + spacing, origin.y + label_h, ex_w,
@@ -676,15 +676,15 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
             ImGui::PushStyleColor(ImGuiCol_Button, accent);
             ImGui::PushStyleColor(ImGuiCol_Text, light_accent || is_exchange ? ImVec4(0.08f, 0.08f, 0.10f, 1.0f)
                                                                               : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            std::string play = is_exchange ? std::string("Ouvrir l'Exchange Room")
-                               : sel_gba >= 0 ? std::string("Jouer — Pokémon ") + kGba[sel_gba].name
-                                              : std::string("Jouer — ") + g_games[selected].name;
+            std::string play = is_exchange ? std::string("Open the Exchange Room")
+                               : sel_gba >= 0 ? std::string("Play — Pokémon ") + kGba[sel_gba].name
+                                              : std::string("Play — ") + g_games[selected].name;
             bool go = ImGui::Button(play.c_str(), ImVec2(380.0f, 0.0f));
             ImGui::PopStyleColor(2);
             ImGui::SameLine();
-            if (ImGui::Button("Quitter", ImVec2(140.0f, 0.0f))) running = false;
+            if (ImGui::Button("Quit", ImVec2(140.0f, 0.0f))) running = false;
             ImGui::SameLine();
-            ImGui::TextDisabled("Entrée : valider  ·  Échap : quitter");
+            ImGui::TextDisabled("Enter: select  ·  Esc: quit");
 
             if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) go = true;
             if (go) {
@@ -853,7 +853,7 @@ int main(int argc, char* argv[]) {
                 play_trade_animation(res.index, res.anim, argv[0]);
                 screen = SCREEN_EXCHANGE;
                 last = g_game_count; /* carte Exchange Room */
-                exchange_message = "Échange terminé ! Parle au PNJ « Cable Club » de chaque partie pour récupérer ton Pokémon.";
+                exchange_message = "Trade complete! Talk to the trade receptionist in each game to collect your Pokémon.";
                 continue;
             }
             if (res.kind == LauncherResult::PLAY_GBA) {

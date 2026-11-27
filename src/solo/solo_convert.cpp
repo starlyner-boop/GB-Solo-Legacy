@@ -96,12 +96,12 @@ uint8_t mon_dex(const Mon& m, int game, const RomSet& roms) {
 bool can_send(const Mon& m, int src_game, int dst_game, std::string* why) {
     if (game_gen(src_game) != 2 || game_gen(dst_game) != 1) return true;
     if (m.species() == 0 || m.species() > 151) {
-        if (why) *why = "seuls les Pok\xC3\xA9mon n\xC2\xB0" "1 \xC3\xA0 151 peuvent aller en 1re g\xC3\xA9n\xC3\xA9ration";
+        if (why) *why = "only Pok\xC3\xA9mon #1-151 can go to the 1st generation";
         return false;
     }
     for (int i = 0; i < 4; i++) {
         if (m.data[MON2_MOVES + i] > MAX_GEN1_MOVE) {
-            if (why) *why = "il conna\xC3\xAEt une attaque de 2e g\xC3\xA9n\xC3\xA9ration";
+            if (why) *why = "it knows a 2nd generation move";
             return false;
         }
     }
@@ -124,10 +124,10 @@ bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, M
     if (sg == 1) { /* ---- Gen 1 -> Gen 2 ---- */
         const int r1 = pick_rom(roms, src_game, 1);
         const int r2 = pick_rom(roms, dst_game, 2);
-        if (r1 < 0 || r2 < 0) { if (why) *why = "ROM manquante"; return false; }
+        if (r1 < 0 || r2 < 0) { if (why) *why = "missing ROM"; return false; }
         const uint8_t dex = pokedex_number(r1, roms.rom[r1], roms.size[r1], s[0]);
         uint8_t base[6];
-        if (dex == 0 || !gen2_base(roms, r2, dex, base)) { if (why) *why = "esp\xC3\xA8" "ce inconnue"; return false; }
+        if (dex == 0 || !gen2_base(roms, r2, dex, base)) { if (why) *why = "unknown species"; return false; }
         r.gen = 2;
         d[0] = dex;
         d[1] = catch_rate_to_item(roms, r2, s[7]);
@@ -157,11 +157,11 @@ bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, M
         put16(d + 46, calc_stat(base[5], dv.spc, get16(s + 25), level, false));
     } else {       /* ---- Gen 2 -> Gen 1 ---- */
         const int r1 = pick_rom(roms, dst_game, 1);
-        if (r1 < 0) { if (why) *why = "ROM manquante"; return false; }
+        if (r1 < 0) { if (why) *why = "missing ROM"; return false; }
         const uint8_t dex = s[0];
         const uint8_t internal = internal_index(r1, roms.rom[r1], roms.size[r1], dex);
         uint8_t base[8];
-        if (internal == 0 || !gen1_base(roms, r1, dex, base)) { if (why) *why = "esp\xC3\xA8" "ce inconnue"; return false; }
+        if (internal == 0 || !gen1_base(roms, r1, dex, base)) { if (why) *why = "unknown species"; return false; }
         r.gen = 1;
         const int level = s[31];
         const Dvs dv = read_dvs(s + 21);

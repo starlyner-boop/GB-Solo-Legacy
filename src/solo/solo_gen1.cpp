@@ -30,12 +30,12 @@ const char* game_id(int game) {
 
 const char* game_display_name(int game) {
     switch (game) {
-        case GAME_RED: return "Rouge";
-        case GAME_BLUE: return "Bleue";
-        case GAME_YELLOW: return "Jaune";
-        case GAME_GOLD: return "Or";
-        case GAME_SILVER: return "Argent";
-        case GAME_CRYSTAL: return "Cristal";
+        case GAME_RED: return "Red";
+        case GAME_BLUE: return "Blue";
+        case GAME_YELLOW: return "Yellow";
+        case GAME_GOLD: return "Gold";
+        case GAME_SILVER: return "Silver";
+        case GAME_CRYSTAL: return "Crystal";
         default: return "?";
     }
 }

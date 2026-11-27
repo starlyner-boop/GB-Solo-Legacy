@@ -27,13 +27,13 @@ bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* e
     Record& ra = g_store.rec[a];
     Record& rb = g_store.rec[b];
     if (ra.state != REC_DEPOSITED || rb.state != REC_DEPOSITED) {
-        *error = "Un des deux Pok\xC3\xA9mon n'est plus disponible.";
+        *error = "One of the two Pok\xC3\xA9mon is no longer available.";
         return false;
     }
     Mon for_a, for_b; /* chaque Pokémon au format du jeu qui le reçoit */
     std::string why;
     if (!convert_mon(rb.mon, b, a, roms, &for_a, &why) || !convert_mon(ra.mon, a, b, roms, &for_b, &why)) {
-        *error = "Ã" "change impossible : " + why + ".";
+        *error = "Trade not possible: " + why + ".";
         return false;
     }
     Store next = g_store;
@@ -48,7 +48,7 @@ bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* e
     nb.recv_from = a;
     memcpy(nb.recv_trainer, ra.trainer, NAME_LENGTH);
     if (!store_save(next)) {
-        *error = "Impossible d'enregistrer l'\xC3\xA9" "change (dossier saves).";
+        *error = "Could not save the trade (saves folder).";
         return false;
     }
     g_store = next;
@@ -70,8 +70,8 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     ImGui::SetWindowFontScale(title_scale);
     ImGui::TextUnformatted("Exchange Room");
     ImGui::SetWindowFontScale(1.0f);
-    ImGui::TextDisabled("D\xC3\xA9pose un Pok\xC3\xA9mon aupr\xC3\xA8s du PNJ \xC2\xAB Cable Club \xC2\xBB d'un Centre Pok\xC3\xA9mon, "
-                        "puis choisis ici deux Pok\xC3\xA9mon \xC3\xA0 \xC3\xA9" "changer.");
+    ImGui::TextDisabled("Leave a Pok\xC3\xA9mon with the trade receptionist of a Pok\xC3\xA9mon Center, "
+                        "then pick two deposited Pok\xC3\xA9mon here to trade them.");
     ImGui::Spacing();
 
     RomSet roms;
@@ -120,34 +120,34 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
         const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
         const ImU32 dim_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
 
-        centered(std::string("Version ") + game_display_name(g), ImGui::GetColorU32(gi.accent), 1.1f);
+        centered(std::string(game_display_name(g)) + " Version", ImGui::GetColorU32(gi.accent), 1.1f);
         y += 8.0f;
         if (!gi.available) {
-            centered("Version non install\xC3\xA9" "e", dim_col);
+            centered("Game not installed", dim_col);
         } else if (r.state == REC_DEPOSITED) {
             centered(mon_title(gi, g, r.mon), text_col, 1.25f);
-            centered("Niveau " + std::to_string(r.mon.level()), text_col);
-            centered("Dresseur : " + decode(r.trainer, NAME_LENGTH), dim_col);
+            centered("Level " + std::to_string(r.mon.level()), text_col);
+            centered("Trainer: " + decode(r.trainer, NAME_LENGTH), dim_col);
             y = max.y - 40.0f;
-            centered(selected ? "S\xC3\xA9lectionn\xC3\xA9" : "Disponible pour un \xC3\xA9" "change",
+            centered(selected ? "Selected" : "Available for trade",
                      selected ? ImGui::GetColorU32(gi.accent) : IM_COL32(140, 210, 160, 255));
         } else if (r.state == REC_TRADED) {
             centered(mon_title(gi, g, r.recv), text_col, 1.25f);
-            centered(std::string("re\xC3\xA7u de la version ") +
+            centered(std::string("received from ") +
                          (r.recv_from >= 0 ? game_display_name(r.recv_from) : "?"),
                      dim_col);
             y = max.y - 64.0f;
-            centered("\xC3\x89" "change termin\xC3\xA9 !", IM_COL32(240, 200, 90, 255));
-            centered("\xC3\x80 r\xC3\xA9" "cup\xC3\xA9rer au Centre Pok\xC3\xA9mon", dim_col);
+            centered("Trade complete!", IM_COL32(240, 200, 90, 255));
+            centered("Collect it at a Pok\xC3\xA9mon Center", dim_col);
         } else {
             y = min.y + card_h * 0.36f;
-            centered("Aucun Pok\xC3\xA9mon d\xC3\xA9pos\xC3\xA9", dim_col);
+            centered("No Pok\xC3\xA9mon deposited", dim_col);
             if (game_gen(g) == 1) {
-                centered("PNJ \xC2\xAB Cable Club \xC2\xBB", dim_col);
-                centered("d'un Centre Pok\xC3\xA9mon", dim_col);
+                centered("Talk to the Cable Club", dim_col);
+                centered("of a Pok\xC3\xA9mon Center", dim_col);
             } else {
-                centered("Centre Troc, 1er \xC3\xA9tage", dim_col);
-                centered("d'un Centre Pok\xC3\xA9mon", dim_col);
+                centered("Trade Center, 2nd floor", dim_col);
+                centered("of a Pok\xC3\xA9mon Center", dim_col);
             }
         }
 
@@ -177,10 +177,10 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     if (a >= 0 && b >= 0) {
         std::string why;
         if (!can_send(g_store.rec[a].mon, a, b, &why))
-            block = decode(g_store.rec[a].mon.nick, NAME_LENGTH) + " ne peut pas aller dans " +
+            block = decode(g_store.rec[a].mon.nick, NAME_LENGTH) + " cannot go to " +
                     game_display_name(b) + " : " + why + ".";
         else if (!can_send(g_store.rec[b].mon, b, a, &why))
-            block = decode(g_store.rec[b].mon.nick, NAME_LENGTH) + " ne peut pas aller dans " +
+            block = decode(g_store.rec[b].mon.nick, NAME_LENGTH) + " cannot go to " +
                     game_display_name(a) + " : " + why + ".";
     }
     if (!block.empty()) {
@@ -194,14 +194,14 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
         ImGui::TextColored(message_ok_ ? ImVec4(0.55f, 0.85f, 0.62f, 1.0f) : ImVec4(0.95f, 0.45f, 0.45f, 1.0f),
                            "%s", message_.c_str());
     } else {
-        ImGui::TextDisabled("S\xC3\xA9lectionne deux Pok\xC3\xA9mon d\xC3\xA9pos\xC3\xA9s pour les \xC3\xA9" "changer.");
+        ImGui::TextDisabled("Select two deposited Pok\xC3\xA9mon to trade them.");
     }
 
     ImGui::Spacing();
     if (a >= 0 && b >= 0 && block.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.42f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.65f, 0.50f, 1.0f));
-        const char* label = confirming_ ? "Confirmer l'\xC3\xA9" "change" : "Valider l'\xC3\xA9" "change";
+        const char* label = confirming_ ? "Confirm trade" : "Trade";
         if (ImGui::Button(label, ImVec2(260.0f, 0.0f))) {
             if (!confirming_) {
                 confirming_ = true;
@@ -234,18 +234,18 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
         }
         ImGui::PopStyleColor(2);
         ImGui::SameLine();
-        if (ImGui::Button("Annuler", ImVec2(140.0f, 0.0f))) {
+        if (ImGui::Button("Cancel", ImVec2(140.0f, 0.0f))) {
             selected_[0] = selected_[1] = -1;
             confirming_ = false;
         }
         ImGui::SameLine();
     }
-    if (ImGui::Button("Retour", ImVec2(140.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    if (ImGui::Button("Back", ImVec2(140.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         action.back = true;
     }
     if (confirming_) {
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1.0f), "L'\xC3\xA9" "change est d\xC3\xA9" "finitif.");
+        ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1.0f), "This trade is final.");
     }
     (void)io;
     return action;
