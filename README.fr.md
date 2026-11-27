@@ -77,6 +77,14 @@ Rien n'est installé sur le système.
 .\build.ps1
 ```
 
+Le build traduit chaque jeu en C puis compile le tout :
+
+- **Durée** : entre 10 et 20 minutes selon la configuration (vraie
+  compilation, le processeur tourne à fond).
+- **Espace disque** : jusqu'à **4,6 Go** pendant le build. Ils sont nettoyés à
+  la fin, et il ne reste que `dist\PokemonSolo` (environ 330 Mo). `.uild.ps1
+  -Keep` conserve les fichiers intermédiaires.
+
 Puis lancer `dist\PokemonSolo\PokemonSolo.exe`.
 
 Options utiles :

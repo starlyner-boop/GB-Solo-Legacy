@@ -64,9 +64,16 @@ cd Pokemon-solo-legacy
 .\build.ps1
 ```
 
-The first build downloads a portable toolchain into `toolchain/` (llvm-mingw,
-CMake, Ninja, SDL2), so nothing is installed system-wide. It then recompiles
-each ROM to C (a few minutes) and builds `dist\PokemonSolo\PokemonSolo.exe`.
+The build downloads a portable toolchain into `toolchain/` (llvm-mingw, CMake,
+Ninja, SDL2), so nothing is installed system-wide. It then translates each ROM
+to C and compiles everything into `dist\PokemonSolo\PokemonSolo.exe`.
+
+- **Time**: 10 to 20 minutes depending on your machine. It is a real
+  compilation, so the CPU stays at 100% the whole time.
+- **Disk space**: up to **4.6 GB** during the build. The intermediate files are
+  deleted at the end, leaving only `dist\PokemonSolo` (about 330 MB). Use
+  `.uild.ps1 -Keep` to keep them.
+
 Saves are stored in `dist\PokemonSolo\saves\`.
 
 Useful options: `PokemonSolo.exe --game red|blue|yellow|gold|silver|crystal`,

@@ -30,9 +30,13 @@ step() { echo ""; echo "[$1/5] $2"; }
 cat <<'BANNER'
 Pokémon Solo — compilation
 Chaque jeu est traduit de l'assembleur Game Boy vers du C, puis compilé en
-programme natif. C'est une vraie compilation : le processeur tourne à fond
-pendant 10 à 20 minutes, c'est normal. Le seul accès réseau est le
-téléchargement des outils (llvm-mingw, CMake, Ninja, SDL2) au premier build.
+programme natif. C'est une vraie compilation :
+  - durée : entre 10 et 20 minutes selon ta machine (le processeur tourne à
+    fond, c'est normal) ;
+  - espace disque : jusqu'à 4,6 Go pendant le build, nettoyés à la fin
+    (il ne reste que dist/PokemonSolo, environ 330 Mo) ;
+  - réseau : uniquement pour télécharger les outils (llvm-mingw, CMake,
+    Ninja, SDL2, ~250 Mo).
 BANNER
 
 # --- Toolchain ---------------------------------------------------------------
@@ -191,7 +195,8 @@ cmake -G Ninja -S "$ROOT/src" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
 # Une seule ligne de progression ; les erreurs éventuelles restent affichées.
 set +e
 NINJA_STATUS="@@ %p (%f/%t) @@ " ninja -C "$BUILD" 2>&1 | awk '
-    /^@@/ { split($0, a, "@@"); printf "   progression : %s   ", a[2]; fflush(); next }
+    /^@@/ { split($0, a, "@@"); printf "
+   progression : %s   ", a[2]; fflush(); next }
     /^ninja: (Entering|no work)/ { next }
     { print }'
 status=${PIPESTATUS[0]}
