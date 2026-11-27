@@ -1,0 +1,95 @@
+# Pokémon Solo Legacy
+
+Native PC recompilation of Pokémon **Red**, **Blue**, **Yellow**, **Gold**,
+**Silver** and **Crystal** in a single program, with one launcher, one shared
+save folder and **trading between your own save files**.
+
+> **No ROMs are included.** You must provide your own legally obtained copies.
+> The build output (`build/`, `dist/`) contains code translated from those ROMs
+> and must never be shared. This project is not affiliated with Nintendo,
+> Game Freak or The Pokémon Company.
+
+*Version française : [README.fr.md](README.fr.md)*
+
+## Features
+
+- **Static recompilation**: each game's Game Boy (LR35902) code is translated to
+  C with [gb-recompiled](https://github.com/arcanite24/gb-recompiled) and
+  compiled natively. All six games live in one executable.
+- **Launcher**: 1st generation and 2nd generation rows, save summary (trainer
+  name, date, trainer ID), trade notifications, and the **Exchange Room**.
+- **Trading between saves**:
+  1. *Deposit*: talk to the Cable Club receptionist (Gen 1, right counter of any
+     Pokémon Center) or the Trade Center receptionist (Gen 2, Pokémon Center
+     2nd floor). Pick a Pokémon from your party. The game **saves
+     automatically**, so cloning is impossible.
+  2. *Trade*: in the launcher's Exchange Room, select two deposited Pokémon from
+     different games and confirm. The game's original trade animation plays.
+  3. *Collect*: talk to the receptionist again. You receive the Pokémon (party,
+     or PC box when the Gen 1 party is full) and the game saves.
+  - All dialogue, menus and animations are the games' own routines, driven
+    from native code.
+  - Cross-generation rules follow the **Time Capsule**: anything can go from
+    Gen 1 to Gen 2. Only Pokémon #1–151 without Gen 2 moves can go to Gen 1.
+    Eggs and Pokémon holding Mail cannot be deposited.
+  - Traded Pokémon keep their original trainer name and ID, so they behave like
+    real traded Pokémon (boosted EXP, obedience badges).
+- **Controls**: Xbox controller support, speed steps x1/x2/x3/x5/x10 on R2/L2,
+  auto-fire A/B on X/Y.
+- Save states are disabled on purpose: they could desynchronize trades.
+
+## Supported ROMs
+
+Trading requires these exact USA/Europe dumps. Other dumps of the same games are
+detected from the cartridge header and are playable, but without trading.
+
+| Game | SHA-1 |
+| --- | --- |
+| Red | `ea9bcae617fdf159b045185467ae58b2e4a48b9a` |
+| Blue | `d7037c83e1ae5b39bde3c30787637ba1d4c48ce2` |
+| Yellow | `cc7d03262ebfaf2f06772c1a480c7d9d5f4a38e1` |
+| Gold | `d8b8a3600a465308c9953dfa04f0081c05bdcb94` |
+| Silver | `49b163f7e57702bc939d642a18f591de55d92dae` |
+| Crystal (rev. 0) | `f4cd194bdee0d04ca4eac29e09b8e4e9d818c133` |
+
+## Building (Windows)
+
+Requirements: [Git for Windows](https://git-scm.com/) (for Git Bash) and an
+internet connection for the first build.
+
+```powershell
+git clone --recursive https://github.com/starlyner-boop/Pokemon-solo-legacy
+cd Pokemon-solo-legacy
+# put your ROMs (.gb / .gbc) in a folder named Roms
+.\build.ps1
+```
+
+The first build downloads a portable toolchain into `toolchain/` (llvm-mingw,
+CMake, Ninja, SDL2), so nothing is installed system-wide. It then recompiles
+each ROM to C (a few minutes) and builds `dist\PokemonSolo\PokemonSolo.exe`.
+Saves are stored in `dist\PokemonSolo\saves\`.
+
+Useful options: `PokemonSolo.exe --game red|blue|yellow|gold|silver|crystal`,
+`PokemonSolo.exe --exchange`, `.\build.ps1 -Clean`.
+
+## How it works
+
+- `scripts/build.sh` identifies the ROMs, generates each game separately with
+  gbrecomp (`--prefixed-symbols`, pret symbols, and a native patch), then links
+  everything with the launcher (`src/`).
+- `patches/gb-recompiled.patch` holds our changes to gb-recompiled (speed steps,
+  auto-fire, programmatic exit, `--prefixed-symbols`, disabled save states). It
+  is applied automatically.
+- The native patches replace the trade receptionist routine (`CableClubNPC` in
+  Gen 1, the `SetBitsForLinkTradeRequest` special in Gen 2). They write a small
+  routine to unused WRAM and redirect the return address, so the game runs its
+  own text, menu and save code step by step (`src/solo/`).
+- Symbol files come from the [pret](https://github.com/pret) disassemblies.
+
+## Credits
+
+- [gb-recompiled](https://github.com/arcanite24/gb-recompiled) (MIT), the
+  static recompiler and runtime.
+- [pret](https://github.com/pret) for the pokered, pokeyellow, pokegold and
+  pokecrystal disassemblies and symbol files.
+- Pokémon is a trademark of Nintendo, Creatures Inc. and GAME FREAK inc.

@@ -1,0 +1,189 @@
+/* Généré par scripts/gen_solo_symbols.sh — ne pas modifier à la main. */
+#ifdef SOLO_SYMBOL_FIELDS
+SoloFar SetBitsForLinkTradeRequest;
+SoloFar SplashScreen;
+SoloFar TradeAnimation;
+SoloFar SelectMonFromParty;
+SoloFar RemoveMonFromPartyOrBox;
+SoloFar SaveWithText;
+SoloFar BaseData;
+SoloFar TimeCapsule_CatchRateItems;
+SoloFar PokemonNames;
+uint16_t PrintText;
+uint16_t YesNoBox;
+uint16_t WaitButton;
+uint16_t PlayMonCry;
+uint16_t DelayFrame;
+uint16_t wScriptPos;
+uint16_t wCurPartyMon;
+uint16_t wPokemonWithdrawDepositParameter;
+uint16_t wOTPartyMons;
+uint16_t wPartyCount;
+uint16_t wPartySpecies;
+uint16_t wPartyMons;
+uint16_t wPartyMonOTs;
+uint16_t wPartyMonNicknames;
+uint16_t wPokedexCaught;
+uint16_t wPokedexSeen;
+uint16_t wPlayerName;
+uint16_t wPlayerID;
+uint16_t wPlayerData;
+uint16_t wPokemonData;
+uint16_t wPlayerTrademonSpecies;
+uint16_t wPlayerTrademonSenderName;
+uint16_t wPlayerTrademonOTName;
+uint16_t wPlayerTrademonDVs;
+uint16_t wPlayerTrademonID;
+uint16_t wOTTrademonSpecies;
+uint16_t wOTTrademonSenderName;
+uint16_t wOTTrademonOTName;
+uint16_t wOTTrademonDVs;
+uint16_t wOTTrademonID;
+uint16_t sGameData;
+uint16_t sGameDataEnd;
+uint16_t sChecksum;
+uint16_t sPlayerData;
+uint16_t sPokemonData;
+#else
+    /* gold (pokegold.sym) */
+    {
+        .SetBitsForLinkTradeRequest = {0x0a, 0x5b22},
+        .SplashScreen = {0x39, 0x49a8},
+        .TradeAnimation = {0x0a, 0x4dea},
+        .SelectMonFromParty = {0x14, 0x4000},
+        .RemoveMonFromPartyOrBox = {0x03, 0x603f},
+        .SaveWithText = {0x05, 0x4c81},
+        .BaseData = {0x14, 0x5b0b},
+        .TimeCapsule_CatchRateItems = {0x0a, 0x46d6},
+        .PokemonNames = {0x6c, 0x4b74},
+        .PrintText = 0x0f5e,
+        .YesNoBox = 0x1c41,
+        .WaitButton = 0x09f7,
+        .PlayMonCry = 0x39f9,
+        .DelayFrame = 0x032e,
+        .wScriptPos = 0xd161,
+        .wCurPartyMon = 0xd005,
+        .wPokemonWithdrawDepositParameter = 0xd008,
+        .wOTPartyMons = 0xdd5d,
+        .wPartyCount = 0xda22,
+        .wPartySpecies = 0xda23,
+        .wPartyMons = 0xda2a,
+        .wPartyMonOTs = 0xdb4a,
+        .wPartyMonNicknames = 0xdb8c,
+        .wPokedexCaught = 0xdbe4,
+        .wPokedexSeen = 0xdc04,
+        .wPlayerName = 0xd1a3,
+        .wPlayerID = 0xd1a1,
+        .wPlayerData = 0xd1a1,
+        .wPokemonData = 0xda22,
+        .wPlayerTrademonSpecies = 0xc5d0,
+        .wPlayerTrademonSenderName = 0xc5e7,
+        .wPlayerTrademonOTName = 0xc5f2,
+        .wPlayerTrademonDVs = 0xc5fd,
+        .wPlayerTrademonID = 0xc5ff,
+        .wOTTrademonSpecies = 0xc601,
+        .wOTTrademonSenderName = 0xc618,
+        .wOTTrademonOTName = 0xc623,
+        .wOTTrademonDVs = 0xc62e,
+        .wOTTrademonID = 0xc630,
+        .sGameData = 0xa009,
+        .sGameDataEnd = 0xad69,
+        .sChecksum = 0xad69,
+        .sPlayerData = 0xa009,
+        .sPokemonData = 0xa88a,
+    },
+    /* silver (pokesilver.sym) */
+    {
+        .SetBitsForLinkTradeRequest = {0x0a, 0x5b22},
+        .SplashScreen = {0x39, 0x47f0},
+        .TradeAnimation = {0x0a, 0x4dea},
+        .SelectMonFromParty = {0x14, 0x4000},
+        .RemoveMonFromPartyOrBox = {0x03, 0x603d},
+        .SaveWithText = {0x05, 0x4c81},
+        .BaseData = {0x14, 0x5b0b},
+        .TimeCapsule_CatchRateItems = {0x0a, 0x46d6},
+        .PokemonNames = {0x6c, 0x4b74},
+        .PrintText = 0x0f5e,
+        .YesNoBox = 0x1c41,
+        .WaitButton = 0x09f7,
+        .PlayMonCry = 0x39f9,
+        .DelayFrame = 0x032e,
+        .wScriptPos = 0xd161,
+        .wCurPartyMon = 0xd005,
+        .wPokemonWithdrawDepositParameter = 0xd008,
+        .wOTPartyMons = 0xdd5d,
+        .wPartyCount = 0xda22,
+        .wPartySpecies = 0xda23,
+        .wPartyMons = 0xda2a,
+        .wPartyMonOTs = 0xdb4a,
+        .wPartyMonNicknames = 0xdb8c,
+        .wPokedexCaught = 0xdbe4,
+        .wPokedexSeen = 0xdc04,
+        .wPlayerName = 0xd1a3,
+        .wPlayerID = 0xd1a1,
+        .wPlayerData = 0xd1a1,
+        .wPokemonData = 0xda22,
+        .wPlayerTrademonSpecies = 0xc5d0,
+        .wPlayerTrademonSenderName = 0xc5e7,
+        .wPlayerTrademonOTName = 0xc5f2,
+        .wPlayerTrademonDVs = 0xc5fd,
+        .wPlayerTrademonID = 0xc5ff,
+        .wOTTrademonSpecies = 0xc601,
+        .wOTTrademonSenderName = 0xc618,
+        .wOTTrademonOTName = 0xc623,
+        .wOTTrademonDVs = 0xc62e,
+        .wOTTrademonID = 0xc630,
+        .sGameData = 0xa009,
+        .sGameDataEnd = 0xad69,
+        .sChecksum = 0xad69,
+        .sPlayerData = 0xa009,
+        .sPokemonData = 0xa88a,
+    },
+    /* crystal (pokecrystal.sym) */
+    {
+        .SetBitsForLinkTradeRequest = {0x0a, 0x5ce8},
+        .SplashScreen = {0x39, 0x4579},
+        .TradeAnimation = {0x0a, 0x4f24},
+        .SelectMonFromParty = {0x14, 0x4000},
+        .RemoveMonFromPartyOrBox = {0x03, 0x6039},
+        .SaveWithText = {0x05, 0x4be3},
+        .BaseData = {0x14, 0x5424},
+        .TimeCapsule_CatchRateItems = {0x0a, 0x4785},
+        .PokemonNames = {0x14, 0x7384},
+        .PrintText = 0x1057,
+        .YesNoBox = 0x1dcf,
+        .WaitButton = 0x0a46,
+        .PlayMonCry = 0x37ce,
+        .DelayFrame = 0x045a,
+        .wScriptPos = 0xd43a,
+        .wCurPartyMon = 0xd109,
+        .wPokemonWithdrawDepositParameter = 0xd10b,
+        .wOTPartyMons = 0xd288,
+        .wPartyCount = 0xdcd7,
+        .wPartySpecies = 0xdcd8,
+        .wPartyMons = 0xdcdf,
+        .wPartyMonOTs = 0xddff,
+        .wPartyMonNicknames = 0xde41,
+        .wPokedexCaught = 0xde99,
+        .wPokedexSeen = 0xdeb9,
+        .wPlayerName = 0xd47d,
+        .wPlayerID = 0xd47b,
+        .wPlayerData = 0xd47b,
+        .wPokemonData = 0xdcd7,
+        .wPlayerTrademonSpecies = 0xc6d0,
+        .wPlayerTrademonSenderName = 0xc6e7,
+        .wPlayerTrademonOTName = 0xc6f2,
+        .wPlayerTrademonDVs = 0xc6fd,
+        .wPlayerTrademonID = 0xc6ff,
+        .wOTTrademonSpecies = 0xc702,
+        .wOTTrademonSenderName = 0xc719,
+        .wOTTrademonOTName = 0xc724,
+        .wOTTrademonDVs = 0xc72f,
+        .wOTTrademonID = 0xc731,
+        .sGameData = 0xa009,
+        .sGameDataEnd = 0xab83,
+        .sChecksum = 0xad0d,
+        .sPlayerData = 0xa009,
+        .sPokemonData = 0xa865,
+    },
+#endif

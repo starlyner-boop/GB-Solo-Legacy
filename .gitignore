@@ -1,0 +1,18 @@
+# ROMs and anything derived from them: NEVER commit
+Roms/
+build/
+dist/
+*.gb
+*.gbc
+*.sav
+*.rtc
+*.state*
+
+# Local tools and logs
+toolchain/
+*.log
+imgui.ini
+
+# pret disassemblies are only used for reading; their .sym files are kept
+third_party/pret/*/
+third_party/pret/pokecrystal11.sym

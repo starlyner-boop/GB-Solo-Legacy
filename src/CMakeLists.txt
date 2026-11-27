@@ -1,0 +1,84 @@
+# Pokémon Solo — exécutable unique regroupant les jeux recompilés.
+#
+# Paramètres (fournis par scripts/build.sh) :
+#   SOLO_GEN_DIR  dossier contenant un sous-dossier généré par jeu
+#   SOLO_GAMES    liste des jeux présents (red;blue;yellow)
+#   GBRT_DIR      runtime gb-recompiled (third_party/gb-recompiled/runtime)
+cmake_minimum_required(VERSION 3.20)
+project(PokemonSolo C CXX)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+set(SOLO_GEN_DIR "" CACHE PATH "Dossier des jeux générés")
+set(SOLO_GAMES "" CACHE STRING "Jeux à inclure")
+set(GBRT_DIR "" CACHE PATH "Runtime gb-recompiled")
+
+find_package(SDL2 REQUIRED)
+
+add_compile_options(-ffunction-sections -fdata-sections -Wno-unused-parameter)
+
+# --- Runtime partagé ----------------------------------------------------------
+add_library(gbrt STATIC
+    ${GBRT_DIR}/src/gbrt.c
+    ${GBRT_DIR}/src/gbrt_data_mod.c
+    ${GBRT_DIR}/src/gbrt_hash.c
+    ${GBRT_DIR}/src/gbrt_host_configuration.c
+    ${GBRT_DIR}/src/gbrt_port.c
+    ${GBRT_DIR}/src/gbrt_presentation.c
+    ${GBRT_DIR}/src/gbrt_semantic.c
+    ${GBRT_DIR}/src/differential.c
+    ${GBRT_DIR}/src/ppu.c
+    ${GBRT_DIR}/src/audio.c
+    ${GBRT_DIR}/src/audio_stats.c
+    ${GBRT_DIR}/src/interpreter.c
+    ${GBRT_DIR}/src/platform_sdl.cpp
+    ${GBRT_DIR}/src/gbrt_gameplay_mutation.c
+    ${GBRT_DIR}/src/gbrt_native_patch.c
+    ${GBRT_DIR}/vendor/imgui/imgui.cpp
+    ${GBRT_DIR}/vendor/imgui/imgui_draw.cpp
+    ${GBRT_DIR}/vendor/imgui/imgui_tables.cpp
+    ${GBRT_DIR}/vendor/imgui/imgui_widgets.cpp
+    ${GBRT_DIR}/vendor/imgui/backends/imgui_impl_sdl2.cpp
+    ${GBRT_DIR}/vendor/imgui/backends/imgui_impl_sdlrenderer2.cpp
+)
+target_include_directories(gbrt PUBLIC ${GBRT_DIR}/include ${GBRT_DIR}/vendor/imgui)
+target_link_libraries(gbrt PUBLIC SDL2::SDL2)
+target_compile_definitions(gbrt PUBLIC GB_HAS_SDL2 GBRT_ENABLE_NATIVE_PATCHES)
+
+# --- Exécutable -----------------------------------------------------------------
+add_executable(PokemonSolo
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher_main.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/exchange_room.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen1.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_store.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc2.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_convert.cpp
+)
+target_include_directories(PokemonSolo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/solo ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
+target_link_libraries(PokemonSolo PRIVATE gbrt)
+
+foreach(game IN LISTS SOLO_GAMES)
+    file(GLOB game_sources
+        ${SOLO_GEN_DIR}/${game}/*.c
+        ${SOLO_GEN_DIR}/${game}/native_patch/*.c)
+    add_library(game_${game} OBJECT ${game_sources})
+    target_include_directories(game_${game} PRIVATE ${SOLO_GEN_DIR}/${game})
+    target_link_libraries(game_${game} PRIVATE gbrt)
+    # Le code généré est volumineux : -O1 comme le profil par défaut de gbrecomp.
+    target_compile_options(game_${game} PRIVATE -O1 -w)
+    target_sources(PokemonSolo PRIVATE $<TARGET_OBJECTS:game_${game}>)
+    target_include_directories(PokemonSolo PRIVATE ${SOLO_GEN_DIR}/${game})
+    string(TOUPPER ${game} GAME_UPPER)
+    target_compile_definitions(PokemonSolo PRIVATE PS_HAS_${GAME_UPPER})
+endforeach()
+
+if(MINGW)
+    # libc++/libunwind intégrées : seul SDL2.dll accompagne l'exécutable
+    target_link_options(PokemonSolo PRIVATE -static -s -Wl,--gc-sections)
+endif()
