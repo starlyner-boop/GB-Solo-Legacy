@@ -1,4 +1,4 @@
-/* Pokémon Solo — écran « Exchange Room » du lanceur. */
+/* GB Solo Legacy — écran « Exchange Room » du lanceur. */
 #pragma once
 
 #include <stddef.h>

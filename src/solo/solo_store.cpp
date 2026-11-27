@@ -104,7 +104,7 @@ bool store_load(Store* store) {
 
 bool store_save(const Store& store) {
     std::ostringstream o;
-    o << "# Pokemon Solo - echanges en attente. Ne pas modifier.\n";
+    o << "# GB Solo Legacy - echanges en attente. Ne pas modifier.\n";
     for (int g = 0; g < GAME_COUNT; g++) {
         const Record& r = store.rec[g];
         if (r.state == REC_NONE) continue;

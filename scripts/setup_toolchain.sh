@@ -30,5 +30,10 @@ export PATH="$TC/llvm-mingw/bin:$TC/cmake/bin:$TC/bin:$TC/SDL2/x86_64-w64-mingw3
 export CC=clang CXX=clang++
 export CMAKE_PREFIX_PATH="$TC/SDL2/x86_64-w64-mingw32"
 EOF
+# Rust (cible windows-gnu) attend libgcc / libgcc_eh : on fournit leurs
+# équivalents LLVM (compiler-rt, libunwind) pour compiler gba-recomp.
+mkdir -p gcc-compat
+cp llvm-mingw/x86_64-w64-mingw32/lib/libunwind.a gcc-compat/libgcc_eh.a
+cp "$(ls llvm-mingw/lib/clang/*/lib/windows/libclang_rt.builtins-x86_64.a | head -1)" gcc-compat/libgcc.a
 rm -rf _dl
 echo "Toolchain ready in $TC"

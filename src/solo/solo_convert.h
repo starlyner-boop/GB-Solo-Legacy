@@ -1,5 +1,5 @@
 /*
- * Pokémon Solo — conversion des Pokémon entre générations (règles de la
+ * GB Solo Legacy — conversion des Pokémon entre générations (règles de la
  * Capsule Temporelle de Pokémon Or/Argent/Cristal).
  *
  *  - Gen 1 -> Gen 2 : toujours possible. L'octet de taux de capture devient

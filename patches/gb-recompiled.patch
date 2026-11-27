@@ -1,12 +1,12 @@
 diff --git a/recompiler/src/main.cpp b/recompiler/src/main.cpp
-index 69cee7d..7e07b67 100644
+index 69cee7d..d8fe19b 100644
 --- a/recompiler/src/main.cpp
 +++ b/recompiler/src/main.cpp
 @@ -1738,6 +1738,7 @@ int main(int argc, char* argv[]) {
      std::string output_dir;
      std::string native_patch_manifest_path;
      std::string output_prefix;
-+    bool prefixed_symbols = false; // Pokemon Solo: link several single-ROM modules together
++    bool prefixed_symbols = false; // GB Solo Legacy: link several single-ROM modules together
      fs::path progress_json_path;
      fs::path explicit_runtime_dir;
      bool disasm_only = false;
@@ -31,14 +31,14 @@ index 69cee7d..7e07b67 100644
      
      auto output = gbrecomp::codegen::generate_output(
 diff --git a/runtime/include/platform_sdl.h b/runtime/include/platform_sdl.h
-index 504e246..9595513 100644
+index 504e246..223ccce 100644
 --- a/runtime/include/platform_sdl.h
 +++ b/runtime/include/platform_sdl.h
 @@ -16,6 +16,8 @@ extern "C" {
  // Joypad state variables
  extern uint8_t g_joypad_buttons;
  extern uint8_t g_joypad_dpad;
-+/* Pokémon Solo : boutons en tir automatique (bit 0 = A, bit 1 = B). */
++/* GB Solo Legacy : boutons en tir automatique (bit 0 = A, bit 1 = B). */
 +extern uint8_t g_solo_turbo_buttons;
  
  typedef struct GBContext GBContext;
@@ -48,7 +48,7 @@ index 504e246..9595513 100644
  void gb_platform_set_launcher_return_enabled(bool enabled);
  
 +/**
-+ * @brief Pokémon Solo: request the running game to exit with an action.
++ * @brief GB Solo Legacy: request the running game to exit with an action.
 + */
 +void gb_platform_request_exit(GBPlatformExitAction action);
 +
@@ -56,7 +56,7 @@ index 504e246..9595513 100644
   * @brief Report how the SDL runtime requested to exit the current game.
   */
 diff --git a/runtime/src/gbrt.c b/runtime/src/gbrt.c
-index cb01b84..97ffa9c 100644
+index cb01b84..f8545a8 100644
 --- a/runtime/src/gbrt.c
 +++ b/runtime/src/gbrt.c
 @@ -10,6 +10,9 @@
@@ -64,7 +64,7 @@ index cb01b84..97ffa9c 100644
  #include <time.h>
  #include "gbrt_debug.h"
 +
-+/* Pokémon Solo : boutons en tir automatique (renseigné par la plateforme). */
++/* GB Solo Legacy : boutons en tir automatique (renseigné par la plateforme). */
 +uint8_t g_solo_turbo_buttons = 0;
  #ifdef GBRT_ENABLE_NATIVE_PATCHES
  #include "gbrt_native_patch_internal.h"
@@ -73,7 +73,7 @@ index cb01b84..97ffa9c 100644
              uint8_t joyp = ctx->io[0x00];
              uint8_t dpad = joypad ? joypad->dpad : g_joypad_dpad;
              uint8_t buttons = joypad ? joypad->buttons : g_joypad_buttons;
-+            /* Pokémon Solo : tir automatique, 2 images appuyé / 2 images relâché */
++            /* GB Solo Legacy : tir automatique, 2 images appuyé / 2 images relâché */
 +            if (!joypad && g_solo_turbo_buttons && ((ctx->completed_frames >> 1) & 1u) == 0) {
 +                buttons &= (uint8_t)~g_solo_turbo_buttons;
 +            }
@@ -81,7 +81,7 @@ index cb01b84..97ffa9c 100644
              if (!(joyp & 0x10)) res &= dpad;
              if (!(joyp & 0x20)) res &= buttons;
 diff --git a/runtime/src/platform_sdl.cpp b/runtime/src/platform_sdl.cpp
-index 9e4eeb7..1141cd5 100644
+index 9e4eeb7..a55667a 100644
 --- a/runtime/src/platform_sdl.cpp
 +++ b/runtime/src/platform_sdl.cpp
 @@ -151,6 +151,15 @@ static constexpr int GB_SAVESTATE_SLOT_COUNT = 10;
@@ -89,11 +89,11 @@ index 9e4eeb7..1141cd5 100644
  static constexpr int GB_FAST_FORWARD_SPEED_PERCENT = 250;
  static constexpr int GB_MAX_SHORTCUT_SPEED_PERCENT = 500;
 +
-+/* Pokémon Solo : paliers de vitesse (R2 = accélérer, L2 = ralentir). */
++/* GB Solo Legacy : paliers de vitesse (R2 = accélérer, L2 = ralentir). */
 +static constexpr int GB_SPEED_STEPS[] = {100, 200, 300, 500, 1000};
 +static constexpr int GB_SPEED_STEP_COUNT = (int)(sizeof(GB_SPEED_STEPS) / sizeof(GB_SPEED_STEPS[0]));
 +static Uint32 g_speed_toast_until = 0;
-+/* Pokémon Solo : sauvegardes d'état désactivées. Recharger un état peut
++/* GB Solo Legacy : sauvegardes d'état désactivées. Recharger un état peut
 + * ramener la partie avant un dépôt/une récupération d'échange et casser la
 + * cohérence avec saves/exchange.dat (clones, Pokémon perdus). */
 +static constexpr bool GB_SOLO_SAVESTATES_ENABLED = false;
@@ -132,7 +132,7 @@ index 9e4eeb7..1141cd5 100644
                  case GB_INPUT_ACTION_TOGGLE_MAX_SPEED:
 -                    g_max_speed_mode = !g_max_speed_mode;
 +                case GB_INPUT_ACTION_FAST_FORWARD: {
-+                    /* Pokémon Solo : R2 monte d'un palier, L2 redescend jusqu'à x1. */
++                    /* GB Solo Legacy : R2 monte d'un palier, L2 redescend jusqu'à x1. */
 +                    const bool up = (GBInputAction)action == GB_INPUT_ACTION_FAST_FORWARD;
 +                    const int current = (g_speed_percent > 0) ? g_speed_percent : 100;
 +                    int next = current;
@@ -168,7 +168,7 @@ index 9e4eeb7..1141cd5 100644
      }
  
 -    g_fast_forward_active = g_runtime_action_pressed[GB_INPUT_ACTION_FAST_FORWARD];
-+    /* Pokémon Solo : R2 n'est plus un maintien, c'est un palier (voir plus haut). */
++    /* GB Solo Legacy : R2 n'est plus un maintien, c'est un palier (voir plus haut). */
 +    g_fast_forward_active = false;
  
      if (effective_speed_percent() != previous_effective_speed) {
@@ -177,7 +177,7 @@ index 9e4eeb7..1141cd5 100644
      if (input_action_is_pressed(GB_INPUT_ACTION_B)) g_manual_joypad_buttons &= (uint8_t)~0x02;
      if (input_action_is_pressed(GB_INPUT_ACTION_SELECT)) g_manual_joypad_buttons &= (uint8_t)~0x04;
      if (input_action_is_pressed(GB_INPUT_ACTION_START)) g_manual_joypad_buttons &= (uint8_t)~0x08;
-+    /* Pokémon Solo : X / Y de la manette = tir automatique A / B tant que maintenu
++    /* GB Solo Legacy : X / Y de la manette = tir automatique A / B tant que maintenu
 +     * (anciennes actions de sauvegarde d'état, désactivées). L'alternance
 +     * appui/relâche est faite à la lecture du joypad, en images du jeu. */
 +    g_solo_turbo_buttons = 0;
@@ -215,7 +215,7 @@ index 9e4eeb7..1141cd5 100644
          }
      }
  
-+    /* Pokémon Solo : indicateur de vitesse (coin haut droit). */
++    /* GB Solo Legacy : indicateur de vitesse (coin haut droit). */
 +    if (!g_show_menu) {
 +        const int speed = effective_speed_percent();
 +        /* toast actif tant que l'échéance n'est pas atteinte */
@@ -247,7 +247,7 @@ index 9e4eeb7..1141cd5 100644
      return g_exit_action;
  }
  
-+/* Pokémon Solo : demande de sortie depuis le code natif (fin d'animation). */
++/* GB Solo Legacy : demande de sortie depuis le code natif (fin d'animation). */
 +void gb_platform_request_exit(GBPlatformExitAction action) {
 +    g_exit_action = action;
 +    SDL_Event quit_event;

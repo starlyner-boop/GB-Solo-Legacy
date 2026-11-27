@@ -1,5 +1,5 @@
 /*
- * Pokémon Solo — stockage des échanges (saves/exchange.dat).
+ * GB Solo Legacy — stockage des échanges (saves/exchange.dat).
  *
  * Une seule fiche par version de jeu. Le fichier est réécrit de façon
  * atomique (fichier temporaire puis renommage) pour qu'un échange concerne

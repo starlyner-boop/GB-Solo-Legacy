@@ -1,11 +1,11 @@
-# Pokémon Solo — exécutable unique regroupant les jeux recompilés.
+# GB Solo Legacy — exécutable unique regroupant les jeux recompilés.
 #
 # Paramètres (fournis par scripts/build.sh) :
 #   SOLO_GEN_DIR  dossier contenant un sous-dossier généré par jeu
 #   SOLO_GAMES    liste des jeux présents (red;blue;yellow)
 #   GBRT_DIR      runtime gb-recompiled (third_party/gb-recompiled/runtime)
 cmake_minimum_required(VERSION 3.20)
-project(PokemonSolo C CXX)
+project(GBSoloLegacy C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
@@ -53,17 +53,18 @@ target_compile_definitions(gbrt PUBLIC GB_HAS_SDL2 GBRT_ENABLE_NATIVE_PATCHES)
 target_compile_options(gbrt PRIVATE -w)
 
 # --- Exécutable -----------------------------------------------------------------
-add_executable(PokemonSolo
+add_executable(GBSoloLegacy
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher_main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/exchange_room.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/process_win.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen1.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_store.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc2.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_convert.cpp
 )
-target_include_directories(PokemonSolo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/solo ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
-target_link_libraries(PokemonSolo PRIVATE gbrt)
+target_include_directories(GBSoloLegacy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/solo ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
+target_link_libraries(GBSoloLegacy PRIVATE gbrt)
 
 foreach(game IN LISTS SOLO_GAMES)
     file(GLOB game_sources
@@ -74,13 +75,13 @@ foreach(game IN LISTS SOLO_GAMES)
     target_link_libraries(game_${game} PRIVATE gbrt)
     # Le code généré est volumineux : -O1 comme le profil par défaut de gbrecomp.
     target_compile_options(game_${game} PRIVATE -O1 -w)
-    target_sources(PokemonSolo PRIVATE $<TARGET_OBJECTS:game_${game}>)
-    target_include_directories(PokemonSolo PRIVATE ${SOLO_GEN_DIR}/${game})
+    target_sources(GBSoloLegacy PRIVATE $<TARGET_OBJECTS:game_${game}>)
+    target_include_directories(GBSoloLegacy PRIVATE ${SOLO_GEN_DIR}/${game})
     string(TOUPPER ${game} GAME_UPPER)
-    target_compile_definitions(PokemonSolo PRIVATE PS_HAS_${GAME_UPPER})
+    target_compile_definitions(GBSoloLegacy PRIVATE PS_HAS_${GAME_UPPER})
 endforeach()
 
 if(MINGW)
     # libc++/libunwind intégrées : seul SDL2.dll accompagne l'exécutable
-    target_link_options(PokemonSolo PRIVATE -static -s -Wl,--gc-sections)
+    target_link_options(GBSoloLegacy PRIVATE -static -s -Wl,--gc-sections)
 endif()

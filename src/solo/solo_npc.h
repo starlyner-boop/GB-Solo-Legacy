@@ -1,4 +1,4 @@
-/* Pokémon Solo — PNJ d'échange et animation d'échange (patchs natifs). */
+/* GB Solo Legacy — PNJ d'échange et animation d'échange (patchs natifs). */
 #pragma once
 
 #include <stdint.h>

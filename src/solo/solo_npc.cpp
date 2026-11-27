@@ -1,5 +1,5 @@
 /*
- * Pokémon Solo — PNJ d'échange du Centre Pokémon (patch natif).
+ * GB Solo Legacy — PNJ d'échange du Centre Pokémon (patch natif).
  *
  * Le PNJ « Cable Club » de chaque Centre Pokémon appelle CableClubNPC via
  * callfar (Bankswitch). Notre remplacement ne dessine rien lui-même : il fait

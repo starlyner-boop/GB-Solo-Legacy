@@ -1,4 +1,9 @@
-# Pokémon Solo
+# GB Solo Legacy
+
+> 3e génération : Rubis, Saphir, Émeraude, Rouge Feu et Vert Feuille (GBA) sont
+> recompilés au build avec [gba-recomp](https://github.com/JRickey/gba-recomp)
+> (Rust requis, https://rustup.rs) et se lancent depuis le même lanceur, chacun
+> dans sa fenêtre. Pas encore d'échange pour la 3e génération.
 
 Recompilation native de Pokémon **Rouge**, **Bleu**, **Jaune**, **Or**, **Argent** et **Cristal** dans un seul
 programme, avec un lanceur qui permet de choisir sa version. Toutes les parties
@@ -16,7 +21,7 @@ Roms/*.gb(c) ──► identification (SHA-1 / en-tête) ──► build/roms/{r
              ──► gbrecomp, un jeu à la fois, avec les symboles pret et le
                  patch natif d'échange ──► build/gen/<jeu> (C généré, préfixé)
              ──► src/ (lanceur, Exchange Room, logique d'échange) + runtime
-             ──► clang + SDL2 ──► dist/PokemonSolo/PokemonSolo.exe
+             ──► clang + SDL2 ──► dist/GBSoloLegacy/GBSoloLegacy.exe
 ```
 
 Le code des jeux est traduit statiquement de l'assembleur Game Boy (LR35902)
@@ -82,14 +87,14 @@ Le build traduit chaque jeu en C puis compile le tout :
 - **Durée** : entre 10 et 20 minutes selon la configuration (vraie
   compilation, le processeur tourne à fond).
 - **Espace disque** : jusqu'à **4,6 Go** pendant le build. Ils sont nettoyés à
-  la fin, et il ne reste que `dist\PokemonSolo` (environ 330 Mo). `.uild.ps1
+  la fin, et il ne reste que `dist\GBSoloLegacy` (environ 330 Mo). `.\build.ps1
   -Keep` conserve les fichiers intermédiaires.
 
-Puis lancer `dist\PokemonSolo\PokemonSolo.exe`.
+Puis lancer `dist\GBSoloLegacy\GBSoloLegacy.exe`.
 
 Options utiles :
 
-- `PokemonSolo.exe --game red` (ou `blue`, `yellow`) : lance directement une version
+- `GBSoloLegacy.exe --game red` (ou `blue`, `yellow`) : lance directement une version
 - `.\build.ps1 -Clean` : tout recompiler
 
 ## Commandes en jeu
@@ -111,7 +116,7 @@ Les sauvegardes d'état (F5/F8) sont désactivées : recharger un état pourrait
 désynchroniser une partie et le fichier des échanges (clones ou Pokémon perdus).
 Utilise la sauvegarde normale du jeu.
 
-Les sauvegardes sont dans `dist/PokemonSolo/saves/`.
+Les sauvegardes sont dans `dist/GBSoloLegacy/saves/`.
 
 ## Roadmap
 
@@ -121,3 +126,10 @@ Les sauvegardes sont dans `dist/PokemonSolo/saves/`.
    - notification dans le lanceur quand un Pokémon est disponible : fait
    - évolutions par échange (Kadabra, Machopeur, Gravalanch, Spectrum) : à venir
    - don simple sans contrepartie : à venir
+
+## Licence
+
+Le code original de ce dépôt est sous [licence MIT](LICENSE). Elle ne donne
+aucun droit sur les jeux, les ROMs ou les marques. Pokémon est une marque de
+Nintendo, Creatures Inc. et GAME FREAK inc. ; les noms des jeux ne servent qu'à
+indiquer la compatibilité.

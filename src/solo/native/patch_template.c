@@ -1,4 +1,4 @@
-/* Pokémon Solo — liaison du patch natif pour @ID@ (généré par build.sh). */
+/* GB Solo Legacy — liaison du patch natif pour @ID@ (généré par build.sh). */
 #include "gbrt_native_patch.h"
 
 GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game);

@@ -1,4 +1,4 @@
-# Pokémon Solo — lance le build depuis PowerShell (utilise Git Bash).
+# GB Solo Legacy — lance le build depuis PowerShell (utilise Git Bash).
 #   .\build.ps1          build incrémental
 #   .\build.ps1 -Clean   repart de zéro
 #   .\build.ps1 -Keep    garde build/ et toolchain/ (développement)

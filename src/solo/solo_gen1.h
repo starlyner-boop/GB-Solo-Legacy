@@ -1,5 +1,5 @@
 /*
- * Pokémon Solo — outils partagés (lanceur + patchs natifs).
+ * GB Solo Legacy — outils partagés (lanceur + patchs natifs).
  *
  * Structures de données des Pokémon de 1re génération (Rouge/Bleu/Jaune) et
  * de 2e génération (Or/Argent/Cristal), versions USA/Europe ; tables des

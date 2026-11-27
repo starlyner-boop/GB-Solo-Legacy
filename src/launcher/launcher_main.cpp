@@ -1,5 +1,5 @@
 /*
- * Pokémon Solo — lanceur multi-versions.
+ * GB Solo Legacy — lanceur multi-versions.
  *
  * Accueil : une carte par version (Rouge, Bleu, Jaune) + l'Exchange Room.
  * Toutes les sauvegardes sont regroupées dans un seul dossier "saves/"
@@ -61,6 +61,10 @@ void crystal__gb_dispatch_call(GBContext* ctx, uint16_t addr);
 #include <filesystem>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const std::wstring& env_name,
+                       const std::wstring& env_value);
+#endif
 
 #include "exchange_room.h"
 #include "platform_sdl.h"
@@ -171,7 +175,7 @@ static int find_game_index(int solo_game) {
 
 static std::string resolve_save_dir(void) {
 #if defined(__ANDROID__)
-    char* pref = SDL_GetPrefPath("PokemonSolo", "saves");
+    char* pref = SDL_GetPrefPath("GBSoloLegacy", "saves");
 #else
     char* pref = SDL_GetBasePath();
 #endif
@@ -227,6 +231,115 @@ static CardStatus read_card_status(const SoloGame& g, const solo::Store& store) 
         st.badge = "En attente d'échange : " + solo::decode(r.mon.nick, solo::NAME_LENGTH);
     }
     return st;
+}
+
+/* ------------------------------------------------------------------------ */
+/* 3e génération (GBA, recompilée par gba-recomp)                            */
+/* ------------------------------------------------------------------------ */
+/* Chaque jeu GBA est traduit au build dans dist/GBSoloLegacy/gba/cache ; on le
+ * lance avec gba/recomp.exe (sa propre fenêtre), puis on revient au lanceur.
+ * La ROM est copiée dans saves/<id>.gba : la sauvegarde <id>.sav s'y crée. */
+struct GbaGame {
+    const char* id;
+    const char* name;
+    const char* subtitle;
+    ImVec4 accent;
+};
+static const GbaGame kGba[] = {
+    {"ruby", "Rubis", "Pokémon · GBA · 2003", ImVec4(0.80f, 0.16f, 0.28f, 1.0f)},
+    {"sapphire", "Saphir", "Pokémon · GBA · 2003", ImVec4(0.18f, 0.38f, 0.82f, 1.0f)},
+    {"emerald", "Émeraude", "Pokémon · GBA · 2005", ImVec4(0.14f, 0.64f, 0.42f, 1.0f)},
+    {"firered", "Rouge Feu", "Pokémon · GBA · 2004", ImVec4(0.92f, 0.42f, 0.14f, 1.0f)},
+    {"leafgreen", "Vert Feuille", "Pokémon · GBA · 2004", ImVec4(0.40f, 0.72f, 0.24f, 1.0f)},
+};
+static const int kGbaCount = (int)(sizeof(kGba) / sizeof(kGba[0]));
+
+static fs::path exe_dir() {
+    char* base = SDL_GetBasePath();
+    fs::path p = base ? fs::path(base) : fs::current_path();
+    if (base) SDL_free(base);
+    return p;
+}
+static fs::path gba_rom_path(int k) { return fs::path(g_save_dir) / (std::string(kGba[k].id) + ".gba"); }
+static bool gba_available(int k) {
+    std::error_code ec;
+    return fs::exists(gba_rom_path(k), ec) &&
+           (fs::exists(exe_dir() / "gba" / "recomp.exe", ec) || fs::exists(exe_dir() / "gba" / "recomp", ec));
+}
+
+/* Sauvegarde Gen 3 : 2 emplacements de 14 sections de 4 Ko ; la section 0
+ * contient le nom (7 car., charset du jeu) et l'ID dresseur (16 bits bas). */
+static bool gba_trainer(const std::vector<uint8_t>& sav, std::string* name, unsigned* id) {
+    if (sav.size() < 0x1C000) return false;
+    long best = -1;
+    uint32_t best_index = 0;
+    for (int slot = 0; slot < 2; slot++) {
+        for (int sec = 0; sec < 14; sec++) {
+            const size_t off = (size_t)slot * 0xE000 + (size_t)sec * 0x1000;
+            const uint8_t* f = sav.data() + off + 0xFF4;
+            const uint32_t sig = f[4] | (f[5] << 8) | (f[6] << 16) | ((uint32_t)f[7] << 24);
+            const uint16_t sid = (uint16_t)(f[0] | (f[1] << 8));
+            const uint32_t idx = f[8] | (f[9] << 8) | (f[10] << 16) | ((uint32_t)f[11] << 24);
+            if (sig == 0x08012025u && sid == 0 && (best < 0 || idx > best_index)) {
+                best = (long)off;
+                best_index = idx;
+            }
+        }
+    }
+    if (best < 0) return false;
+    const uint8_t* d = sav.data() + best;
+    std::string n;
+    for (int i = 0; i < 7 && d[i] != 0xFF; i++) {
+        const uint8_t c = d[i];
+        if (c >= 0xBB && c <= 0xD4) n += (char)('A' + (c - 0xBB));
+        else if (c >= 0xD5 && c <= 0xEE) n += (char)('a' + (c - 0xD5));
+        else if (c >= 0xA1 && c <= 0xAA) n += (char)('0' + (c - 0xA1));
+        else if (c == 0x00) n += ' ';
+        else n += '?';
+    }
+    if (n.empty()) return false;
+    if (name) *name = n;
+    if (id) *id = (unsigned)(d[0x0A] | (d[0x0B] << 8));
+    return true;
+}
+
+static CardStatus read_gba_status(int k) {
+    CardStatus st;
+    const fs::path sav = fs::path(g_save_dir) / (std::string(kGba[k].id) + ".sav");
+    std::vector<uint8_t> data;
+    if (std::FILE* f = std::fopen(sav.string().c_str(), "rb")) {
+        data.resize(0x20000);
+        data.resize(std::fread(data.data(), 1, data.size(), f));
+        std::fclose(f);
+    }
+    std::string trainer;
+    unsigned id = 0;
+    if (gba_trainer(data, &trainer, &id)) {
+        st.has_save = true;
+        st.save_line = "Sauvegarde : " + trainer + " · " + file_date(sav);
+        char buf[32];
+        snprintf(buf, sizeof(buf), "ID dresseur : %05u", id);
+        st.id_line = buf;
+    } else {
+        st.save_line = "Nouvelle partie";
+    }
+    return st;
+}
+
+static void run_gba_game(int k) {
+    const fs::path dir = exe_dir() / "gba";
+    const fs::path cache = dir / "cache";
+    const fs::path rom = gba_rom_path(k);
+    fprintf(stderr, "[SOLO] Lancement de Pokémon %s (GBA)\n", kGba[k].name);
+#if defined(_WIN32)
+    const std::wstring exe = (dir / "recomp.exe").wstring();
+    if (!solo_run_and_wait(exe, L"play \"" + rom.wstring() + L"\"", L"GBA_RECOMP_CACHE", cache.wstring()))
+        fprintf(stderr, "[SOLO] Impossible de lancer %ls\n", exe.c_str());
+#else
+    setenv("GBA_RECOMP_CACHE", cache.string().c_str(), 1);
+    const std::string cmd = "\"" + (dir / "recomp").string() + "\" play \"" + rom.string() + "\"";
+    if (system(cmd.c_str()) != 0) fprintf(stderr, "[SOLO] %s a échoué\n", cmd.c_str());
+#endif
 }
 
 /* ------------------------------------------------------------------------ */
@@ -294,8 +407,8 @@ static bool draw_card(int index, const char* name, const char* subtitle, ImVec4 
     dl->AddRectFilled(min, ImVec2(max.x, min.y + 10.0f), ImGui::GetColorU32(accent), 14.0f, ImDrawFlags_RoundCornersTop);
     if (selected || focused) dl->AddRect(min, max, ImGui::GetColorU32(accent), 14.0f, 0, 3.0f);
 
-    ImVec2 center(min.x + width * 0.5f, min.y + (height > 320.0f ? height * 0.33f : height * 0.25f));
-    float r = (width < height ? width : height) * (height > 320.0f ? 0.2f : 0.15f);
+    ImVec2 center(min.x + width * 0.5f, min.y + (height > 320.0f ? height * 0.33f : height * 0.20f));
+    float r = (width < height ? width : height) * (height > 320.0f ? 0.2f : 0.13f);
     if (exchange_icon) {
         /* deux flèches qui se croisent */
         const ImU32 col = ImGui::GetColorU32(accent);
@@ -308,17 +421,30 @@ static bool draw_card(int index, const char* name, const char* subtitle, ImVec4 
         dl->AddTriangleFilled(ImVec2(center.x - a - 8, center.y + a * 0.35f), ImVec2(center.x - a + 4, center.y + a * 0.35f - 9),
                               ImVec2(center.x - a + 4, center.y + a * 0.35f + 9), col);
     } else {
-        /* Poké Ball stylisée */
-        dl->AddCircleFilled(center, r, ImGui::GetColorU32(accent), 48);
-        dl->AddRectFilled(ImVec2(center.x - r, center.y - 2.0f), ImVec2(center.x + r, center.y + 2.0f), IM_COL32(20, 22, 28, 255));
-        dl->AddCircleFilled(center, r * 0.32f, IM_COL32(20, 22, 28, 255), 32);
-        dl->AddCircleFilled(center, r * 0.20f, IM_COL32(240, 240, 240, 255), 32);
+        /* Cartouche de jeu générique, à la couleur de la version */
+        const float w = r * 1.5f, h = r * 1.8f;
+        const ImVec2 tl(center.x - w * 0.5f, center.y - h * 0.5f);
+        const ImVec2 br(center.x + w * 0.5f, center.y + h * 0.5f);
+        dl->AddRectFilled(tl, br, IM_COL32(70, 74, 86, 255), 6.0f, ImDrawFlags_RoundCornersBottom);
+        /* encoche du haut */
+        dl->AddRectFilled(ImVec2(br.x - w * 0.18f, tl.y), ImVec2(br.x, tl.y + h * 0.10f), IM_COL32(18, 20, 28, 255));
+        /* étiquette */
+        dl->AddRectFilled(ImVec2(tl.x + w * 0.14f, tl.y + h * 0.18f), ImVec2(br.x - w * 0.14f, tl.y + h * 0.62f),
+                          ImGui::GetColorU32(accent), 4.0f);
+        /* stries de prise en main */
+        for (int k = 0; k < 4; k++) {
+            const float y = tl.y + h * (0.70f + 0.06f * k);
+            dl->AddLine(ImVec2(tl.x + w * 0.22f, y), ImVec2(br.x - w * 0.22f, y), IM_COL32(45, 48, 58, 255), 2.0f);
+        }
     }
 
-    float y = min.y + (height > 320.0f ? height * 0.58f : height * 0.43f);
+    const bool compact = height <= 320.0f;
+    const bool has_badge = st && !st->badge.empty();
+    float y = min.y + (compact ? height * (has_badge ? 0.36f : 0.43f) : height * 0.58f);
     draw_centered(dl, min, width, y, ImGui::GetColorU32(ImGuiCol_Text), name);
     y += ImGui::GetTextLineHeight() + 4.0f;
-    draw_centered(dl, min, width, y, ImGui::GetColorU32(ImGuiCol_TextDisabled), subtitle);
+    /* carte basse avec notification : pas de sous-titre, pour laisser la place */
+    if (!(compact && has_badge)) draw_centered(dl, min, width, y, ImGui::GetColorU32(ImGuiCol_TextDisabled), subtitle);
 
     if (st) {
         const float line_h = ImGui::GetTextLineHeight();
@@ -349,7 +475,7 @@ static bool draw_card(int index, const char* name, const char* subtitle, ImVec4 
 enum Screen { SCREEN_HOME, SCREEN_EXCHANGE };
 
 struct LauncherResult {
-    enum Kind { QUIT, PLAY, ANIMATE, UNAVAILABLE } kind = QUIT;
+    enum Kind { QUIT, PLAY, PLAY_GBA, ANIMATE, UNAVAILABLE } kind = QUIT;
     int index = -1;                 /* index dans g_games */
     solo::TradeAnimRequest anim;
 };
@@ -362,7 +488,7 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
         out.kind = LauncherResult::UNAVAILABLE;
         return out;
     }
-    SDL_Window* window = SDL_CreateWindow("Pokémon Solo", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1180, 780,
+    SDL_Window* window = SDL_CreateWindow("GB Solo Legacy", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1180, 900,
                                           SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!window) {
         SDL_Quit();
@@ -390,8 +516,14 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
     ImGui_ImplSDLRenderer2_Init(renderer);
 
     /* Cartes : les jeux puis l'Exchange Room. */
-    const int card_count = g_game_count + 1;
+    std::vector<int> gba_cards; /* jeux GBA traduits et présents */
+    for (int k = 0; k < kGbaCount; k++) {
+        if (gba_available(k)) gba_cards.push_back(k);
+    }
     const int exchange_card = g_game_count;
+    const int gba_first = g_game_count + 1;
+    const int card_count = gba_first + (int)gba_cards.size();
+    auto gba_of = [&](int i) { return (i >= gba_first && i < card_count) ? gba_cards[i - gba_first] : -1; };
     int selected = (initial_index >= 0 && initial_index < card_count) ? initial_index : 0;
     bool running = true;
     Screen screen = initial_screen;
@@ -411,11 +543,13 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
     }
 
     std::vector<CardStatus> status(g_game_count);
+    std::vector<CardStatus> gba_status(kGbaCount);
     auto refresh_status = [&]() {
         solo::Store store;
         solo::store_load(&store);
         solo::store_recover(&store);
         for (int i = 0; i < g_game_count; i++) status[i] = read_card_status(g_games[i], store);
+        for (int k = 0; k < kGbaCount; k++) gba_status[k] = read_gba_status(k);
     };
     refresh_status();
     if (screen == SCREEN_EXCHANGE) room.open(exchange_message);
@@ -453,22 +587,24 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
             }
         } else {
             ImGui::SetWindowFontScale(title_scale);
-            ImGui::TextUnformatted("Pokémon Solo");
+            ImGui::TextUnformatted("GB Solo Legacy");
             ImGui::SetWindowFontScale(1.0f);
             ImGui::TextDisabled("Choisis ta version, ou ouvre l'Exchange Room pour échanger des Pokémon entre tes parties.");
             ImGui::Spacing();
 
-            /* Deux rangées (1re et 2e génération) + l'Exchange Room à droite. */
+            /* Trois rangées (1re, 2e, 3e génération) + l'Exchange Room à droite. */
             const float spacing = ImGui::GetStyle().ItemSpacing.x;
             const float avail = ImGui::GetContentRegionAvail().x;
-            const float col_w = (avail - spacing * 3) / 4;
+            const float ex_w = (avail - spacing * 3) / 4;
+            const float left_w = avail - ex_w - spacing;
             const float label_h = ImGui::GetTextLineHeight() + 8.0f;
-            float row_h = (ImGui::GetContentRegionAvail().y - 90.0f - 2 * label_h - spacing) / 2;
-            if (row_h < 190.0f) row_h = 190.0f;
+            float row_h = (ImGui::GetContentRegionAvail().y - 90.0f - 3 * label_h - 2 * spacing) / 3;
+            if (row_h < 170.0f) row_h = 170.0f;
             const ImVec2 origin = ImGui::GetCursorPos();
             auto card_at = [&](int i, float x, float y, float w, float h) {
                 ImGui::SetCursorPos(ImVec2(x, y));
                 bool activated;
+                const int k = gba_of(i);
                 if (i == exchange_card) {
                     CardStatus ex;
                     int waiting = 0;
@@ -479,6 +615,9 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                     ex.has_save = waiting > 0;
                     activated = draw_card(i, "Exchange Room", "Échanges entre parties", kExchangeAccent, selected == i, w, h,
                                           &ex, true);
+                } else if (k >= 0) {
+                    activated = draw_card(i, kGba[k].name, kGba[k].subtitle, kGba[k].accent, selected == i, w, h,
+                                          &gba_status[k], false);
                 } else {
                     activated = draw_card(i, g_games[i].name, g_games[i].subtitle, g_games[i].accent, selected == i, w, h,
                                           &status[i], false);
@@ -488,6 +627,10 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                         if (i == exchange_card) {
                             screen = SCREEN_EXCHANGE;
                             room.open();
+                        } else if (k >= 0) {
+                            out.kind = LauncherResult::PLAY_GBA;
+                            out.index = k;
+                            running = false;
                         } else {
                             out.kind = LauncherResult::PLAY;
                             out.index = i;
@@ -498,36 +641,44 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                 }
                 if (ImGui::IsItemFocused()) selected = i;
             };
-            for (int gen = 1; gen <= 2; gen++) {
+            static const char* kRowNames[3] = {"PREMIÈRE GÉNÉRATION", "DEUXIÈME GÉNÉRATION", "TROISIÈME GÉNÉRATION"};
+            for (int gen = 1; gen <= 3; gen++) {
                 const float y = origin.y + (gen - 1) * (label_h + row_h + spacing);
                 ImGui::SetCursorPos(ImVec2(origin.x, y));
-                ImGui::TextDisabled(gen == 1 ? "PREMIÈRE GÉNÉRATION" : "DEUXIÈME GÉNÉRATION");
-                int col = 0;
-                for (int i = 0; i < g_game_count; i++) {
-                    if (solo::game_gen(g_games[i].game) != gen) continue;
-                    card_at(i, origin.x + col * (col_w + spacing), y + label_h, col_w, row_h);
-                    col++;
+                ImGui::TextDisabled("%s", kRowNames[gen - 1]);
+                std::vector<int> row;
+                if (gen < 3) {
+                    for (int i = 0; i < g_game_count; i++)
+                        if (solo::game_gen(g_games[i].game) == gen) row.push_back(i);
+                } else {
+                    for (int i = gba_first; i < card_count; i++) row.push_back(i);
                 }
-                if (col == 0) {
+                const int n = (int)row.size() < 3 ? 3 : (int)row.size();
+                const float w = (left_w - spacing * (n - 1)) / n;
+                for (size_t c = 0; c < row.size(); c++) card_at(row[c], origin.x + c * (w + spacing), y + label_h, w, row_h);
+                if (row.empty()) {
                     ImGui::SetCursorPos(ImVec2(origin.x, y + label_h + row_h * 0.4f));
                     ImGui::TextDisabled("Aucune ROM de cette génération dans le dossier Roms.");
                 }
             }
-            card_at(exchange_card, origin.x + 3 * (col_w + spacing), origin.y + label_h, col_w, 2 * row_h + spacing + label_h);
-            ImGui::SetCursorPos(ImVec2(origin.x, origin.y + 2 * (label_h + row_h) + spacing * 2));
+            card_at(exchange_card, origin.x + left_w + spacing, origin.y + label_h, ex_w,
+                    3 * row_h + 2 * spacing + 2 * label_h);
+            ImGui::SetCursorPos(ImVec2(origin.x, origin.y + 3 * (label_h + row_h) + spacing * 3));
 
             if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) && !io.NavActive) selected = (selected + card_count - 1) % card_count;
             if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) && !io.NavActive) selected = (selected + 1) % card_count;
 
             ImGui::Spacing();
             const bool is_exchange = selected == exchange_card;
-            const ImVec4 accent = is_exchange ? kExchangeAccent : g_games[selected].accent;
-            const bool light_accent = !is_exchange && g_games[selected].game == solo::GAME_YELLOW;
+            const int sel_gba = gba_of(selected);
+            const ImVec4 accent = is_exchange ? kExchangeAccent : sel_gba >= 0 ? kGba[sel_gba].accent : g_games[selected].accent;
+            const bool light_accent = !is_exchange && sel_gba < 0 && g_games[selected].game == solo::GAME_YELLOW;
             ImGui::PushStyleColor(ImGuiCol_Button, accent);
             ImGui::PushStyleColor(ImGuiCol_Text, light_accent || is_exchange ? ImVec4(0.08f, 0.08f, 0.10f, 1.0f)
                                                                               : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
             std::string play = is_exchange ? std::string("Ouvrir l'Exchange Room")
-                                           : std::string("Jouer — ") + g_games[selected].name;
+                               : sel_gba >= 0 ? std::string("Jouer — Pokémon ") + kGba[sel_gba].name
+                                              : std::string("Jouer — ") + g_games[selected].name;
             bool go = ImGui::Button(play.c_str(), ImVec2(380.0f, 0.0f));
             ImGui::PopStyleColor(2);
             ImGui::SameLine();
@@ -540,6 +691,10 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                 if (is_exchange) {
                     screen = SCREEN_EXCHANGE;
                     room.open();
+                } else if (sel_gba >= 0) {
+                    out.kind = LauncherResult::PLAY_GBA;
+                    out.index = sel_gba;
+                    running = false;
                 } else {
                     out.kind = LauncherResult::PLAY;
                     out.index = selected;
@@ -699,6 +854,11 @@ int main(int argc, char* argv[]) {
                 screen = SCREEN_EXCHANGE;
                 last = g_game_count; /* carte Exchange Room */
                 exchange_message = "Échange terminé ! Parle au PNJ « Cable Club » de chaque partie pour récupérer ton Pokémon.";
+                continue;
+            }
+            if (res.kind == LauncherResult::PLAY_GBA) {
+                run_gba_game(res.index);
+                last = 0;
                 continue;
             }
             selected = res.index;

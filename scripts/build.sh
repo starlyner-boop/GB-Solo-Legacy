@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Pokémon Solo — build complet (PC)
+# GB Solo Legacy — build complet (PC)
 #
 #   1. applique nos modifications à gb-recompiled et compile gbrecomp
 #   2. identifie les ROMs du dossier Roms/ (Rouge, Bleu, Jaune)
 #   3. recompile chaque ROM en C, avec le patch natif d'échange et les
 #      symboles pret (seulement quand la ROM ou le patch change)
 #   4. compile un exécutable unique (lanceur + Exchange Room + jeux)
-#   5. prépare dist/PokemonSolo/
+#   5. prépare dist/GBSoloLegacy/
 #
 # Usage : scripts/build.sh [--clean] [--keep]
 #   --clean  repart de zéro
@@ -20,21 +20,21 @@ cd "$ROOT"
 KEEP=0
 for arg in "$@"; do
     case "$arg" in
-        --clean) rm -rf build dist/PokemonSolo/PokemonSolo.exe ;;
+        --clean) rm -rf build dist/GBSoloLegacy/GBSoloLegacy.exe ;;
         --keep) KEEP=1 ;;
     esac
 done
 START=$SECONDS
-step() { echo ""; echo "[$1/5] $2"; }
+step() { echo ""; echo "[$1/6] $2"; }
 
 cat <<'BANNER'
-Pokémon Solo — compilation
+GB Solo Legacy — compilation
 Chaque jeu est traduit de l'assembleur Game Boy vers du C, puis compilé en
 programme natif. C'est une vraie compilation :
   - durée : entre 10 et 20 minutes selon ta machine (le processeur tourne à
     fond, c'est normal) ;
   - espace disque : jusqu'à 4,6 Go pendant le build, nettoyés à la fin
-    (il ne reste que dist/PokemonSolo, environ 330 Mo) ;
+    (il ne reste que dist/GBSoloLegacy, environ 330 Mo) ;
   - réseau : uniquement pour télécharger les outils (llvm-mingw, CMake,
     Ninja, SDL2, ~250 Mo).
 BANNER
@@ -154,7 +154,7 @@ for id in red blue yellow gold silver crystal; do
 {
   "schema": "gbrecomp.native-patch",
   "version": 1,
-  "patch_id": "pokemonsolo.$id",
+  "patch_id": "gbsololegacy.$id",
   "rom": { "sha256": "$(sha256sum "$rom" | cut -d' ' -f1)", "size": $(stat -c %s "$rom") },
   "sources": ["${id}_patch.c"],
   "bindings": [
@@ -204,10 +204,75 @@ set -e
 echo ""
 [[ $status -eq 0 ]] || { echo "La compilation a échoué."; exit 1; }
 
+# --- 3e génération (GBA) : gba-recomp ----------------------------------------
+step 6 "3e génération : traduction des jeux GBA (gba-recomp, ~1 min 30 par jeu)"
+declare -A GBA_VERIFIED=(
+    [5b64eacf892920518db4ec664e62a086dd5f5bc8]=ruby
+    [3ccbbd45f8553c36463f13b938e833f652b793e4]=sapphire
+    [f3ae088181bf583e55daf962a92bb46f4f1d07b7]=emerald
+    [41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc]=firered
+    [574fa542ffebb14be69902d1d36f1ec0a4afd71e]=leafgreen
+)
+GBA_DIST="$ROOT/dist/GBSoloLegacy/gba"
+GBA_ROMS=()
+shopt -s nullglob nocaseglob
+for rom in "$ROOT"/Roms/*.gba; do
+    sha=$(sha1sum "$rom" | cut -d' ' -f1)
+    id="${GBA_VERIFIED[$sha]:-}"
+    if [[ -z "$id" ]]; then
+        code=$(dd if="$rom" bs=1 skip=$((0xAC)) count=4 2>/dev/null | tr -cd 'A-Z')
+        case "$code" in
+            AXV?) id=ruby ;; AXP?) id=sapphire ;; BPE?) id=emerald ;;
+            BPR?) id=firered ;; BPG?) id=leafgreen ;;
+            *) echo "   ignorée : $(basename "$rom") [$code]"; continue ;;
+        esac
+    fi
+    GBA_ROMS+=("$id=$rom")
+done
+shopt -u nullglob nocaseglob
+if [[ ${#GBA_ROMS[@]} -eq 0 ]]; then
+    echo "   aucune ROM GBA dans Roms/"
+elif ! command -v cargo >/dev/null; then
+    echo "   Rust (cargo) introuvable : la 3e génération est ignorée."
+    echo "   Installe Rust depuis https://rustup.rs puis relance le build."
+else
+    GBAR="$ROOT/third_party/gba-recomp"
+    if ! grep -q "GBA_RECOMP_CACHE" "$GBAR/crates/recomp/src/main.rs"; then
+        echo "   application de patches/gba-recomp.patch"
+        (cd "$GBAR" && git apply --whitespace=nowarn "$ROOT/patches/gba-recomp.patch")
+    fi
+    echo "   compilation de gba-recomp (Rust, ~5 min la première fois)"
+    export CARGO_TARGET_DIR="$ROOT/build/cargo"
+    export CARGO_ENCODED_RUSTFLAGS="$(printf -- '-L\x1fnative=%s' "$(cygpath -w "$ROOT/toolchain/gcc-compat" 2>/dev/null || echo "$ROOT/toolchain/gcc-compat")")"
+    (cd "$GBAR" && cargo build --release -p recomp --quiet)
+    mkdir -p "$GBA_DIST" "$ROOT/dist/GBSoloLegacy/saves"
+    cp "$CARGO_TARGET_DIR/release/recomp.exe" "$GBA_DIST/" 2>/dev/null || cp "$CARGO_TARGET_DIR/release/recomp" "$GBA_DIST/"
+    export GBA_RECOMP_CACHE="$GBA_DIST/cache"
+    for entry in "${GBA_ROMS[@]}"; do
+        id="${entry%%=*}"; rom="${entry#*=}"
+        # La sauvegarde se crée à côté de la ROM : on la place dans saves/.
+        dst="$ROOT/dist/GBSoloLegacy/saves/$id.gba"
+        cmp -s "$rom" "$dst" 2>/dev/null || cp "$rom" "$dst"
+        printf "   %-9s ... " "$id"
+        t0=$SECONDS
+        if "$GBA_DIST/recomp" prepare "$dst" > "$ROOT/build/gba-$id.log" 2>&1; then
+            echo "ok ($((SECONDS - t0)) s)"
+        else
+            echo "ÉCHEC (voir build/gba-$id.log)"; exit 1
+        fi
+    done
+fi
+
 # --- Distribution locale ----------------------------------------------------
-DIST="$ROOT/dist/PokemonSolo"
+DIST="$ROOT/dist/GBSoloLegacy"
 mkdir -p "$DIST/saves"
-cp "$BUILD/PokemonSolo.exe" "$DIST/" 2>/dev/null || cp "$BUILD/PokemonSolo" "$DIST/"
+# Ancien nom du projet : on COPIE les sauvegardes (jamais de déplacement).
+OLD_SAVES="$ROOT/dist/PokemonSolo/saves"
+if [[ -d "$OLD_SAVES" ]] && ! ls "$DIST/saves"/*.sav >/dev/null 2>&1; then
+    cp -rn "$OLD_SAVES/." "$DIST/saves/"
+    echo "   sauvegardes copiées depuis dist/PokemonSolo/saves"
+fi
+cp "$BUILD/GBSoloLegacy.exe" "$DIST/" 2>/dev/null || cp "$BUILD/GBSoloLegacy" "$DIST/"
 if [[ -n "${CMAKE_PREFIX_PATH:-}" && -f "$CMAKE_PREFIX_PATH/bin/SDL2.dll" ]]; then
     cp "$CMAKE_PREFIX_PATH/bin/SDL2.dll" "$DIST/"
 fi

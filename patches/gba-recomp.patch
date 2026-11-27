@@ -1,0 +1,44 @@
+diff --git a/crates/recomp/src/main.rs b/crates/recomp/src/main.rs
+index 9b511e5..e08c864 100644
+--- a/crates/recomp/src/main.rs
++++ b/crates/recomp/src/main.rs
+@@ -55,6 +55,7 @@ fn main() -> ExitCode {
+         Some("frames") => cmd_frames(&args[1..]),
+         Some("play") => play::cmd_play(&args[1..]),
+         Some("build") => cmd_build(&args[1..]),
++        Some("prepare") => cmd_prepare(&args[1..]),
+         Some("mp2k-scan") => cmd_mp2k_scan(&args[1..]),
+         Some("engine-scan") => cmd_engine_scan(&args[1..]),
+         Some("runc") => cmd_runc(&args[1..]),
+@@ -1024,6 +1025,14 @@ const TRANSLATION_REV: u32 = 5;
+ /// Cache key is the ROM's SHA-256 under the `TRANSLATION_REV` directory,
+ /// so stale natives can never load; superseded revision dirs are swept.
+ /// With `status`, build progress is reported as `STATUS building <pct>`.
++/// GB Solo Legacy: translate a cartridge into the play cache without
++/// opening a window (used at build time, so playing needs no compiler).
++fn cmd_prepare(args: &[String]) -> Result<(), String> {
++    let rom_path = args.first().ok_or("usage: recomp prepare <rom.gba>")?;
++    let rom = std::fs::read(rom_path).map_err(|e| format!("{rom_path}: {e}"))?;
++    ensure_native(rom_path, &rom, false, None, None).map(|_| ())
++}
++
+ fn ensure_native(
+     rom_path: &str,
+     rom: &[u8],
+@@ -1032,9 +1041,13 @@ fn ensure_native(
+     gamedb: Option<&gamedb::GameDb>,
+ ) -> Result<(libloading::Library, BlockTable), String> {
+     let sha = rom_sha256(rom);
+-    let base = dirs::cache_dir()
+-        .unwrap_or_else(std::env::temp_dir)
+-        .join("gba-recomp");
++    // GB Solo Legacy: translations can live next to the game (GBA_RECOMP_CACHE).
++    let base = match std::env::var_os("GBA_RECOMP_CACHE") {
++        Some(dir) => std::path::PathBuf::from(dir),
++        None => dirs::cache_dir()
++            .unwrap_or_else(std::env::temp_dir)
++            .join("gba-recomp"),
++    };
+     let dir = base.join(format!("t{TRANSLATION_REV}"));
+     // Sweep superseded revision directories — they can only hold stale
+     // translations no current binary will ever load.

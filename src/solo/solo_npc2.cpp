@@ -1,5 +1,5 @@
 /*
- * Pokémon Solo — PNJ d'échange de 2e génération (Or / Argent / Cristal).
+ * GB Solo Legacy — PNJ d'échange de 2e génération (Or / Argent / Cristal).
  *
  * Au 1er étage des Centres Pokémon, la réceptionniste du Centre Troc demande
  * « Voulez-vous échanger ? » (script du jeu), puis appelle le special

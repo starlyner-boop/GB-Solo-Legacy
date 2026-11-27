@@ -1,3 +1,6 @@
 [submodule "third_party/gb-recompiled"]
 	path = third_party/gb-recompiled
 	url = https://github.com/arcanite24/gb-recompiled
+[submodule "third_party/gba-recomp"]
+	path = third_party/gba-recomp
+	url = https://github.com/JRickey/gba-recomp

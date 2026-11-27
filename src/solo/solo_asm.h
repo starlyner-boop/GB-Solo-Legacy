@@ -1,4 +1,4 @@
-/* Pokémon Solo — mini-assembleur LR35902 pour les routines écrites en WRAM. */
+/* GB Solo Legacy — mini-assembleur LR35902 pour les routines écrites en WRAM. */
 #pragma once
 
 #include <stdint.h>

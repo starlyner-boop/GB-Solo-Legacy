@@ -1,7 +1,8 @@
-# Pokémon Solo Legacy
+# GB Solo Legacy
 
-Native PC recompilation of Pokémon **Red**, **Blue**, **Yellow**, **Gold**,
-**Silver** and **Crystal** in a single program, with one launcher, one shared
+Native PC recompilation of the Game Boy / Game Boy Color games Pokémon **Red**,
+**Blue**, **Yellow**, **Gold**, **Silver**, **Crystal**, and of the Game Boy Advance
+games **Ruby**, **Sapphire**, **Emerald**, **FireRed** and **LeafGreen** in a single program, with one launcher, one shared
 save folder and **trading between your own save files**.
 
 > **No ROMs are included.** You must provide your own legally obtained copies.
@@ -16,6 +17,10 @@ save folder and **trading between your own save files**.
 - **Static recompilation**: each game's Game Boy (LR35902) code is translated to
   C with [gb-recompiled](https://github.com/arcanite24/gb-recompiled) and
   compiled natively. All six games live in one executable.
+- **3rd generation**: the five GBA games are statically recompiled with
+  [gba-recomp](https://github.com/JRickey/gba-recomp) at build time and started
+  from the same launcher, each in its own window (built-in HLE BIOS, so no BIOS
+  file is needed). Trading is not available for Gen 3 yet.
 - **Launcher**: 1st generation and 2nd generation rows, save summary (trainer
   name, date, trainer ID), trade notifications, and the **Exchange Room**.
 - **Trading between saves**:
@@ -51,33 +56,39 @@ detected from the cartridge header and are playable, but without trading.
 | Gold | `d8b8a3600a465308c9953dfa04f0081c05bdcb94` |
 | Silver | `49b163f7e57702bc939d642a18f591de55d92dae` |
 | Crystal (rev. 0) | `f4cd194bdee0d04ca4eac29e09b8e4e9d818c133` |
+| Ruby (rev. 2) | `5b64eacf892920518db4ec664e62a086dd5f5bc8` |
+| Sapphire | `3ccbbd45f8553c36463f13b938e833f652b793e4` |
+| Emerald | `f3ae088181bf583e55daf962a92bb46f4f1d07b7` |
+| FireRed | `41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc` |
+| LeafGreen | `574fa542ffebb14be69902d1d36f1ec0a4afd71e` |
 
 ## Building (Windows)
 
-Requirements: [Git for Windows](https://git-scm.com/) (for Git Bash) and an
-internet connection for the first build.
+Requirements: [Git for Windows](https://git-scm.com/) (for Git Bash), an
+internet connection for the first build, and [Rust](https://rustup.rs) for the
+3rd generation (the GBA games are skipped if Rust is missing).
 
 ```powershell
-git clone --recursive https://github.com/starlyner-boop/Pokemon-solo-legacy
-cd Pokemon-solo-legacy
+git clone --recursive https://github.com/starlyner-boop/GB-Solo-Legacy
+cd GB-Solo-Legacy
 # put your ROMs (.gb / .gbc) in a folder named Roms
 .\build.ps1
 ```
 
 The build downloads a portable toolchain into `toolchain/` (llvm-mingw, CMake,
 Ninja, SDL2), so nothing is installed system-wide. It then translates each ROM
-to C and compiles everything into `dist\PokemonSolo\PokemonSolo.exe`.
+to C and compiles everything into `dist\GBSoloLegacy\GBSoloLegacy.exe`.
 
 - **Time**: 10 to 20 minutes depending on your machine. It is a real
   compilation, so the CPU stays at 100% the whole time.
 - **Disk space**: up to **4.6 GB** during the build. The intermediate files are
-  deleted at the end, leaving only `dist\PokemonSolo` (about 330 MB). Use
+  deleted at the end, leaving only `dist\GBSoloLegacy` (about 330 MB). Use
   `.uild.ps1 -Keep` to keep them.
 
-Saves are stored in `dist\PokemonSolo\saves\`.
+Saves are stored in `dist\GBSoloLegacy\saves\`.
 
-Useful options: `PokemonSolo.exe --game red|blue|yellow|gold|silver|crystal`,
-`PokemonSolo.exe --exchange`, `.\build.ps1 -Clean`.
+Useful options: `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
+`GBSoloLegacy.exe --exchange`, `.\build.ps1 -Clean`.
 
 ## How it works
 
@@ -96,7 +107,16 @@ Useful options: `PokemonSolo.exe --game red|blue|yellow|gold|silver|crystal`,
 ## Credits
 
 - [gb-recompiled](https://github.com/arcanite24/gb-recompiled) (MIT), the
-  static recompiler and runtime.
+  static recompiler and runtime for Game Boy / Game Boy Color.
+- [gba-recomp](https://github.com/JRickey/gba-recomp) (MIT / Apache-2.0), the
+  static recompiler and runtime for Game Boy Advance.
 - [pret](https://github.com/pret) for the pokered, pokeyellow, pokegold and
   pokecrystal disassemblies and symbol files.
-- Pokémon is a trademark of Nintendo, Creatures Inc. and GAME FREAK inc.
+- Pokémon is a trademark of Nintendo, Creatures Inc. and GAME FREAK inc. Game
+  names are used only to describe compatibility.
+
+## License
+
+The original code of this repository is released under the [MIT License](LICENSE).
+It grants no rights to any game, ROM or trademark. gb-recompiled is MIT-licensed
+by its authors.
