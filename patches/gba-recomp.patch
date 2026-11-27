@@ -42,3 +42,23 @@ index 9b511e5..e08c864 100644
      let dir = base.join(format!("t{TRANSLATION_REV}"));
      // Sweep superseded revision directories — they can only hold stale
      // translations no current binary will ever load.
+diff --git a/crates/recomp/src/play.rs b/crates/recomp/src/play.rs
+index 32db16d..d91c6d3 100644
+--- a/crates/recomp/src/play.rs
++++ b/crates/recomp/src/play.rs
+@@ -1148,10 +1148,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+             (key, b.bit())
+         })
+         .collect();
+-    let pad = match icfg.device {
+-        input_config::Device::Gamepad => build_gilrs(),
+-        input_config::Device::Keyboard => None,
+-    };
++    // GB Solo Legacy: games are started from our launcher, so gba-launcher's
++    // input.cfg may not exist. Always open gamepads; the keyboard map above
++    // stays active in parallel.
++    let _ = icfg.device;
++    let pad = build_gilrs();
+ 
+     // Screen simulation (see crates/screen): temporal response on the emulated-
+     // frame stream, color LUT to the display's colorspace, and a GPU grid pass.
