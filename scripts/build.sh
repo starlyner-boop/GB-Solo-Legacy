@@ -36,9 +36,11 @@ PRET="$ROOT/third_party/pret"
 
 # --- gb-recompiled + nos modifications --------------------------------------
 PATCH="$ROOT/patches/gb-recompiled.patch"
-if git -C "$GBR" diff --quiet; then
+# Détection par le contenu (fonctionne aussi hors dépôt git, ex. archive zip).
+if ! grep -q "prefixed-symbols" "$GBR/recompiler/src/main.cpp"; then
     echo "==> Application de patches/gb-recompiled.patch"
-    git -C "$GBR" apply "$PATCH"
+    (cd "$GBR" && git apply --whitespace=nowarn "$PATCH")
+    rm -f "$GBR/build/bin/gbrecomp" "$GBR/build/bin/gbrecomp.exe" # recompiler avec le patch
 fi
 echo "==> Compilation de gbrecomp"
 [[ -f "$GBR/build/build.ninja" ]] || cmake -G Ninja -S "$GBR" -B "$GBR/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
