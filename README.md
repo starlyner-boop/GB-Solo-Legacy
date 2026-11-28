@@ -48,7 +48,7 @@ save folder and **trading between your own save files**.
   presets to `dist\GBSoloLegacy\shaders`. Cg and Slang presets are not supported.
 - **Deleting saves**: open a game in the launcher, choose *Delete save* and
   type the game's name to confirm. Options > *Delete all saves* erases every
-  save (type `DELETE ALL`). When Google Drive is connected, the cloud copies are
+  save (type `DELETE ALL`). When a cloud server is set up, the cloud copies are
   deleted too.
 - Save states are disabled on purpose: they could desynchronize trades.
 
@@ -96,9 +96,10 @@ The Android build downloads a portable JDK, Android SDK/NDK and Gradle into
 [Android SDK license terms](https://developer.android.com/studio/terms). The
 APK is written to `dist\GBSoloLegacy.apk` (arm64 phones).
 
-Cloud saves (Google Drive) need an OAuth client: copy
-`src/launcher/cloud_client.example.h` to `src/launcher/cloud_client.h` and fill
-it in. Without it, cloud saves are simply disabled.
+Cloud saves use **your own WebDAV server** (Nextcloud, ownCloud, Synology/QNAP
+NAS, Koofr, Yandex Disk...): Options > *Cloud saves (WebDAV)*, enter the
+WebDAV address, user name and password (an app password is best). Saves are
+kept in a `GBSoloLegacy` folder there and synced between your PC and phone.
 
 The build downloads a portable toolchain into `toolchain/` (llvm-mingw, CMake,
 Ninja, SDL2), so nothing is installed system-wide. It then translates each ROM

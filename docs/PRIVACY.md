@@ -3,48 +3,29 @@
 _Last updated: November 28, 2026_
 
 GB Solo Legacy is a free, open-source launcher that runs Game Boy and Game Boy
-Advance games you own, on Windows and Android. This page explains what happens
-to your data when you use its optional **Cloud saves (Google Drive)** feature.
+Advance games you own, on Windows and Android.
 
-## What the app accesses
+## Cloud saves (WebDAV)
 
-When you choose **Options → Cloud saves → Connect**, you sign in with your
-Google account and grant the app the `drive.file` permission. With it, the app
-can only see and change **the files it created itself** in your Google Drive.
-It cannot read, list or modify any other file in your Drive.
-
-The app creates one folder named **GB Solo Legacy** in your Drive and stores
-in it:
+The optional **Cloud saves** feature stores your saves on **a WebDAV server you
+choose** (for example your own Nextcloud, a NAS, or a storage provider). The
+app sends to that server only:
 
 - your game save files (`.sav`, `.rtc`);
-- the trade file (`exchange.dat`) used by the in-app Exchange Room.
+- the trade file (`exchange.dat`) used by the in-app Exchange Room;
+- a small `index.txt` listing those files.
 
-Game ROMs are never uploaded.
+They are stored in a `GBSoloLegacy` folder at the address you enter. Game ROMs
+are never uploaded.
 
-## Where your data goes
+## What stays on your device
 
-Your saves go **directly from your device to your own Google Drive**. The
-developer of GB Solo Legacy runs no server: no save, account information or
-usage data is ever sent to the developer or to any third party.
+The server address, user name and password are stored only on your device, in
+the app's save folder (`cloud.ini`). On Windows the password is encrypted with
+your Windows account. **Options > Disconnect cloud server** forgets them.
 
-The sign-in token is stored only on your device (in the app's save folder,
-`cloud.ini`) so that the app can keep syncing without asking you to sign in
-again.
+## No developer server
 
-## How to stop sharing
-
-- In the app: **Options → Disconnect Google Drive** removes the token from your device.
-- In your Google account: revoke access at
-  <https://myaccount.google.com/permissions>.
-- Your saves stay in the **GB Solo Legacy** folder of your Drive until you
-  delete it.
-
-## Google API Services User Data Policy
-
-GB Solo Legacy's use and transfer of information received from Google APIs
-adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
-including the Limited Use requirements.
-
-## Contact
-
-Questions: open an issue at <https://github.com/starlyner-boop/GB-Solo-Legacy/issues>.
+The developer of GB Solo Legacy runs no server: no save, account information or
+usage data is ever sent to the developer or to any third party other than the
+WebDAV server you configure.

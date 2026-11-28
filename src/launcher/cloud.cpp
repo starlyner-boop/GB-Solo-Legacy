@@ -1,13 +1,5 @@
 #include "cloud.h"
 
-/* Identifiants OAuth : cloud_client.h (non publié, voir cloud_client.example.h).
- * Sans ce fichier, la sauvegarde en ligne est désactivée. */
-#if __has_include("cloud_client.h")
-#include "cloud_client.h"
-#else
-#define GBSOLO_GOOGLE_CLIENT_ID ""
-#define GBSOLO_GOOGLE_CLIENT_SECRET ""
-#endif
 #include "http.h"
 
 #include <stdio.h>
@@ -32,175 +24,57 @@ namespace cloud {
 
 namespace {
 
-/* drive.file : seuls les fichiers créés par l'appli (la connexion par code
- * n'accepte pas drive.appdata). Ils sont rangés dans un dossier visible. */
-const char* kScope = "https://www.googleapis.com/auth/drive.file";
-const char* kFolderName = "GB Solo Legacy";
-std::string g_folder;  /* identifiant du dossier dans le Drive */
+const char* kFolder = "GBSoloLegacy/"; /* dossier créé dans l'adresse WebDAV */
+const char* kIndex = "index.txt";      /* empreintes des fichiers en ligne */
 
 std::mutex g_mu;
 std::condition_variable g_cv;
 Status g_status;
 std::string g_dir;
 std::thread g_thread;
-std::mutex g_thread_mu;  /* g_thread est relancé par l'interface et par la surveillance */
-bool g_cancel = false;
-std::vector<int> g_choice;  /* -1 = pas encore choisi, 0 = en ligne, 1 = local */
+std::mutex g_thread_mu; /* g_thread est relancé par l'interface et par la surveillance */
 
 /* état persistant (saves/cloud.ini, jamais synchronisé) */
-std::string g_refresh;
+Config g_cfg;
 std::map<std::string, std::string> g_base;
-std::string g_access;
-time_t g_access_expiry = 0;
 
 /* suppressions en attente (saves/cloud_delete.ini), protégées par g_mu */
 std::set<std::string> g_tomb;
 bool g_tomb_all = false;
 
-bool configured() { return GBSOLO_GOOGLE_CLIENT_ID[0] != 0; }
+bool g_playing = false;    /* une partie est en cours : envoi seulement */
+bool g_first_done = false; /* première synchro de la session terminée */
 
 std::string state_path() { return (fs::path(g_dir) / "cloud.ini").string(); }
-
-void load_state() {
-    g_refresh.clear();
-    g_base.clear();
-    std::ifstream in(state_path());
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
-        if (k == "refresh_token") g_refresh = v;
-        else if (k.rfind("base.", 0) == 0) g_base[k.substr(5)] = v;
-    }
-}
-
 std::string pending_path() { return (fs::path(g_dir) / "cloud_delete.ini").string(); }
 
-/* à appeler avec g_mu verrouillé */
-void save_pending_locked() {
-    if (g_tomb.empty() && !g_tomb_all) {
-        std::error_code ec;
-        fs::remove(pending_path(), ec);
-        return;
-    }
-    std::ofstream out(pending_path(), std::ios::binary | std::ios::trunc);
-    out << "# GB Solo Legacy - saves deleted on this device, to delete from Google Drive\n";
-    if (g_tomb_all) out << "*\n";
-    for (const std::string& n : g_tomb) out << n << "\n";
-}
+/* --- petits outils ----------------------------------------------------- */
 
-void load_pending() {
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_tomb.clear();
-    g_tomb_all = false;
-    std::ifstream in(pending_path());
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty() || line[0] == '#') continue;
-        if (line == "*") g_tomb_all = true;
-        else g_tomb.insert(line);
-    }
-}
-
-bool forgotten(const std::string& n) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    return g_tomb_all || g_tomb.count(n) > 0;
-}
-
-void save_state() {
-    std::ostringstream o;
-    o << "# GB Solo Legacy - sauvegarde en ligne (ne pas partager : contient la connexion Google)\n";
-    if (!g_refresh.empty()) o << "refresh_token=" << g_refresh << "\n";
-    for (auto& [k, v] : g_base) o << "base." << k << "=" << v << "\n";
-    const std::string tmp = state_path() + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << o.str();
-    }
-    std::error_code ec;
-    fs::rename(tmp, state_path(), ec);
-}
-
-void set_state(State s, const std::string& msg = std::string(), bool ok = true) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_status.state = s;
-    if (!msg.empty() || s == State::Idle) {
-        g_status.message = msg;
-        g_status.last_ok = ok;
-    }
-}
-
-/* --- JSON minimal (réponses de Google) --------------------------------- */
-
-std::string json_value(const std::string& j, const std::string& key, size_t from = 0, size_t to = std::string::npos) {
-    const std::string pat = "\"" + key + "\"";
-    size_t p = j.find(pat, from);
-    if (p == std::string::npos || p >= to) return std::string();
-    p = j.find(':', p + pat.size());
-    if (p == std::string::npos) return std::string();
-    p++;
-    while (p < j.size() && isspace((unsigned char)j[p])) p++;
-    std::string v;
-    if (p < j.size() && j[p] == '"') {
-        for (p++; p < j.size() && j[p] != '"'; p++) {
-            if (j[p] == '\\' && p + 1 < j.size()) {
-                p++;
-                v += j[p] == 'n' ? '\n' : j[p];
-            } else {
-                v += j[p];
-            }
-        }
-    } else {
-        while (p < j.size() && (isalnum((unsigned char)j[p]) || j[p] == '-' || j[p] == '.')) v += j[p++];
-    }
-    return v;
-}
-
-std::string json_escape(const std::string& s) {
+std::string base64(const std::string& in) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string o;
-    for (char c : s) {
-        if (c == '"' || c == '\\') o += '\\';
-        o += c;
+    size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        const unsigned v = ((unsigned char)in[i] << 16) | ((unsigned char)in[i + 1] << 8) | (unsigned char)in[i + 2];
+        o += t[v >> 18];
+        o += t[(v >> 12) & 63];
+        o += t[(v >> 6) & 63];
+        o += t[v & 63];
+    }
+    if (i + 1 == in.size()) {
+        const unsigned v = (unsigned char)in[i] << 16;
+        o += t[v >> 18];
+        o += t[(v >> 12) & 63];
+        o += "==";
+    } else if (i + 2 == in.size()) {
+        const unsigned v = ((unsigned char)in[i] << 16) | ((unsigned char)in[i + 1] << 8);
+        o += t[v >> 18];
+        o += t[(v >> 12) & 63];
+        o += t[(v >> 6) & 63];
+        o += '=';
     }
     return o;
 }
-
-std::string form(const std::vector<std::pair<std::string, std::string>>& kv) {
-    std::string o;
-    for (auto& [k, v] : kv) {
-        if (!o.empty()) o += '&';
-        o += k + "=" + url_encode(v);
-    }
-    return o;
-}
-
-/* --- jetons --------------------------------------------------------------- */
-
-/* "" si OK, sinon message d'erreur ; "signed_out" si la connexion est révoquée. */
-std::string ensure_access() {
-    if (!g_access.empty() && time(nullptr) + 60 < g_access_expiry) return std::string();
-    if (g_refresh.empty()) return "signed_out";
-    const HttpResponse r = http_request("POST", "https://oauth2.googleapis.com/token",
-                                        {"Content-Type: application/x-www-form-urlencoded"},
-                                        form({{"client_id", GBSOLO_GOOGLE_CLIENT_ID},
-                                              {"client_secret", GBSOLO_GOOGLE_CLIENT_SECRET},
-                                              {"refresh_token", g_refresh},
-                                              {"grant_type", "refresh_token"}}));
-    if (r.status == 200) {
-        g_access = json_value(r.body, "access_token");
-        g_access_expiry = time(nullptr) + atoi(json_value(r.body, "expires_in").c_str());
-        return g_access.empty() ? "bad token response" : std::string();
-    }
-    if (r.status == 400 || r.status == 401) return "signed_out";
-    return r.status ? "Google error " + std::to_string(r.status) : "no connection (" + r.error + ")";
-}
-
-std::vector<std::string> auth() { return {"Authorization: Bearer " + g_access}; }
-
-/* --- fichiers --------------------------------------------------------- */
 
 std::string fnv_hex(const std::string& d) {
     uint64_t h = 0xcbf29ce484222325ull;
@@ -243,37 +117,6 @@ bool synced_name(const std::string& n) {
     return n == "exchange.dat" || ends(".sav") || ends(".rtc");
 }
 
-std::string local_date(const fs::path& p) {
-    std::error_code ec;
-    const auto ft = fs::last_write_time(p, ec);
-    if (ec) return "-";
-    const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-        ft - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-    const time_t t = std::chrono::system_clock::to_time_t(sys);
-    char b[32];
-    strftime(b, sizeof(b), "%Y-%m-%d %H:%M", localtime(&t));
-    return b;
-}
-
-struct Remote {
-    std::string id, hash, date;
-    time_t mtime = 0;  /* date de la version en ligne (UTC) */
-};
-
-/* « 2026-11-28T13:41:00.000Z » -> time_t */
-time_t parse_utc(const std::string& d) {
-    struct tm t = {};
-    if (sscanf(d.c_str(), "%d-%d-%dT%d:%d:%d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec) != 6)
-        return 0;
-    t.tm_year -= 1900;
-    t.tm_mon -= 1;
-#if defined(_WIN32)
-    return _mkgmtime(&t);
-#else
-    return timegm(&t);
-#endif
-}
-
 time_t local_mtime(const fs::path& p) {
     std::error_code ec;
     const auto ft = fs::last_write_time(p, ec);
@@ -283,110 +126,199 @@ time_t local_mtime(const fs::path& p) {
     return std::chrono::system_clock::to_time_t(sys);
 }
 
-bool g_playing = false;      /* une partie est en cours : envoi seulement */
-bool g_first_done = false;   /* première synchro de la session terminée */
-
-/* Trouve (ou crée) le dossier « GB Solo Legacy » du Drive. */
-std::string ensure_folder() {
-    if (!g_folder.empty()) return std::string();
-    const std::string q = url_encode(std::string("name='") + kFolderName +
-                                     "' and mimeType='application/vnd.google-apps.folder' and trashed=false");
-    HttpResponse r = http_request("GET", "https://www.googleapis.com/drive/v3/files?q=" + q + "&fields=files(id)", auth(), "");
-    if (r.status != 200) return r.status ? "Drive error " + std::to_string(r.status) : "no connection (" + r.error + ")";
-    g_folder = json_value(r.body, "id");
-    if (!g_folder.empty()) return std::string();
-    std::vector<std::string> h = auth();
-    h.push_back("Content-Type: application/json; charset=UTF-8");
-    r = http_request("POST", "https://www.googleapis.com/drive/v3/files?fields=id", h,
-                     std::string("{\"name\":\"") + kFolderName + "\",\"mimeType\":\"application/vnd.google-apps.folder\"}");
-    if (r.status != 200) return r.status ? "Drive error " + std::to_string(r.status) : "no connection (" + r.error + ")";
-    g_folder = json_value(r.body, "id");
-    return g_folder.empty() ? "cannot create the Drive folder" : std::string();
+/* « https://cloud.exemple.fr/remote.php/dav/... » -> « cloud.exemple.fr » */
+std::string host_of(const std::string& url) {
+    size_t a = url.find("://");
+    a = a == std::string::npos ? 0 : a + 3;
+    const size_t b = url.find_first_of("/:", a);
+    return url.substr(a, b == std::string::npos ? std::string::npos : b - a);
 }
 
-std::string list_remote(std::map<std::string, Remote>* out) {
-    std::string err = ensure_folder();
-    if (!err.empty()) return err;
-    const std::string q = url_encode("'" + g_folder + "' in parents and trashed=false");
-    const HttpResponse r = http_request(
-        "GET",
-        "https://www.googleapis.com/drive/v3/files?q=" + q +
-            "&pageSize=1000&fields=files(id%2Cname%2CmodifiedTime%2CappProperties)",
-        auth(), "");
-    if (r.status != 200) return r.status ? "Drive error " + std::to_string(r.status) : "no connection (" + r.error + ")";
-    /* chaque objet commence par "id" (ordre des champs demandés) */
-    size_t p = r.body.find("\"files\"");
-    while (p != std::string::npos) {
-        const size_t a = r.body.find("\"id\"", p);
-        if (a == std::string::npos) break;
-        const size_t b = r.body.find("\"id\"", a + 4);
+std::string normalize_url(std::string u) {
+    while (!u.empty() && isspace((unsigned char)u.back())) u.pop_back();
+    while (!u.empty() && isspace((unsigned char)u.front())) u.erase(0, 1);
+    if (!u.empty() && u.find("://") == std::string::npos) u = "https://" + u;
+    if (!u.empty() && u.back() != '/') u += '/';
+    return u;
+}
+
+/* --- état persistant ----------------------------------------------------- */
+
+void load_state() {
+    g_cfg = Config();
+    g_base.clear();
+    std::ifstream in(state_path());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+        if (k == "url") g_cfg.url = v;
+        else if (k == "user") g_cfg.user = v;
+        else if (k == "password") g_cfg.password = unprotect_secret(v);
+        else if (k.rfind("base.", 0) == 0) g_base[k.substr(5)] = v;
+    }
+}
+
+void save_state() {
+    std::ostringstream o;
+    o << "# GB Solo Legacy - cloud saves (WebDAV). Do not share: contains your server login.\n";
+    if (!g_cfg.url.empty()) {
+        o << "url=" << g_cfg.url << "\n";
+        o << "user=" << g_cfg.user << "\n";
+        o << "password=" << protect_secret(g_cfg.password) << "\n";
+    }
+    for (auto& [k, v] : g_base) o << "base." << k << "=" << v << "\n";
+    const std::string tmp = state_path() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << o.str();
+    }
+    std::error_code ec;
+    fs::rename(tmp, state_path(), ec);
+}
+
+/* à appeler avec g_mu verrouillé */
+void save_pending_locked() {
+    if (g_tomb.empty() && !g_tomb_all) {
+        std::error_code ec;
+        fs::remove(pending_path(), ec);
+        return;
+    }
+    std::ofstream out(pending_path(), std::ios::binary | std::ios::trunc);
+    out << "# GB Solo Legacy - saves deleted on this device, to delete from the server\n";
+    if (g_tomb_all) out << "*\n";
+    for (const std::string& n : g_tomb) out << n << "\n";
+}
+
+void load_pending() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_tomb.clear();
+    g_tomb_all = false;
+    std::ifstream in(pending_path());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        if (line == "*") g_tomb_all = true;
+        else g_tomb.insert(line);
+    }
+}
+
+bool forgotten(const std::string& n) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_tomb_all || g_tomb.count(n) > 0;
+}
+
+void set_state(State s, const std::string& msg = std::string(), bool ok = true) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_status.state = s;
+    if (s == State::Idle) g_first_done = true; /* même après une erreur : la surveillance reprend */
+    if (!msg.empty() || s == State::Idle) {
+        g_status.message = msg;
+        g_status.last_ok = ok;
+    }
+}
+
+/* --- WebDAV ---------------------------------------------------------------- */
+
+struct Remote {
+    std::string hash;
+    time_t mtime = 0;
+};
+
+std::vector<std::string> auth(const Config& c) {
+    return {"Authorization: Basic " + base64(c.user + ":" + c.password)};
+}
+
+std::string folder_url(const Config& c) { return normalize_url(c.url) + kFolder; }
+
+std::string file_url(const Config& c, const std::string& name) { return folder_url(c) + url_encode(name); }
+
+std::string http_error(const HttpResponse& r, const char* what) {
+    if (r.status == 0) return "no connection (" + r.error + ")";
+    if (r.status == 401) return "wrong user name or password";
+    if (r.status == 403) return "access refused by the server";
+    if (r.status == 404 || r.status == 409) return "WebDAV address not found";
+    if (r.status == 507) return "server storage is full";
+    return std::string(what) + " error " + std::to_string(r.status);
+}
+
+/* Crée le dossier GBSoloLegacy/ s'il n'existe pas. */
+std::string ensure_folder(const Config& c) {
+    const HttpResponse r = http_request("MKCOL", folder_url(c), auth(c), "");
+    if (r.status == 201 || r.status == 405 || r.status == 301 || r.status == 302) return std::string();
+    return http_error(r, "folder");
+}
+
+/* index.txt : « nom<TAB>empreinte<TAB>date » par ligne */
+std::string read_index(const Config& c, std::map<std::string, Remote>* out) {
+    const HttpResponse r = http_request("GET", file_url(c, kIndex), auth(c), "");
+    if (r.status == 404) return std::string(); /* rien en ligne pour l'instant */
+    if (r.status != 200) return http_error(r, "index");
+    std::istringstream in(r.body);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+        if (b == std::string::npos) continue;
+        const std::string name = line.substr(0, a);
+        if (!synced_name(name)) continue;
         Remote rm;
-        rm.id = json_value(r.body, "id", a, b);
-        const std::string name = json_value(r.body, "name", a, b);
-        rm.hash = json_value(r.body, "h", a, b);
-        std::string d = json_value(r.body, "modifiedTime", a, b); /* 2026-11-28T13:41:00.000Z */
-        rm.mtime = parse_utc(d);
-        if (d.size() >= 16) {
-            d[10] = ' ';
-            d = d.substr(0, 16) + " UTC";
-        }
-        rm.date = d;
-        if (!name.empty() && synced_name(name)) (*out)[name] = rm;
-        p = b;
+        rm.hash = line.substr(a + 1, b - a - 1);
+        rm.mtime = (time_t)atoll(line.c_str() + b + 1);
+        (*out)[name] = rm;
     }
     return std::string();
 }
 
-std::string upload(const std::string& name, const std::string& data, const std::string& hash, const std::string& id) {
-    const std::string boundary = "gbsolo_boundary_7f3a91";
-    std::string meta = "{\"appProperties\":{\"h\":\"" + hash + "\"}";
-    if (id.empty()) meta += ",\"name\":\"" + json_escape(name) + "\",\"parents\":[\"" + g_folder + "\"]";
-    meta += "}";
-    std::string body = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + meta + "\r\n--" +
-                       boundary + "\r\nContent-Type: application/octet-stream\r\n\r\n" + data + "\r\n--" + boundary + "--";
-    std::vector<std::string> h = auth();
-    h.push_back("Content-Type: multipart/related; boundary=" + boundary);
-    const HttpResponse r =
-        id.empty() ? http_request("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", h, body)
-                   : http_request("PATCH", "https://www.googleapis.com/upload/drive/v3/files/" + id + "?uploadType=multipart",
-                                  h, body);
-    if (r.status == 200) return std::string();
-    return r.status ? "upload error " + std::to_string(r.status) : "no connection (" + r.error + ")";
+std::string write_index(const Config& c, const std::map<std::string, Remote>& idx) {
+    std::ostringstream o;
+    o << "# GB Solo Legacy - cloud saves index (name, hash, date)\n";
+    for (auto& [n, rm] : idx) o << n << "\t" << rm.hash << "\t" << (long long)rm.mtime << "\n";
+    std::vector<std::string> h = auth(c);
+    h.push_back("Content-Type: text/plain; charset=utf-8");
+    const HttpResponse r = http_request("PUT", file_url(c, kIndex), h, o.str());
+    if (r.status == 200 || r.status == 201 || r.status == 204) return std::string();
+    return http_error(r, "index upload");
 }
 
-std::string remove_remote(const std::string& id) {
-    const HttpResponse r = http_request("DELETE", "https://www.googleapis.com/drive/v3/files/" + id, auth(), "");
-    if (r.status == 204 || r.status == 200 || r.status == 404) return std::string();
-    return r.status ? "delete error " + std::to_string(r.status) : "no connection (" + r.error + ")";
+std::string upload(const Config& c, const std::string& name, const std::string& data) {
+    std::vector<std::string> h = auth(c);
+    h.push_back("Content-Type: application/octet-stream");
+    const HttpResponse r = http_request("PUT", file_url(c, name), h, data);
+    if (r.status == 200 || r.status == 201 || r.status == 204) return std::string();
+    return http_error(r, "upload");
 }
 
-std::string download(const std::string& id, std::string* data) {
-    const HttpResponse r = http_request("GET", "https://www.googleapis.com/drive/v3/files/" + id + "?alt=media", auth(), "");
-    if (r.status != 200) return r.status ? "download error " + std::to_string(r.status) : "no connection (" + r.error + ")";
+std::string download(const Config& c, const std::string& name, std::string* data) {
+    const HttpResponse r = http_request("GET", file_url(c, name), auth(c), "");
+    if (r.status != 200) return http_error(r, "download");
     *data = r.body;
     return std::string();
 }
 
-/* --- synchronisation -------------------------------------------------- */
+std::string remove_remote(const Config& c, const std::string& name) {
+    const HttpResponse r = http_request("DELETE", file_url(c, name), auth(c), "");
+    if (r.status == 200 || r.status == 204 || r.status == 404) return std::string();
+    return http_error(r, "delete");
+}
+
+/* --- synchronisation ----------------------------------------------------- */
 
 void sync_thread() {
     set_state(State::Syncing);
-    std::string err = ensure_access();
-    if (err == "signed_out") {
-        g_refresh.clear();
-        save_state();
-        set_state(State::SignedOut, "Google sign-in expired: connect again.", false);
-        return;
-    }
+    const Config c = g_cfg;
+    std::map<std::string, Remote> remote;
+    std::string err = read_index(c, &remote);
     if (!err.empty()) {
         set_state(State::Idle, "Cloud sync failed: " + err, false);
         return;
     }
-    std::map<std::string, Remote> remote;
-    if (!(err = list_remote(&remote)).empty()) {
-        set_state(State::Idle, "Cloud sync failed: " + err, false);
-        return;
-    }
+    bool index_dirty = false;
+
     /* fichiers supprimés par le joueur : d'abord en ligne */
     std::set<std::string> tombs;
     bool tomb_all;
@@ -402,20 +334,27 @@ void sync_thread() {
                 ++it;
                 continue;
             }
-            if (!(err = remove_remote(it->second.id)).empty()) {
+            if (!(err = remove_remote(c, it->first)).empty()) {
                 set_state(State::Idle, "Cloud sync failed: " + err, false);
                 return;
             }
             g_base.erase(it->first);
             n_del++;
+            index_dirty = true;
             it = remote.erase(it);
         }
+        if (index_dirty && !(err = write_index(c, remote)).empty()) {
+            set_state(State::Idle, "Cloud sync failed: " + err, false);
+            return;
+        }
+        index_dirty = false;
         for (const std::string& n : tombs) g_base.erase(n);
         std::lock_guard<std::mutex> lk(g_mu);
         for (const std::string& n : tombs) g_tomb.erase(n);
         if (tomb_all) g_tomb_all = false;
         save_pending_locked();
     }
+
     /* état de chaque fichier */
     struct Item {
         std::string name, lhash, data;
@@ -442,15 +381,15 @@ void sync_thread() {
         if (it.lhash == rh) {
             if (!rh.empty()) g_base[n] = rh;
         } else if (rh.empty()) {
-            up.push_back(n);          /* pas encore en ligne */
+            up.push_back(n);        /* pas encore en ligne */
         } else if (!it.local) {
-            down.push_back(n);        /* pas encore sur cet appareil */
+            down.push_back(n);      /* pas encore sur cet appareil */
         } else if (rh == base) {
-            up.push_back(n);          /* seule la copie locale a changé */
+            up.push_back(n);        /* seule la copie locale a changé */
         } else if (it.lhash == base) {
-            down.push_back(n);        /* seule la copie en ligne a changé */
+            down.push_back(n);      /* seule la copie en ligne a changé */
         } else {
-            conflicts.push_back(n);   /* les deux ont changé */
+            conflicts.push_back(n); /* les deux ont changé */
         }
     }
     bool playing;
@@ -465,27 +404,39 @@ void sync_thread() {
     }
     /* pendant une partie, on ne remplace jamais un fichier en cours d'utilisation */
     if (playing) down.clear();
+
     int n_up = 0, n_down = 0;
+    if (!up.empty() && !(err = ensure_folder(c)).empty()) {
+        set_state(State::Idle, "Cloud sync failed: " + err, false);
+        return;
+    }
     for (const std::string& n : up) {
         if (forgotten(n)) continue;
         Item& it = items[n];
-        if ((err = upload(n, it.data, it.lhash, remote.count(n) ? remote[n].id : std::string())).empty()) {
-            g_base[n] = it.lhash;
-            n_up++;
-        } else {
-            break;
-        }
+        if (!(err = upload(c, n, it.data)).empty()) break;
+        g_base[n] = it.lhash;
+        remote[n].hash = it.lhash;
+        remote[n].mtime = local_mtime(fs::path(g_dir) / n);
+        index_dirty = true;
+        n_up++;
+    }
+    /* l'index reflète ce qui a été envoyé, même après une erreur */
+    if (index_dirty) {
+        const std::string e2 = write_index(c, remote);
+        if (err.empty()) err = e2;
     }
     if (err.empty()) {
         for (const std::string& n : down) {
             if (forgotten(n)) continue; /* supprimé pendant la synchro */
             std::string data;
-            if (!(err = download(remote[n].id, &data)).empty()) break;
+            if (!(err = download(c, n, &data)).empty()) break;
+            const std::string h = fnv_hex(data);
+            if (h != remote[n].hash) continue; /* envoi en cours depuis un autre appareil : plus tard */
             if (!write_file(fs::path(g_dir) / n, data)) {
                 err = "cannot write " + n;
                 break;
             }
-            g_base[n] = fnv_hex(data);
+            g_base[n] = h;
             n_down++;
         }
     }
@@ -497,7 +448,7 @@ void sync_thread() {
     if (!err.empty()) {
         set_state(State::Idle, "Cloud sync failed: " + err, false);
     } else if (n_del && !n_up && !n_down) {
-        set_state(State::Idle, "Deleted saves removed from Google Drive");
+        set_state(State::Idle, "Deleted saves removed from the server");
     } else if (n_up || n_down) {
         set_state(State::Idle, "Cloud saves synced (" + std::to_string(n_up) + " sent, " + std::to_string(n_down) + " received)");
     } else {
@@ -505,63 +456,39 @@ void sync_thread() {
     }
 }
 
-void sign_in_thread() {
-    const HttpResponse r = http_request("POST", "https://oauth2.googleapis.com/device/code",
-                                        {"Content-Type: application/x-www-form-urlencoded"},
-                                        form({{"client_id", GBSOLO_GOOGLE_CLIENT_ID}, {"scope", kScope}}));
-    if (r.status != 200) {
-        set_state(State::SignedOut, r.status ? "Google error " + std::to_string(r.status) : "No connection (" + r.error + ")", false);
+/* Teste l'adresse, le compte et l'écriture, puis enregistre. */
+void connect_thread(Config c) {
+    c.url = normalize_url(c.url);
+    std::string err;
+    if (c.url.rfind("https://", 0) != 0 && c.url.rfind("http://", 0) != 0) err = "the address must start with https://";
+    if (err.empty()) {
+        /* l'adresse donnée doit exister (le dossier GBSoloLegacy y est créé) */
+        err = ensure_folder(c);
+    }
+    std::map<std::string, Remote> idx;
+    if (err.empty()) err = read_index(c, &idx);
+    if (!err.empty()) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_status.state = g_cfg.url.empty() ? State::NotConfigured : State::Idle;
+        g_status.message = "Connection failed: " + err;
+        g_status.last_ok = false;
         return;
     }
-    const std::string device = json_value(r.body, "device_code");
-    int interval = atoi(json_value(r.body, "interval").c_str());
-    if (interval < 5) interval = 5;
-    const time_t expires = time(nullptr) + atoi(json_value(r.body, "expires_in").c_str());
+    const bool same = c.url == g_cfg.url && c.user == g_cfg.user;
+    g_cfg = c;
+    if (!same) {
+        g_base.clear(); /* autre serveur : tout est comparé à nouveau */
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_tomb.clear();
+        g_tomb_all = false;
+        save_pending_locked();
+    }
+    save_state();
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_status.user_code = json_value(r.body, "user_code");
-        g_status.verify_url = json_value(r.body, "verification_url");
-        if (g_status.verify_url.empty()) g_status.verify_url = "https://www.google.com/device";
-        g_status.state = State::SigningIn;
+        g_status.server = host_of(c.url);
     }
-    while (time(nullptr) < expires) {
-        {
-            std::unique_lock<std::mutex> lk(g_mu);
-            if (g_cv.wait_for(lk, std::chrono::seconds(interval), [] { return g_cancel; })) {
-                g_status.state = State::SignedOut;
-                return;
-            }
-        }
-        const HttpResponse t = http_request("POST", "https://oauth2.googleapis.com/token",
-                                            {"Content-Type: application/x-www-form-urlencoded"},
-                                            form({{"client_id", GBSOLO_GOOGLE_CLIENT_ID},
-                                                  {"client_secret", GBSOLO_GOOGLE_CLIENT_SECRET},
-                                                  {"device_code", device},
-                                                  {"grant_type", "urn:ietf:params:oauth:grant-type:device_code"}}));
-        if (t.status == 200) {
-            g_refresh = json_value(t.body, "refresh_token");
-            g_access = json_value(t.body, "access_token");
-            g_access_expiry = time(nullptr) + atoi(json_value(t.body, "expires_in").c_str());
-            g_base.clear(); /* nouveau compte : tout est comparé à nouveau */
-            g_folder.clear();
-            {
-                std::lock_guard<std::mutex> lk(g_mu);
-                g_tomb.clear(); /* suppressions d'un autre compte */
-                g_tomb_all = false;
-                save_pending_locked();
-            }
-            save_state();
-            sync_thread();
-            return;
-        }
-        const std::string e = json_value(t.body, "error");
-        if (e == "slow_down") interval += 5;
-        else if (e != "authorization_pending" && !e.empty()) {
-            set_state(State::SignedOut, e == "access_denied" ? "Google sign-in refused." : "Google sign-in failed: " + e, false);
-            return;
-        }
-    }
-    set_state(State::SignedOut, "The sign-in code expired.", false);
+    sync_thread();
 }
 
 void join() {
@@ -607,9 +534,10 @@ void init(const std::string& save_dir) {
     load_pending();
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_status.state = !configured() ? State::NotConfigured : g_refresh.empty() ? State::SignedOut : State::Idle;
+        g_status.state = g_cfg.url.empty() ? State::NotConfigured : State::Idle;
+        g_status.server = host_of(g_cfg.url);
     }
-    if (configured() && !g_watch.joinable()) g_watch = std::thread(watch_thread);
+    if (!g_watch.joinable()) g_watch = std::thread(watch_thread);
 }
 
 Status status() {
@@ -619,60 +547,46 @@ Status status() {
 
 bool busy() {
     std::lock_guard<std::mutex> lk(g_mu);
-    return !g_first_done && (g_status.state == State::Syncing || g_status.state == State::Conflict);
+    return !g_first_done && g_status.state == State::Syncing;
 }
 
-void set_playing(bool playing) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    g_playing = playing;
-}
+Config config() { return g_cfg; }
 
-void start_sign_in() {
-    if (!configured()) return;
+void connect(const Config& c) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (g_status.state == State::Syncing || g_status.state == State::SigningIn || g_status.state == State::Conflict) return;
-        g_status.state = State::SigningIn;
-        g_status.user_code.clear();
-        g_cancel = false;
+        if (g_status.state == State::Syncing || g_status.state == State::Connecting) return;
+        g_status.state = State::Connecting;
+        g_status.message = "Connecting to " + host_of(normalize_url(c.url)) + "...";
+        g_status.last_ok = true;
     }
     std::lock_guard<std::mutex> tl(g_thread_mu);
     if (g_thread.joinable()) g_thread.join();
-    g_thread = std::thread(sign_in_thread);
+    g_thread = std::thread(connect_thread, c);
 }
 
-void cancel_sign_in() {
+void disconnect() {
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        g_cancel = true;
+        if (g_status.state == State::Syncing || g_status.state == State::Connecting) return;
     }
-    g_cv.notify_all();
     join();
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (g_status.state == State::SigningIn) g_status.state = State::SignedOut;
-}
-
-void sign_out() {
-    if (busy()) return;
-    join();
-    g_refresh.clear();
-    g_access.clear();
+    g_cfg = Config();
     g_base.clear();
-    g_folder.clear();
     save_state();
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_tomb.clear();
         g_tomb_all = false;
         save_pending_locked();
+        g_status.server.clear();
     }
-    set_state(State::SignedOut, "Disconnected from Google Drive.");
+    set_state(State::NotConfigured, "Disconnected from the WebDAV server.");
 }
 
 bool signed_in() {
     std::lock_guard<std::mutex> lk(g_mu);
-    return g_status.state != State::NotConfigured && g_status.state != State::SignedOut &&
-           g_status.state != State::SigningIn;
+    return g_status.state != State::NotConfigured && g_status.state != State::Connecting;
 }
 
 bool forget(const std::vector<std::string>& names, bool all) {
@@ -688,12 +602,16 @@ bool forget(const std::vector<std::string>& names, bool all) {
     return true;
 }
 
+void set_playing(bool playing) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_playing = playing;
+}
+
 void start_sync() {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_status.state != State::Idle) return;
         g_status.state = State::Syncing;
-        g_cancel = false;
     }
     std::lock_guard<std::mutex> tl(g_thread_mu);
     if (g_thread.joinable()) g_thread.join();
@@ -701,17 +619,13 @@ void start_sync() {
 }
 
 void resolve(int index, bool keep_local) {
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        if (index >= 0 && index < (int)g_choice.size()) g_choice[index] = keep_local ? 1 : 0;
-    }
-    g_cv.notify_all();
+    (void)index;
+    (void)keep_local;
 }
 
 void wait() {
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (g_status.state == State::SigningIn || g_status.state == State::Conflict) g_cancel = true;
         g_watch_stop = true;
     }
     g_cv.notify_all();

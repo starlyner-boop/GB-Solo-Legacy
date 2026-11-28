@@ -251,16 +251,18 @@ $btn.Add_Click({
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $bash
     $script_ = (Join-Path $root "scripts/install.sh") -replace '\\', '/'
-    $psi.Arguments = "-c `"bash '$script_' $($opts -join ' ') 2>&1`""
+    $psi.Arguments = "-c `"bash '$script_' $($opts -join ' ') < /dev/null 2>&1`""
     $psi.WorkingDirectory = $root
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardInput = $true # sans entrée valide, sha1sum (MSYS) échoue
     $psi.CreateNoWindow = $true
     $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
     [GbSoloLineSink]::Attach($p, $script:queue)
     $p.Start() | Out-Null
+    $p.StandardInput.Close()
     $p.BeginOutputReadLine()
     $script:proc = $p
     $script:start = Get-Date

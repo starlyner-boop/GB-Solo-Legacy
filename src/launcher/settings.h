@@ -53,7 +53,7 @@ public:
     bool draw(Settings& s, const NavInput& nav, float title_scale);
     bool capturing() const { return capture_ >= 0; }
     /* Une saisie de texte (confirmation) est ouverte. */
-    bool typing() const { return confirm_.active(); }
+    bool typing() const { return confirm_.active() || form_; }
     /* Les sauvegardes ont été supprimées depuis l'ouverture (accueil à rafraîchir). */
     bool saves_changed() const { return saves_changed_; }
     /* Fin de capture : touche clavier ou bouton/gâchette de manette. */
@@ -63,7 +63,11 @@ public:
 
 private:
     void cloud_action(const cloud::Status& cs);
-    void draw_sign_in(const cloud::Status& cs, float title_scale);
+    void draw_webdav(const NavInput& nav, float title_scale);
+    bool form_ = false;     /* formulaire WebDAV ouvert */
+    int form_row_ = 0;      /* 0 adresse, 1 utilisateur, 2 mot de passe, 3 Connect, 4 Cancel */
+    cloud::Config form_cfg_;
+    bool form_wait_ = false; /* connexion lancée depuis le formulaire */
     void draw_picker(Settings& s, const NavInput& nav, float title_scale);
     void cycle_shader(Settings& s, int dir);
     void open_picker(const Settings& s);

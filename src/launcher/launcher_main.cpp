@@ -892,7 +892,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
     solo::OptionsScreen options;
     Screen screen = initial_screen;
     if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) { /* captures automatisées */
-        if (!strcmp(forced, "options") || !strcmp(forced, "shaders") || !strcmp(forced, "delete-all")) screen = SCREEN_OPTIONS;
+        if (!strcmp(forced, "options") || !strcmp(forced, "shaders") || !strcmp(forced, "delete-all") || !strcmp(forced, "webdav")) screen = SCREEN_OPTIONS;
         if (!strcmp(forced, "exchange")) screen = SCREEN_EXCHANGE;
         if (!strcmp(forced, "panel-delete")) g_force_ask_delete = true;
         if ((!strcmp(forced, "panel") || !strcmp(forced, "panel-delete")) && !grid.empty() && grid[0][0].kind == Tile::GB) {
@@ -947,7 +947,16 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: if (!ev.key.repeat) nav.back = true; break;
                         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: if (!ev.key.repeat) nav.accept = true; break;
                         case SDL_SCANCODE_UP: nav.up = true; break;
-                        case SDL_SCANCODE_DOWN: nav.down = true; break;
+                        case SDL_SCANCODE_DOWN: case SDL_SCANCODE_TAB: nav.down = true; break;
+                        case SDL_SCANCODE_V: /* coller */
+                            if (ev.key.keysym.mod & KMOD_CTRL) {
+                                if (char* clip = SDL_GetClipboardText()) {
+                                    for (char* c = clip; *c; c++)
+                                        if ((unsigned char)*c >= 0x20) nav.text += *c;
+                                    SDL_free(clip);
+                                }
+                            }
+                            break;
                         default: break;
                     }
                     continue;
@@ -1190,7 +1199,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 ImU32 cc = dim;
                 if (cst.state == solo::cloud::State::Syncing) cl = "Cloud: syncing...";
                 else if (cst.state == solo::cloud::State::Conflict) cl = "Cloud: waiting for your choice";
-                else if ((cst.state == solo::cloud::State::Idle || cst.state == solo::cloud::State::SignedOut) &&
+                else if ((cst.state == solo::cloud::State::Idle || cst.state == solo::cloud::State::NotConfigured) &&
                          !cst.message.empty()) {
                     cl = cst.message.c_str();
                     cc = cst.last_ok ? IM_COL32(140, 210, 160, 255) : IM_COL32(242, 140, 120, 255);
@@ -1276,7 +1285,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 const bool online = solo::cloud::signed_in();
                 del_confirm.open("Delete this save?",
                                  "Your " + sel.full + " save will be erased\n" +
-                                     (online ? "on this device AND in your Google Drive." : "from this device.") +
+                                     (online ? "on this device AND on your cloud server." : "from this device.") +
                                      "\nThis cannot be undone.",
                                  word);
             }

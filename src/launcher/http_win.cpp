@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winhttp.h>
+#include <wincrypt.h>
 
 namespace solo {
 
@@ -77,6 +78,24 @@ HttpResponse http_request(const std::string& method, const std::string& url, con
     }
     if (con) WinHttpCloseHandle(con);
     WinHttpCloseHandle(ses);
+    return r;
+}
+
+/* Chiffrement lié au compte Windows (DPAPI) du mot de passe WebDAV. */
+std::string protect_secret_win(const std::string& plain) {
+    DATA_BLOB in{(DWORD)plain.size(), (BYTE*)plain.data()}, out{};
+    if (!CryptProtectData(&in, L"GB Solo Legacy", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
+        return std::string();
+    std::string r((const char*)out.pbData, out.cbData);
+    LocalFree(out.pbData);
+    return r;
+}
+
+std::string unprotect_secret_win(const std::string& blob) {
+    DATA_BLOB in{(DWORD)blob.size(), (BYTE*)blob.data()}, out{};
+    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return std::string();
+    std::string r((const char*)out.pbData, out.cbData);
+    LocalFree(out.pbData);
     return r;
 }
 

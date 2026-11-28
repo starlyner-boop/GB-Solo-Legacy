@@ -95,9 +95,11 @@ dans `toolchain/android` (~2 Go, une seule fois) et demande d'accepter les
 [conditions du SDK Android](https://developer.android.com/studio/terms).
 L'APK est créé dans `dist\GBSoloLegacy.apk` (téléphones arm64).
 
-La sauvegarde en ligne (Google Drive) demande un client OAuth : copie
-`src/launcher/cloud_client.example.h` en `src/launcher/cloud_client.h` et
-remplis-le. Sans lui, la sauvegarde en ligne est simplement désactivée.
+La sauvegarde en ligne utilise **ton propre serveur WebDAV** (Nextcloud,
+ownCloud, NAS Synology/QNAP, Koofr, Yandex Disk...) : Options > *Cloud saves
+(WebDAV)*, saisis l'adresse WebDAV, l'utilisateur et le mot de passe (de
+préférence un mot de passe d'application). Les sauvegardes sont rangées dans
+un dossier `GBSoloLegacy` et synchronisées entre le PC et le téléphone.
 
 Le build traduit chaque jeu en C puis compile le tout :
 
@@ -145,8 +147,8 @@ Les sauvegardes sont dans `dist/GBSoloLegacy/saves/`.
   formats Cg et Slang ne sont pas pris en charge.
 - **Supprimer une sauvegarde** : ouvre le jeu dans le lanceur, choisis
   *Delete save* et recopie le nom du jeu pour confirmer. Options > *Delete all
-  saves* efface toutes les sauvegardes (recopier `DELETE ALL`). Si Google Drive
-  est connecté, les copies en ligne sont aussi supprimées.
+  saves* efface toutes les sauvegardes (recopier `DELETE ALL`). Si un serveur
+  de sauvegarde est configuré, les copies en ligne sont aussi supprimées.
 
 ## Roadmap
 

@@ -116,7 +116,7 @@ endif()
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/launcher/shader.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-function")
 
 if(WIN32)
-    target_link_libraries(GBSoloLegacy PRIVATE winhttp)
+    target_link_libraries(GBSoloLegacy PRIVATE winhttp crypt32)
 endif()
 
 if(MINGW)

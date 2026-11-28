@@ -329,38 +329,138 @@ constexpr int ROW_COUNT = ROW_BACK + 1;
 }  // namespace
 
 void OptionsScreen::cloud_action(const cloud::Status& cs) {
-    if (cs.state == cloud::State::SignedOut) cloud::start_sign_in();
-    else if (cs.state == cloud::State::Idle) cloud::start_sync();
+    if (cs.state == cloud::State::Idle && !form_) {
+        cloud::start_sync();
+        return;
+    }
+    if (cs.state == cloud::State::Syncing || cs.state == cloud::State::Connecting) return;
+    /* formulaire WebDAV, prérempli */
+    form_ = true;
+    form_row_ = 0;
+    form_wait_ = false;
+    form_cfg_ = cloud::config();
+    if (form_cfg_.url.empty()) form_cfg_.url = "https://";
+    g_text_entry = true;
+    SDL_StartTextInput(); /* clavier à l'écran sur Android */
 }
 
-/* Connexion : le code à saisir sur google.com/device, en grand. */
-void OptionsScreen::draw_sign_in(const cloud::Status& cs, float title_scale) {
+/* Formulaire de connexion WebDAV : adresse, utilisateur, mot de passe. */
+void OptionsScreen::draw_webdav(const NavInput& nav, float title_scale) {
+    const cloud::Status cs = cloud::status();
+    auto close_form = [&]() {
+        form_ = false;
+        g_text_entry = false;
+#if defined(__ANDROID__)
+        SDL_StopTextInput();
+#endif
+    };
+    /* connexion réussie : on referme */
+    if (form_wait_ && cs.state != cloud::State::Connecting) {
+        form_wait_ = false;
+        if (cs.last_ok) {
+            close_form();
+            return;
+        }
+    }
+    const bool waiting = cs.state == cloud::State::Connecting;
+    bool do_connect = false;
+    if (!waiting) {
+        if (nav.up) form_row_ = (form_row_ + 4) % 5;
+        if (nav.down) form_row_ = (form_row_ + 1) % 5;
+        std::string* field = form_row_ == 0 ? &form_cfg_.url : form_row_ == 1 ? &form_cfg_.user
+                           : form_row_ == 2 ? &form_cfg_.password : nullptr;
+        if (field) {
+            for (char c : nav.text)
+                if ((unsigned char)c >= 0x20 && field->size() < 512) *field += c;
+            if (nav.erase && !field->empty()) {
+                /* efface un caractère UTF-8 entier */
+                size_t n = field->size() - 1;
+                while (n > 0 && ((unsigned char)(*field)[n] & 0xC0) == 0x80) n--;
+                field->resize(n);
+            }
+        }
+        if (nav.accept) {
+            if (form_row_ < 2) form_row_++;
+            else if (form_row_ == 4) {
+                close_form();
+                return;
+            } else do_connect = true;
+        }
+        if (nav.back) {
+            close_form();
+            return;
+        }
+    }
+
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wpos = ImGui::GetWindowPos(), wsize = ImGui::GetWindowSize();
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     ImGui::SetWindowFontScale(title_scale);
-    ImGui::TextUnformatted("Connect Google Drive");
+    ImGui::TextUnformatted("Cloud saves (WebDAV)");
     ImGui::SetWindowFontScale(1.0f);
-    const float cx = wpos.x + wsize.x * 0.5f;
-    float y = wpos.y + wsize.y * 0.28f;
-    if (cs.user_code.empty()) {
-        text_centered(dl, wpos.x, wsize.x, y, dim, "Contacting Google...");
-        return;
+    ImGui::TextDisabled("Nextcloud, ownCloud, Synology/QNAP NAS, Koofr, Yandex Disk...  \xC2\xB7  Ctrl+V: paste  \xC2\xB7  "
+                        "Up/Down: field  \xC2\xB7  Esc/B: cancel");
+    const float x0 = wpos.x + ImGui::GetStyle().WindowPadding.x;
+    const float width = wsize.x - 2 * ImGui::GetStyle().WindowPadding.x;
+    float y = wpos.y + ImGui::GetCursorPosY() + 24.0f;
+    const char* labels[3] = {"WebDAV address", "User name", "Password (an app password is best)"};
+    const char* hints[3] = {"e.g. https://cloud.example.com/remote.php/dav/files/me/", "", ""};
+    const float fh = ImGui::GetFontSize() + 22.0f;
+    const bool blink = fmod(ImGui::GetTime(), 1.0) < 0.55;
+    for (int i = 0; i < 3; i++) {
+        dl->AddText(ImVec2(x0 + 4.0f, y), dim, labels[i]);
+        y += ImGui::GetFontSize() + 8.0f;
+        const ImVec2 mn(x0, y), mx(x0 + width, y + fh);
+        dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, form_row_ == i ? 14 : 7), 10.0f);
+        if (form_row_ == i) draw_neon(dl, mn, mx, ImVec4(0.55f, 0.62f, 0.78f, 1.0f), 10.0f, breath(ImGui::GetTime()) * 0.8f);
+        std::string v = i == 0 ? form_cfg_.url : i == 1 ? form_cfg_.user : std::string(form_cfg_.password.size(), '*');
+        if (form_row_ == i && blink && !waiting) v += "_";
+        /* champ trop long : on montre la fin */
+        while (!v.empty() && ImGui::CalcTextSize(v.c_str()).x > width - 36.0f) v.erase(0, 1);
+        dl->AddText(ImVec2(x0 + 16.0f, y + 11.0f), text, v.c_str());
+        if (i == 0 && hints[0][0] && form_row_ == 0)
+            dl->AddText(ImVec2(x0 + 4.0f, y + fh + 4.0f), dim, hints[0]);
+        if (!waiting && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+            form_row_ = i;
+            SDL_StartTextInput();
+        }
+        y += fh + (i == 0 ? 34.0f : 18.0f);
     }
-    text_centered(dl, wpos.x, wsize.x, y, dim, "On your phone or computer, open:");
-    y += 34.0f;
-    text_centered(dl, wpos.x, wsize.x, y, text, cs.verify_url.c_str(), 1.4f);
-    y += 70.0f;
-    text_centered(dl, wpos.x, wsize.x, y, dim, "and enter this code:");
+    /* boutons */
+    y += 8.0f;
+    const char* bl[2] = {waiting ? "Connecting..." : "Connect", "Cancel"};
+    const float bw = (width - 20.0f) * 0.5f;
+    for (int i = 0; i < 2; i++) {
+        const ImVec2 mn(x0 + i * (bw + 20.0f), y), mx(mn.x + bw, y + fh);
+        const bool focus = form_row_ == 3 + i;
+        dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, focus ? 16 : 7), 10.0f);
+        if (focus) draw_neon(dl, mn, mx, ImVec4(0.30f, 0.62f, 0.96f, 1.0f), 10.0f, breath(ImGui::GetTime()));
+        text_centered(dl, mn.x, bw, mn.y + 11.0f, text, bl[i]);
+        if (!waiting && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+            if (i == 0) do_connect = true;
+            else {
+                close_form();
+                return;
+            }
+        }
+    }
+    y += fh + 22.0f;
+    if (!cs.message.empty() && (form_wait_ || waiting || !cs.last_ok))
+        dl->AddText(ImVec2(x0 + 4.0f, y), cs.last_ok ? IM_COL32(140, 210, 160, 255) : IM_COL32(242, 140, 120, 255),
+                    cs.message.c_str());
     y += 40.0f;
-    const ImVec2 ts = ImGui::CalcTextSize(cs.user_code.c_str());
-    const float sc = 3.0f;
-    const ImVec2 mn(cx - ts.x * sc * 0.5f - 30.0f, y - 12.0f), mx(cx + ts.x * sc * 0.5f + 30.0f, y + ts.y * sc + 12.0f);
-    dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, 12), 14.0f);
-    draw_neon(dl, mn, mx, ImVec4(0.30f, 0.62f, 0.96f, 1.0f), 14.0f, breath(ImGui::GetTime()));
-    text_centered(dl, wpos.x, wsize.x, y, text, cs.user_code.c_str(), sc);
-    y += ts.y * sc + 60.0f;
-    text_centered(dl, wpos.x, wsize.x, y, dim, "Waiting for Google...   (Esc / B: cancel)");
+    dl->AddText(ImVec2(x0 + 4.0f, y), dim,
+                "Saves go to the GBSoloLegacy folder at this address. The password stays on this device"
+#if defined(_WIN32)
+                " (encrypted with your Windows account)."
+#else
+                "."
+#endif
+    );
+    if (do_connect && !waiting) {
+        form_wait_ = true;
+        cloud::connect(form_cfg_);
+    }
 }
 
 void OptionsScreen::open() {
@@ -378,6 +478,7 @@ void OptionsScreen::debug_open(const std::string& what) {
     settings_load(&s);
     if (what == "shaders") open_picker(s);
     if (what == "delete-all") open_delete_all(cloud::status());
+    if (what == "webdav") cloud_action(cloud::status());
 }
 
 void OptionsScreen::open_picker(const Settings& s) {
@@ -392,7 +493,7 @@ void OptionsScreen::open_picker(const Settings& s) {
 void OptionsScreen::open_delete_all(const cloud::Status& cs) {
     confirm_.open("Delete ALL saves?",
                   cloud_online(cs) ? "Every game save and the Exchange Room will be erased\n"
-                                     "on this device AND in your Google Drive.\nThis cannot be undone."
+                                     "on this device AND on your cloud server.\nThis cannot be undone."
                                    : "Every game save and the Exchange Room will be erased\n"
                                      "from this device. This cannot be undone.",
                   "DELETE ALL");
@@ -492,13 +593,12 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             const bool online = cloud::signed_in();
             delete_all_saves();
             saves_changed_ = true;
-            notice_ = online ? "Deleted (this device + Google Drive)" : "Deleted from this device";
+            notice_ = online ? "Deleted (this device + cloud server)" : "Deleted from this device";
         }
         nav = NavInput(); /* la fenêtre garde le clavier ; l'écran est dessiné dessous */
     }
-    if (cs.state == cloud::State::SigningIn) {
-        if (nav.back || nav.accept) cloud::cancel_sign_in();
-        draw_sign_in(cs, title_scale);
+    if (form_) {
+        draw_webdav(nav, title_scale);
         return false;
     }
     if (capture_ < 0) {
@@ -513,11 +613,15 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             s.window = (s.window + (nav.right ? 1 : WIN_COUNT - 1)) % WIN_COUNT;
         }
         if (row_ == ROW_SHADER && (nav.left || nav.right)) cycle_shader(s, nav.right ? 1 : -1);
+        if (row_ == ROW_CLOUD && nav.right && cs.state == cloud::State::Idle) { /* modifier le serveur */
+            form_ = true;
+            cloud_action(cloud::Status());
+        }
         if (nav.accept) {
             if (row_ == ROW_SHADER) open_picker(s);
             else if (row_ == ROW_DELETE_ALL) open_delete_all(cs);
             else if (row_ == ROW_CLOUD) cloud_action(cs);
-            else if (row_ == ROW_CLOUD_OUT) cloud::sign_out();
+            else if (row_ == ROW_CLOUD_OUT) cloud::disconnect();
             else if (row_ >= ROW_FIRST_ACTION && row_ < ROW_RESET) capture_ = row_ - ROW_FIRST_ACTION;
             else if (row_ == ROW_RESET) settings_defaults(&s);
             else if (row_ == ROW_BACK) {
@@ -594,20 +698,20 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             }
         } else if (r == ROW_DELETE_ALL) {
             label = "Delete all saves";
-            v1 = !notice_.empty() ? notice_ : cloud_online(cs) ? "This device + Google Drive" : "This device";
+            v1 = !notice_.empty() ? notice_ : cloud_online(cs) ? "This device + cloud server" : "This device";
         } else if (r == ROW_CLOUD) {
-            label = "Cloud saves (Google Drive)";
+            label = "Cloud saves (WebDAV)";
             switch (cs.state) {
-                case cloud::State::NotConfigured: v1 = "Not available in this build"; break;
-                case cloud::State::SignedOut: v1 = "Connect"; break;
+                case cloud::State::NotConfigured: v1 = "Set up a server"; break;
+                case cloud::State::Connecting: v1 = "Connecting..."; break;
                 case cloud::State::Syncing: v1 = "Syncing..."; break;
                 case cloud::State::Conflict: v1 = "Waiting for your choice"; break;
-                default: v1 = "Connected  \xC2\xB7  Sync now"; break;
+                default: v1 = cs.server + "  \xC2\xB7  Sync now  (Right: edit)"; break;
             }
             if (!cs.message.empty()) v2 = cs.message;
         } else if (r == ROW_CLOUD_OUT) {
-            label = "Disconnect Google Drive";
-            if (cs.state == cloud::State::SignedOut || cs.state == cloud::State::NotConfigured) v1 = "-";
+            label = "Disconnect cloud server";
+            if (cs.state == cloud::State::NotConfigured) v1 = "-";
         } else if (r < ROW_RESET) {
             const int a = r - ROW_FIRST_ACTION;
             label = kActionLabel[a];
@@ -647,7 +751,7 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
         } else if (tapped == ROW_CLOUD) {
             cloud_action(cs);
         } else if (tapped == ROW_CLOUD_OUT) {
-            cloud::sign_out();
+            cloud::disconnect();
         } else if (tapped == ROW_RESET) {
             settings_defaults(&s);
         } else if (tapped == ROW_BACK) {
