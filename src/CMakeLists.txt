@@ -18,9 +18,20 @@ set(SOLO_GEN_DIR "" CACHE PATH "Dossier des jeux générés")
 set(SOLO_GAMES "" CACHE STRING "Jeux à inclure")
 set(GBRT_DIR "" CACHE PATH "Runtime gb-recompiled")
 
-find_package(SDL2 REQUIRED)
+if(ANDROID)
+    # SDL2 compilé depuis ses sources par le projet Gradle (android/app/jni)
+    if(NOT TARGET SDL2::SDL2)
+        add_library(SDL2::SDL2 ALIAS SDL2)
+    endif()
+else()
+    find_package(SDL2 REQUIRED)
+endif()
 
 add_compile_options(-ffunction-sections -fdata-sections -Wno-unused-parameter)
+if(ANDROID)
+    # seul SDL_main doit être visible (SDLActivity) : appels directs, tables plus petites
+    add_compile_options(-fvisibility=hidden -g0)
+endif()
 
 # --- Runtime partagé ----------------------------------------------------------
 add_library(gbrt STATIC
@@ -53,16 +64,30 @@ target_compile_definitions(gbrt PUBLIC GB_HAS_SDL2 GBRT_ENABLE_NATIVE_PATCHES)
 target_compile_options(gbrt PRIVATE -w)
 
 # --- Exécutable -----------------------------------------------------------------
-add_executable(GBSoloLegacy
+if(ANDROID)
+    # SDLActivity charge libmain.so et appelle SDL_main
+    add_library(GBSoloLegacy SHARED)
+    set_target_properties(GBSoloLegacy PROPERTIES OUTPUT_NAME main)
+else()
+    add_executable(GBSoloLegacy)
+endif()
+target_sources(GBSoloLegacy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher_main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/exchange_room.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/process_win.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/settings.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/gba_player.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/cloud.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/http.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/http_win.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/confirm.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/shader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen1.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_store.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc2.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_convert.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen3.cpp
 )
 target_include_directories(GBSoloLegacy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/solo ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
 target_link_libraries(GBSoloLegacy PRIVATE gbrt)
@@ -81,6 +106,18 @@ foreach(game IN LISTS SOLO_GAMES)
     string(TOUPPER ${game} GAME_UPPER)
     target_compile_definitions(GBSoloLegacy PRIVATE PS_HAS_${GAME_UPPER})
 endforeach()
+
+if(ANDROID)
+    target_link_libraries(GBSoloLegacy PRIVATE android log)
+    target_link_options(GBSoloLegacy PRIVATE -Wl,--gc-sections)
+endif()
+
+# stb_image (textures des shaders) : code tiers, sans avertissements
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/launcher/shader.cpp PROPERTIES COMPILE_OPTIONS "-Wno-unused-function")
+
+if(WIN32)
+    target_link_libraries(GBSoloLegacy PRIVATE winhttp)
+endif()
 
 if(MINGW)
     # libc++/libunwind intégrées : seul SDL2.dll accompagne l'exécutable

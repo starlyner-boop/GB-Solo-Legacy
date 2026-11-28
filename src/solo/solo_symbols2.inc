@@ -44,6 +44,10 @@ uint16_t sGameDataEnd;
 uint16_t sChecksum;
 uint16_t sPlayerData;
 uint16_t sPokemonData;
+uint16_t wGameTimeHours;
+uint16_t wGameTimeMinutes;
+uint16_t wJohtoBadges;
+uint16_t wKantoBadges;
 #else
     /* gold (pokegold.sym) */
     {
@@ -91,6 +95,10 @@ uint16_t sPokemonData;
         .sChecksum = 0xad69,
         .sPlayerData = 0xa009,
         .sPokemonData = 0xa88a,
+        .wGameTimeHours = 0xd1eb,
+        .wGameTimeMinutes = 0xd1ed,
+        .wJohtoBadges = 0xd57c,
+        .wKantoBadges = 0xd57d,
     },
     /* silver (pokesilver.sym) */
     {
@@ -138,6 +146,10 @@ uint16_t sPokemonData;
         .sChecksum = 0xad69,
         .sPlayerData = 0xa009,
         .sPokemonData = 0xa88a,
+        .wGameTimeHours = 0xd1eb,
+        .wGameTimeMinutes = 0xd1ed,
+        .wJohtoBadges = 0xd57c,
+        .wKantoBadges = 0xd57d,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -185,5 +197,9 @@ uint16_t sPokemonData;
         .sChecksum = 0xad0d,
         .sPlayerData = 0xa009,
         .sPokemonData = 0xa865,
+        .wGameTimeHours = 0xd4c4,
+        .wGameTimeMinutes = 0xd4c6,
+        .wJohtoBadges = 0xd857,
+        .wKantoBadges = 0xd858,
     },
 #endif

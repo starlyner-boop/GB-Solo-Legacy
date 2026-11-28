@@ -73,14 +73,31 @@ Le Pokémon reçu garde son dresseur d'origine et son surnom, comme un vrai
 échange (bonus d'expérience, et désobéissance sans les badges requis).
 L'état des échanges est dans `saves/exchange.dat`.
 
-## Compiler (Windows)
+## Compiler (Windows et Android)
 
 Les outils sont portables, dans `toolchain/` (llvm-mingw, CMake, Ninja, SDL2).
 Rien n'est installé sur le système.
 
+1. Mets tes ROMs (.gb, .gbc, .gba) dans un dossier `Roms`.
+2. Double-clique sur **`Install.cmd`** : l'installeur propose la version
+   **Windows**, l'**APK Android**, ou les deux, et affiche le suivi de la
+   compilation (étape en cours, barre de progression, temps écoulé, journal).
+
+Ou depuis PowerShell :
+
 ```powershell
-.\build.ps1
+.\build.ps1                                          # Windows
+.\build.ps1 -Target both -AcceptAndroidLicenses      # Windows + APK Android
 ```
+
+La version Android télécharge un JDK, le SDK/NDK Android et Gradle portables
+dans `toolchain/android` (~2 Go, une seule fois) et demande d'accepter les
+[conditions du SDK Android](https://developer.android.com/studio/terms).
+L'APK est créé dans `dist\GBSoloLegacy.apk` (téléphones arm64).
+
+La sauvegarde en ligne (Google Drive) demande un client OAuth : copie
+`src/launcher/cloud_client.example.h` en `src/launcher/cloud_client.h` et
+remplis-le. Sans lui, la sauvegarde en ligne est simplement désactivée.
 
 Le build traduit chaque jeu en C puis compile le tout :
 
@@ -117,6 +134,19 @@ désynchroniser une partie et le fichier des échanges (clones ou Pokémon perdu
 Utilise la sauvegarde normale du jeu.
 
 Les sauvegardes sont dans `dist/GBSoloLegacy/saves/`.
+
+## Shaders et suppression des sauvegardes
+
+- **Shaders RetroArch** : Options > Shader liste les 600+ presets de
+  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders) (CRT,
+  écrans LCD de consoles portables, xBR, ScaleFX...), téléchargés par le build.
+  Presets multi-passes, textures LUT et paramètres pris en charge. Tu peux
+  ajouter tes propres presets `.glslp` dans `dist/GBSoloLegacy/shaders`. Les
+  formats Cg et Slang ne sont pas pris en charge.
+- **Supprimer une sauvegarde** : ouvre le jeu dans le lanceur, choisis
+  *Delete save* et recopie le nom du jeu pour confirmer. Options > *Delete all
+  saves* efface toutes les sauvegardes (recopier `DELETE ALL`). Si Google Drive
+  est connecté, les copies en ligne sont aussi supprimées.
 
 ## Roadmap
 

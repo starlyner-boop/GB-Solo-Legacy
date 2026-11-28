@@ -1,0 +1,71 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Fournis par scripts/build_android.sh (variables d'environnement)
+def env = { String name ->
+    def v = System.getenv(name)
+    if (!v) throw new GradleException("${name} is required (run scripts/build_android.sh)")
+    return v
+}
+def sdl2SourceDir = env("SDL2_SOURCE_DIR")
+def abis = (System.getenv("SOLO_ANDROID_ABIS") ?: "arm64-v8a").split(",")
+
+android {
+    namespace "com.gbsolo.legacy"
+    compileSdk 34
+    ndkVersion "26.3.11579264"
+
+    defaultConfig {
+        applicationId "com.gbsolo.legacy"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "0.3.0"
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared",
+                          "-DSDL2_SOURCE_DIR=${sdl2SourceDir}",
+                          "-DSOLO_SRC_DIR=${env('SOLO_SRC_DIR')}",
+                          "-DSOLO_GEN_DIR=${env('SOLO_GEN_DIR')}",
+                          "-DSOLO_GAMES=${env('SOLO_GAMES')}",
+                          "-DGBRT_DIR=${env('GBRT_DIR')}"
+                abiFilters(*abis)
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            // le code natif est toujours optimisé : les jeux recompilés sont trop lents en -O0
+            externalNativeBuild { cmake { arguments "-DCMAKE_BUILD_TYPE=Release" } }
+        }
+        release {
+            externalNativeBuild { cmake { arguments "-DCMAKE_BUILD_TYPE=Release" } }
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file("jni/CMakeLists.txt")
+            version "3.22.1"
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs += [file("${sdl2SourceDir}/android-project/app/src/main/java")]
+        }
+    }
+
+    packaging {
+        // bibliothèques compressées dans l'APK (le code recompilé se compresse bien)
+        jniLibs { useLegacyPackaging true }
+    }
+
+    lint {
+        abortOnError false
+    }
+}

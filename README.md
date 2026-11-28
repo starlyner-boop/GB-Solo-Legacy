@@ -41,6 +41,15 @@ save folder and **trading between your own save files**.
     real traded Pokémon (boosted EXP, obedience badges).
 - **Controls**: Xbox controller support, speed steps x1/x2/x3/x5/x10 on R2/L2,
   auto-fire A/B on X/Y.
+- **RetroArch shaders**: Options > Shader lists the 600+ presets of
+  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders) (CRT,
+  LCD/handheld, xBR, ScaleFX...), downloaded by the build. Multi-pass presets,
+  LUT textures and parameters are supported. You can add your own `.glslp`
+  presets to `dist\GBSoloLegacy\shaders`. Cg and Slang presets are not supported.
+- **Deleting saves**: open a game in the launcher, choose *Delete save* and
+  type the game's name to confirm. Options > *Delete all saves* erases every
+  save (type `DELETE ALL`). When Google Drive is connected, the cloud copies are
+  deleted too.
 - Save states are disabled on purpose: they could desynchronize trades.
 
 ## Supported ROMs
@@ -62,18 +71,34 @@ detected from the cartridge header and are playable, but without trading.
 | FireRed | `41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc` |
 | LeafGreen | `574fa542ffebb14be69902d1d36f1ec0a4afd71e` |
 
-## Building (Windows)
+## Building (Windows and Android)
 
 Requirements: [Git for Windows](https://git-scm.com/) (for Git Bash), an
 internet connection for the first build, and [Rust](https://rustup.rs) for the
 3rd generation (the GBA games are skipped if Rust is missing).
 
+1. Put your ROMs (.gb, .gbc, .gba) in a folder named `Roms`.
+2. Double-click **`Install.cmd`**. The installer lets you build the
+   **Windows** version, the **Android** APK, or both, and shows the progress of
+   the compilation (current step, progress bar, elapsed time, log).
+
+Or from PowerShell:
+
 ```powershell
 git clone --recursive https://github.com/starlyner-boop/GB-Solo-Legacy
 cd GB-Solo-Legacy
-# put your ROMs (.gb / .gbc) in a folder named Roms
-.\build.ps1
+.\build.ps1                                          # Windows
+.\build.ps1 -Target both -AcceptAndroidLicenses      # Windows + Android APK
 ```
+
+The Android build downloads a portable JDK, Android SDK/NDK and Gradle into
+`toolchain/android` (about 2 GB, once) and requires accepting the
+[Android SDK license terms](https://developer.android.com/studio/terms). The
+APK is written to `dist\GBSoloLegacy.apk` (arm64 phones).
+
+Cloud saves (Google Drive) need an OAuth client: copy
+`src/launcher/cloud_client.example.h` to `src/launcher/cloud_client.h` and fill
+it in. Without it, cloud saves are simply disabled.
 
 The build downloads a portable toolchain into `toolchain/` (llvm-mingw, CMake,
 Ninja, SDL2), so nothing is installed system-wide. It then translates each ROM
@@ -83,7 +108,7 @@ to C and compiles everything into `dist\GBSoloLegacy\GBSoloLegacy.exe`.
   compilation, so the CPU stays at 100% the whole time.
 - **Disk space**: up to **4.6 GB** during the build. The intermediate files are
   deleted at the end, leaving only `dist\GBSoloLegacy` (about 330 MB). Use
-  `.uild.ps1 -Keep` to keep them.
+  `.\build.ps1 -Keep` to keep them.
 
 Saves are stored in `dist\GBSoloLegacy\saves\`.
 

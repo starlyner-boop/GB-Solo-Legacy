@@ -13,6 +13,7 @@ struct Asm {
     void w(uint16_t v) { b.push_back((uint8_t)(v & 0xFF)); b.push_back((uint8_t)(v >> 8)); }
     void ld_hl(uint16_t v) { b.push_back(0x21); w(v); }
     void ld_b(uint8_t v) { b.push_back(0x06); b.push_back(v); }
+    void ld_c(uint8_t v) { b.push_back(0x0E); b.push_back(v); }
     void ld_a(uint8_t v) { b.push_back(0x3E); b.push_back(v); }
     void xor_a() { b.push_back(0xAF); }
     void sbc_a() { b.push_back(0x9F); }                           /* a = carry ? $FF : 0 */

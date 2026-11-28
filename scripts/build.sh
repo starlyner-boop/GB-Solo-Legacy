@@ -25,7 +25,7 @@ for arg in "$@"; do
     esac
 done
 START=$SECONDS
-step() { echo ""; echo "[$1/6] $2"; }
+step() { echo ""; echo "[$1/7] $2"; }
 
 cat <<'BANNER'
 GB Solo Legacy — compilation
@@ -150,6 +150,9 @@ for id in red blue yellow gold silver crystal; do
             v=$(grep -E "^[0-9a-f]{2}:[0-9a-f]{4} $1\$" "$sym" | head -1 | cut -d' ' -f1)
             printf 'gbfn:v1:00%s:%s' "${v%%:*}" "${v##*:}"
         }
+        # Marina (Mew en cadeau, 100 Pokémon capturés) et appel de la mère : 1re génération
+        extra=""
+        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }"
         cat > "$pkg/manifest.json" <<EOF
 {
   "schema": "gbrecomp.native-patch",
@@ -159,7 +162,7 @@ for id in red blue yellow gold silver crystal; do
   "sources": ["${id}_patch.c"],
   "bindings": [
     { "function": "$(fid "${DESKFN[$id]}")", "replace": "solo_${id}_cable_club", "entry_contract": "return-stack" },
-    { "function": "$(fid "${INTROFN[$id]}")", "replace": "solo_${id}_play_intro", "entry_contract": "return-stack" }
+    { "function": "$(fid "${INTROFN[$id]}")", "replace": "solo_${id}_play_intro", "entry_contract": "return-stack" }$extra
   ]
 }
 EOF
@@ -194,9 +197,12 @@ cmake -G Ninja -S "$ROOT/src" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
     -DSOLO_GEN_DIR="$GEN" -DSOLO_GAMES="$GAMES_LIST" -DGBRT_DIR="$GBR/runtime" >/dev/null
 # Une seule ligne de progression ; les erreurs éventuelles restent affichées.
 set +e
-NINJA_STATUS="@@ %p (%f/%t) @@ " ninja -C "$BUILD" 2>&1 | awk '
-    /^@@/ { split($0, a, "@@"); printf "
-   progression : %s   ", a[2]; fflush(); next }
+# (installeur : GBSOLO_PROGRESS_LINES=1, une ligne par pourcent)
+NINJA_STATUS="@@ %p (%f/%t) @@ " ninja -C "$BUILD" 2>&1 | awk -v lines="${GBSOLO_PROGRESS_LINES:-0}" '
+    /^@@/ { split($0, a, "@@"); p = a[2] + 0
+            if (lines == 1) { if (p != last) { printf "   progression : %s\n", a[2]; last = p } }
+            else printf "\r   progression : %s   ", a[2]
+            fflush(); next }
     /^ninja: (Entering|no work)/ { next }
     { print }'
 status=${PIPESTATUS[0]}
@@ -275,6 +281,28 @@ fi
 cp "$BUILD/GBSoloLegacy.exe" "$DIST/" 2>/dev/null || cp "$BUILD/GBSoloLegacy" "$DIST/"
 if [[ -n "${CMAKE_PREFIX_PATH:-}" && -f "$CMAKE_PREFIX_PATH/bin/SDL2.dll" ]]; then
     cp "$CMAKE_PREFIX_PATH/bin/SDL2.dll" "$DIST/"
+fi
+
+# --- Shaders RetroArch (libretro/glsl-shaders) ---------------------------------
+# Téléchargés une fois (~27 Mo) dans dist/GBSoloLegacy/shaders ; on peut y
+# ajouter ses propres presets .glslp. Chaque shader garde sa licence (voir
+# l'en-tête de chaque fichier).
+step 7 "Shaders RetroArch (Options > Shader)"
+GLSL_REV=a35069864b4bf30f8c8e740d57206543fb7e745e
+if [[ "$(cat "$DIST/shaders/.revision" 2>/dev/null)" != "$GLSL_REV" ]]; then
+    echo "   téléchargement de libretro/glsl-shaders (~27 Mo)"
+    mkdir -p "$ROOT/build/_dl"
+    zip="$ROOT/build/_dl/glsl-shaders-$GLSL_REV.zip"
+    [[ -f "$zip" ]] || curl -fsSL --retry 3 -o "$zip" "https://github.com/libretro/glsl-shaders/archive/$GLSL_REV.zip"
+    rm -rf "$ROOT/build/_dl/glsl" && mkdir -p "$ROOT/build/_dl/glsl"
+    unzip -q "$zip" -d "$ROOT/build/_dl/glsl"
+    mkdir -p "$DIST/shaders"
+    cp -r "$ROOT/build/_dl/glsl/glsl-shaders-$GLSL_REV/." "$DIST/shaders/"
+    rm -rf "$DIST/shaders/.github" "$DIST/shaders/Makefile" "$DIST/shaders/configure" "$ROOT/build/_dl/glsl"
+    echo "$GLSL_REV" > "$DIST/shaders/.revision"
+    echo "   $(find "$DIST/shaders" -name '*.glslp' | wc -l) presets installés"
+else
+    echo "   déjà installés"
 fi
 # --- Nettoyage -----------------------------------------------------------------
 # Le C généré, les fichiers objets et le compilateur pèsent plusieurs Go et ne

@@ -11,6 +11,7 @@
 #pragma once
 
 #include "solo_gen1.h"
+#include "solo_store.h"
 
 #include <string>
 
@@ -20,6 +21,11 @@ struct RomSet {
     const uint8_t* rom[GAME_COUNT] = {};
     size_t size[GAME_COUNT] = {};
 };
+
+/* Règles complètes d'un échange : Capsule Temporelle (Gen 2 -> 1), règles
+ * Gen 3 (Pokédex du jeu qui reçoit, Machine Réseau de Rouge Feu / Vert
+ * Feuille) et conversion Gen 2 <-> Gen 3. Le Pokémon est src.mon. */
+bool can_trade(const Record& src, int src_game, const Record& dst, int dst_game, const RomSet& roms, std::string* why);
 
 /* Peut-on envoyer ce Pokémon (au format de src_game) vers dst_game ? */
 bool can_send(const Mon& m, int src_game, int dst_game, std::string* why);

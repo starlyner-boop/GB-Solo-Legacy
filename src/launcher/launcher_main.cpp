@@ -5,7 +5,9 @@
  * Toutes les sauvegardes sont regroupées dans un seul dossier "saves/"
  * (à côté de l'exécutable sur PC), avec le fichier des échanges.
  */
-#define SDL_MAIN_HANDLED
+#if !defined(__ANDROID__)
+#define SDL_MAIN_HANDLED /* Android : main devient SDL_main, appelé par SDLActivity */
+#endif
 extern "C" {
 #ifdef PS_HAS_RED
 #include "red.h"
@@ -56,6 +58,7 @@ void crystal__gb_dispatch_call(GBContext* ctx, uint16_t addr);
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <ctype.h>
 
 #include <chrono>
 #include <filesystem>
@@ -74,8 +77,19 @@ bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const 
 #include "solo_gen1.h"
 #include "solo_npc.h"
 #include "solo_store.h"
+#include "solo_gen3.h"
 #include "settings.h"
 #include "ui.h"
+#include "gba_player.h"
+#include "cloud.h"
+#include "confirm.h"
+#include "shader.h"
+
+#if defined(__ANDROID__)
+/* Point d'entrée appelé par SDLActivity : seul symbole exporté de libmain.so
+ * (tout le reste est compilé en -fvisibility=hidden). */
+extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* argv[]);
+#endif
 
 namespace fs = std::filesystem;
 
@@ -93,7 +107,7 @@ struct SoloGame {
     void (*dispatch_call)(GBContext*, uint16_t);
 };
 
-static const ImVec4 kAccent[solo::GAME_COUNT] = {
+static const ImVec4 kAccent[solo::GB_GAME_COUNT] = {
     ImVec4(0.86f, 0.20f, 0.20f, 1.0f),
     ImVec4(0.22f, 0.42f, 0.88f, 1.0f),
     ImVec4(0.96f, 0.78f, 0.16f, 1.0f),
@@ -158,7 +172,11 @@ extern "C" void gb_dispatch_call(GBContext* ctx, uint16_t addr) {
 static int run_game(int index, int argc, char** argv) {
     g_active_dispatch = g_games[index].dispatch;
     g_active_dispatch_call = g_games[index].dispatch_call;
+    /* shader RetroArch choisi dans les Options (settings_apply) */
+    gb_platform_set_present_hook(solo::shader::selected().empty() ? NULL : solo_shader_present_argb);
     const int rc = g_games[index].main_fn(argc, argv);
+    gb_platform_set_present_hook(NULL);
+    solo::shader::reset();
     g_active_dispatch = NULL;
     g_active_dispatch_call = NULL;
     return rc;
@@ -263,11 +281,21 @@ static fs::path exe_dir() {
     return p;
 }
 static fs::path gba_rom_path(int k) { return fs::path(g_save_dir) / (std::string(kGba[k].id) + ".gba"); }
+#if defined(__ANDROID__)
+/* Android : ROM et traduction sont dans l'APK (assets/gba/<id>.gba, libgba_<id>.so) */
+static std::string gba_asset(int k) { return std::string("gba/") + kGba[k].id + ".gba"; }
+static bool gba_available(int k) {
+    SDL_RWops* rw = SDL_RWFromFile(gba_asset(k).c_str(), "rb");
+    if (rw) SDL_RWclose(rw);
+    return rw != nullptr;
+}
+#else
 static bool gba_available(int k) {
     std::error_code ec;
     return fs::exists(gba_rom_path(k), ec) &&
            (fs::exists(exe_dir() / "gba" / "recomp.exe", ec) || fs::exists(exe_dir() / "gba" / "recomp", ec));
 }
+#endif
 
 /* Sauvegarde Gen 3 : 2 emplacements de 14 sections de 4 Ko ; la section 0
  * contient le nom (7 car., charset du jeu) et l'ID dresseur (16 bits bas). */
@@ -305,7 +333,7 @@ static bool gba_trainer(const std::vector<uint8_t>& sav, std::string* name, unsi
     return true;
 }
 
-static CardStatus read_gba_status(int k) {
+static CardStatus read_gba_status(int k, const solo::Store& store) {
     CardStatus st;
     const fs::path sav = fs::path(g_save_dir) / (std::string(kGba[k].id) + ".sav");
     std::vector<uint8_t> data;
@@ -325,10 +353,175 @@ static CardStatus read_gba_status(int k) {
     } else {
         st.save_line = "New game";
     }
+    const solo::Record& r = store.rec[solo::GAME_RUBY + k];
+    if (r.state == solo::REC_TRADED) {
+        st.badge = "Trade ready: " + solo::decode3(r.recv.nick, 10) + " is waiting!";
+        st.badge_ready = true;
+    } else if (r.state == solo::REC_DEPOSITED) {
+        st.badge = "Waiting for trade: " + solo::decode3(r.mon.nick, 10);
+    }
     return st;
 }
 
+/* Fichiers de sauvegarde d'un jeu présents dans saves/ (« red.sav », « crystal.rtc »...). */
+static std::vector<fs::path> game_save_files(int game) {
+    std::vector<fs::path> out;
+    const std::string prefix = std::string(solo::game_id(game)) + ".";
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(g_save_dir, ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        const std::string n = e.path().filename().string();
+        const std::string ext = e.path().extension().string();
+        if (n.rfind(prefix, 0) == 0 && (ext == ".sav" || ext == ".rtc" || ext.rfind(".state", 0) == 0)) out.push_back(e.path());
+    }
+    return out;
+}
+
+/* Supprime la sauvegarde d'un jeu (ici et en ligne) et sa fiche d'échange. */
+static void delete_game_save(int game) {
+    const std::string id = solo::game_id(game);
+    std::vector<std::string> names = {id + ".sav", id + ".rtc"};
+    std::error_code ec;
+    for (const fs::path& f : game_save_files(game)) {
+        fs::remove(f, ec);
+        if (ec) fprintf(stderr, "[SOLO] %s : %s\n", f.string().c_str(), ec.message().c_str());
+    }
+    solo::Store store;
+    solo::store_load(&store);
+    store.rec[game] = solo::Record(); /* Pokémon déposé / reçu par cette partie */
+    store.trades[game] = 0;
+    solo::store_save(store);
+    solo::cloud::forget(names, false);
+    fprintf(stderr, "[SOLO] Sauvegarde supprimée : %s (%s, reste %d fichier(s))\n", id.c_str(), g_save_dir.c_str(),
+            (int)game_save_files(game).size());
+}
+
+/* ROM GBA en mémoire (pour l'Exchange Room : noms, statistiques, évolutions) */
+static const std::vector<uint8_t>& gba_rom_data(int k) {
+    static std::vector<uint8_t> roms[5];
+    if (roms[k].empty()) {
+#if defined(__ANDROID__)
+        if (SDL_RWops* rw = SDL_RWFromFile(gba_asset(k).c_str(), "rb")) {
+            const Sint64 n = SDL_RWsize(rw);
+            roms[k].resize(n > 0 ? (size_t)n : 0);
+            if (n > 0) roms[k].resize(SDL_RWread(rw, roms[k].data(), 1, (size_t)n));
+            SDL_RWclose(rw);
+        }
+#endif
+        if (roms[k].empty())
+        if (std::FILE* f = std::fopen(gba_rom_path(k).string().c_str(), "rb")) {
+            roms[k].resize(0x02000000);
+            roms[k].resize(std::fread(roms[k].data(), 1, roms[k].size(), f));
+            std::fclose(f);
+        }
+    }
+    return roms[k];
+}
+
+static solo::Settings g_settings; /* réglages (Options) */
+
+#if !defined(__ANDROID__)
+/* SHA-256 (nom de la traduction dans le cache de gba-recomp). */
+static std::string sha256_hex(const std::vector<uint8_t>& data) {
+    static const uint32_t K[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+        0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+        0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+        0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2};
+    uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    std::vector<uint8_t> m(data);
+    const uint64_t bits = (uint64_t)data.size() * 8;
+    m.push_back(0x80);
+    while (m.size() % 64 != 56) m.push_back(0);
+    for (int i = 7; i >= 0; i--) m.push_back((uint8_t)(bits >> (i * 8)));
+    auto rotr = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
+    for (size_t off = 0; off < m.size(); off += 64) {
+        uint32_t w[64];
+        for (int i = 0; i < 16; i++)
+            w[i] = ((uint32_t)m[off + i * 4] << 24) | ((uint32_t)m[off + i * 4 + 1] << 16) | ((uint32_t)m[off + i * 4 + 2] << 8) |
+                   m[off + i * 4 + 3];
+        for (int i = 16; i < 64; i++) {
+            const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; i++) {
+            const uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            const uint32_t t1 = hh + S1 + ((e & f) ^ (~e & g)) + K[i] + w[i];
+            const uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            const uint32_t t2 = S0 + ((a & b) ^ (a & c) ^ (b & c));
+            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+    char out[65];
+    for (int i = 0; i < 8; i++) snprintf(out + i * 8, 9, "%08x", h[i]);
+    return out;
+}
+
+/* Traduction préparée au build pour ce jeu GBA, ou "". */
+static std::string gba_translation_dll(int k) {
+    const std::vector<uint8_t>& rom = gba_rom_data(k);
+    if (rom.empty()) return std::string();
+    const std::string name = sha256_hex(rom) + ".dll";
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(exe_dir() / "gba" / "cache", ec)) {
+        const fs::path p = e.path() / name;
+        if (e.is_directory(ec) && fs::exists(p, ec)) return p.string();
+    }
+    return std::string();
+}
+#endif
+
 static void run_gba_game(int k) {
+    /* Android (et PC avec GBSOLO_EMBEDDED_GBA=<traduction.dll>, pour les tests) :
+     * lecteur intégré, le cœur GBA tourne dans le processus du lanceur. */
+    const char* embedded = getenv("GBSOLO_EMBEDDED_GBA");
+#if defined(__ANDROID__)
+    embedded = "";
+#else
+    /* shaders : recomp.exe dessine sans GPU, on passe par le lecteur intégré
+     * avec la traduction déjà préparée (gba/cache/t*\/<sha256 de la ROM>.dll) */
+    static std::string embedded_dll;
+    if (!embedded && !g_settings.shader.empty()) {
+        embedded_dll = gba_translation_dll(k);
+        if (!embedded_dll.empty() && fs::exists(exe_dir() / "gba" / "gbasolo.dll")) embedded = embedded_dll.c_str();
+    }
+#endif
+    if (embedded) {
+        solo::GbaLaunch g;
+        g.game_id = kGba[k].id;
+        g.title = std::string("Pok\xC3\xA9mon ") + kGba[k].name;
+        g.rom = gba_rom_data(k);
+        g.sav_path = (fs::path(g_save_dir) / (g.game_id + ".sav")).string();
+        g.save_dir = g_save_dir;
+#if defined(__ANDROID__)
+        g.core_lib = "libgbasolo.so";
+        g.native_lib = "libgba_" + g.game_id + ".so";
+#else
+        g.core_lib = (exe_dir() / "gba" / "gbasolo.dll").string();
+        g.native_lib = embedded;
+#endif
+        std::string error;
+        if (!solo::gba_player_run(g, g_settings, &error)) {
+            fprintf(stderr, "[SOLO] %s\n", error.c_str());
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GB Solo Legacy", error.c_str(), nullptr);
+        }
+        return;
+    }
+    /* comptoir d'échange (gba-recomp, solo_trade.rs) */
+#if defined(_WIN32)
+    _putenv_s("GBSOLO_GAME_ID", kGba[k].id);
+    _putenv_s("GBSOLO_SAVE_DIR", g_save_dir.c_str());
+#else
+    setenv("GBSOLO_GAME_ID", kGba[k].id, 1);
+    setenv("GBSOLO_SAVE_DIR", g_save_dir.c_str(), 1);
+#endif
     const fs::path dir = exe_dir() / "gba";
     const fs::path cache = dir / "cache";
     const fs::path rom = gba_rom_path(k);
@@ -391,32 +584,72 @@ static void load_fonts(ImGuiIO& io, float* out_title_scale) {
 /* Écran d'accueil minimaliste                                               */
 /* ------------------------------------------------------------------------ */
 
-static solo::Settings g_settings;
 
 enum IconKind { ICON_CARTRIDGE, ICON_EXCHANGE, ICON_OPTIONS };
 
 static void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 c, float r, ImVec4 accent, float alpha) {
     const ImU32 col = ImGui::GetColorU32(solo::with_alpha(accent, alpha));
     if (kind == ICON_EXCHANGE) {
-        const float a = r * 0.75f, t = 3.5f;
-        dl->AddLine(ImVec2(c.x - a, c.y - r * 0.28f), ImVec2(c.x + a, c.y - r * 0.28f), col, t);
-        dl->AddTriangleFilled(ImVec2(c.x + a + 9, c.y - r * 0.28f), ImVec2(c.x + a - 4, c.y - r * 0.28f - 9),
-                              ImVec2(c.x + a - 4, c.y - r * 0.28f + 9), col);
-        dl->AddLine(ImVec2(c.x + a, c.y + r * 0.28f), ImVec2(c.x - a, c.y + r * 0.28f), col, t);
-        dl->AddTriangleFilled(ImVec2(c.x - a - 9, c.y + r * 0.28f), ImVec2(c.x - a + 4, c.y + r * 0.28f - 9),
-                              ImVec2(c.x - a + 4, c.y + r * 0.28f + 9), col);
+        /* deux capsules en diagonale dans un cercle de deux flèches (sens horaire) */
+        const ImVec4 bg(0.07f, 0.08f, 0.10f, 1.0f);
+        auto mix = [&](float k) {
+            return ImGui::GetColorU32(ImVec4(bg.x + (accent.x - bg.x) * k, bg.y + (accent.y - bg.y) * k,
+                                             bg.z + (accent.z - bg.z) * k, 1.0f));
+        };
+        const ImU32 dark = mix(alpha), light = mix(alpha * 0.62f);
+        const float PI = 3.14159265f, R = r * 1.0f, th = r * 0.13f;
+        auto arrow_arc = [&](float a0, float a1) { /* a0 -> a1 en radians, sens horaire à l'écran */
+            dl->PathArcTo(c, R, a0, a1, 32);
+            dl->PathStroke(mix(alpha * 0.8f), 0, th);
+            const ImVec2 e(c.x + cosf(a1) * R, c.y + sinf(a1) * R);
+            const ImVec2 t(-sinf(a1), cosf(a1)), n(cosf(a1), sinf(a1)); /* tangente, normale */
+            const float len = r * 0.34f, half = r * 0.24f;
+            dl->AddTriangleFilled(ImVec2(e.x + t.x * len, e.y + t.y * len), ImVec2(e.x + n.x * half, e.y + n.y * half),
+                                  ImVec2(e.x - n.x * half, e.y - n.y * half), dark);
+        };
+        arrow_arc(-PI * 0.17f, PI * 0.62f);  /* de droite vers le bas-gauche */
+        arrow_arc(PI * 0.83f, PI * 1.62f);   /* de gauche vers le haut-droite */
+        const ImVec2 u(0.545f, -0.839f), v(0.839f, 0.545f); /* axe des capsules, perpendiculaire */
+        const float off = r * 0.30f, L = r * 0.34f, w = r * 0.20f, g = r * 0.035f;
+        auto half_capsule = [&](ImVec2 cc, float sgn, ImU32 col) {
+            const ImVec2 a(cc.x + u.x * sgn * g, cc.y + u.y * sgn * g), b(cc.x + u.x * sgn * L, cc.y + u.y * sgn * L);
+            const ImVec2 q[4] = {ImVec2(a.x + v.x * w, a.y + v.y * w), ImVec2(b.x + v.x * w, b.y + v.y * w),
+                                 ImVec2(b.x - v.x * w, b.y - v.y * w), ImVec2(a.x - v.x * w, a.y - v.y * w)};
+            dl->AddConvexPolyFilled(q, 4, col);
+            dl->AddCircleFilled(b, w, col, 20);
+        };
+        const ImVec2 cl(c.x - v.x * off, c.y - v.y * off), cr(c.x + v.x * off, c.y + v.y * off);
+        half_capsule(cl, 1.0f, dark);
+        half_capsule(cl, -1.0f, light);
+        half_capsule(cr, 1.0f, light);
+        half_capsule(cr, -1.0f, dark);
         return;
     }
     if (kind == ICON_OPTIONS) {
-        /* engrenage : anneau + 8 dents */
-        for (int i = 0; i < 8; i++) {
-            const float ang = (float)i * 3.14159265f / 4.0f;
-            const ImVec2 d(cosf(ang), sinf(ang));
-            dl->AddLine(ImVec2(c.x + d.x * r * 0.55f, c.y + d.y * r * 0.55f),
-                        ImVec2(c.x + d.x * r * 0.92f, c.y + d.y * r * 0.92f), col, 7.0f);
-        }
-        dl->AddCircle(c, r * 0.62f, col, 40, 5.0f);
-        dl->AddCircle(c, r * 0.24f, col, 24, 3.5f);
+        /* deux engrenages (grand en bas à gauche, petit en haut à droite), couleur opaque pour que
+         * les dents et le disque se recouvrent sans double transparence */
+        const ImVec4 bg(0.07f, 0.08f, 0.10f, 1.0f);
+        const ImU32 solid = ImGui::GetColorU32(ImVec4(bg.x + (accent.x - bg.x) * alpha, bg.y + (accent.y - bg.y) * alpha,
+                                                      bg.z + (accent.z - bg.z) * alpha, 1.0f));
+        const ImU32 hole = ImGui::GetColorU32(bg);
+        const float m = r * 2.1f / 92.0f * 5.6f, theta = -0.72f, d = m * 17.0f / 2.0f;
+        const ImVec2 c1(c.x - 16.5f / 5.6f * m, c.y + 14.3f / 5.6f * m);
+        const ImVec2 c2(c1.x + cosf(theta) * d, c1.y + sinf(theta) * d);
+        auto gear = [&](ImVec2 gc, int n, float angle) {
+            const float rp = m * n / 2, ro = rp + 0.8f * m, rr = rp - 1.0f * m, step = 6.2831853f / n;
+            dl->AddCircleFilled(gc, rr + 0.5f, solid, 48);
+            for (int i = 0; i < n; i++) {
+                const float a = angle + i * step;
+                const float an[4] = {a - step * 0.28f, a - step * 0.12f, a + step * 0.12f, a + step * 0.28f};
+                const float rad[4] = {rr, ro, ro, rr};
+                ImVec2 q[4];
+                for (int k = 0; k < 4; k++) q[k] = ImVec2(gc.x + cosf(an[k]) * rad[k], gc.y + sinf(an[k]) * rad[k]);
+                dl->AddConvexPolyFilled(q, 4, solid);
+            }
+            dl->AddCircleFilled(gc, rp * 0.42f, hole, 32);
+        };
+        gear(c1, 9, theta);
+        gear(c2, 8, theta + 3.14159265f + 3.14159265f / 8.0f);
         return;
     }
     /* cartouche */
@@ -458,7 +691,92 @@ static std::string short_name(const std::string& full) {
 }
 
 /* Position mémorisée entre deux ouvertures du lanceur. */
+/* ------------------------------------------------------------------------ */
+/* Statistiques d'une partie (panneau de droite)                             */
+/* ------------------------------------------------------------------------ */
+struct GameStats {
+    bool has_save = false;
+    int hours = 0, minutes = 0;
+    int badges = 0, badges_total = 8;
+    int trades = 0;
+    int dex = 0, dex_total = 151;
+};
+
+static int count_bits(const uint8_t* p, int nbits) {
+    int n = 0;
+    for (int i = 0; i < nbits; i++) n += (p[i / 8] >> (i % 8)) & 1;
+    return n;
+}
+
+static const std::vector<uint8_t>& gba_rom_data(int k);
+
+static GameStats read_game_stats(int game, const solo::Store& store) {
+    GameStats s;
+    s.trades = store.trades[game];
+    const int gen = solo::game_gen(game);
+    if (gen == 3) {
+        solo::Sav3 sav;
+        if (!solo::read_sav3(solo::sav_path(game), &sav)) return s;
+        s.has_save = true;
+        s.hours = solo::Mon3::rd16(sav.sb2.data() + 0x0E);
+        s.minutes = sav.sb2[0x10];
+        const bool frlg = solo::game_frlg(game), em = game == solo::GAME_EMERALD;
+        const uint8_t* flags = sav.sb1.data() + (frlg ? 0x0EE0 : em ? 0x1270 : 0x1220);
+        auto flag = [&](int f) { return (flags[f / 8] >> (f % 8)) & 1; };
+        const int badge0 = frlg ? 0x820 : em ? 0x867 : 0x807;
+        for (int i = 0; i < 8; i++) s.badges += flag(badge0 + i);
+        const bool natdex = flag(frlg ? 0x840 : em ? 0x896 : 0x836);
+        const uint8_t* owned = sav.sb2.data() + 0x28;
+        if (natdex) {
+            s.dex_total = 386;
+            s.dex = count_bits(owned, 386);
+        } else if (frlg) {
+            s.dex_total = 151;
+            s.dex = count_bits(owned, 151);
+        } else {
+            /* Pokédex de Hoenn : 202 espèces, repérées par la table de la ROM */
+            s.dex_total = 202;
+            const std::vector<uint8_t>& rom = gba_rom_data(game - solo::GAME_RUBY);
+            const solo::Gen3Rom* r = solo::gen3_rom(game, rom.data(), rom.size());
+            for (int n = 1; n <= 386 && r; n++) {
+                if (!((owned[(n - 1) / 8] >> ((n - 1) % 8)) & 1)) continue;
+                const uint16_t sp = solo::species3_from_national(rom.data(), *r, (uint16_t)n);
+                const uint16_t h = solo::species3_hoenn(rom.data(), *r, sp);
+                if (h >= 1 && h <= 202) s.dex++;
+            }
+        }
+        return s;
+    }
+    std::vector<uint8_t> sram;
+    if (!solo::read_sav(solo::sav_path(game), &sram) || !solo::sram_valid(game, sram.data())) return s;
+    s.has_save = true;
+    if (gen == 1) {
+        const solo::Symbols& y = solo::symbols(game);
+        auto main = [&](uint16_t w) { return sram.data() + solo::SRAM_MAIN_DATA + (w - y.wMainDataStart); };
+        s.hours = *main(y.wPlayTimeHours);
+        s.minutes = *main(y.wPlayTimeMinutes);
+        s.badges = count_bits(main(y.wObtainedBadges), 8);
+        s.dex = count_bits(main(y.wPokedexOwned), 151);
+    } else {
+        const solo::Symbols2& y = solo::symbols2(game);
+        auto player = [&](uint16_t w) { return sram.data() + solo::sram_bank1(y.sPlayerData) + (w - y.wPlayerData); };
+        auto pokemon = [&](uint16_t w) { return sram.data() + solo::sram_bank1(y.sPokemonData) + (w - y.wPokemonData); };
+        s.hours = (player(y.wGameTimeHours)[0] << 8) | player(y.wGameTimeHours)[1];
+        s.minutes = *player(y.wGameTimeMinutes);
+        s.badges = count_bits(player(y.wJohtoBadges), 8) + count_bits(player(y.wKantoBadges), 8);
+        s.badges_total = 16;
+        s.dex = count_bits(pokemon(y.wPokedexCaught), 251);
+        s.dex_total = 251;
+    }
+    return s;
+}
+
 static int g_focus_row = 0, g_focus_col = 0;
+/* jeu ouvert dans le panneau de droite (avant de le lancer) */
+static bool g_panel_open = false;
+static GameStats g_panel_stats;
+static bool g_panel_deletable = false; /* des fichiers de sauvegarde existent */
+static bool g_force_ask_delete = false;  /* captures automatisées */
 
 static LauncherResult run_launcher(Screen initial_screen, const std::string& exchange_message) {
     LauncherResult out;
@@ -513,7 +831,11 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             if (status[i].badge_ready) ready++;
             else if (!status[i].badge.empty()) waiting++;
         }
-        for (int k = 0; k < kGbaCount; k++) gba_status[k] = read_gba_status(k);
+        for (int k = 0; k < kGbaCount; k++) {
+            gba_status[k] = read_gba_status(k, store);
+            if (gba_status[k].badge_ready) ready++;
+            else if (!gba_status[k].badge.empty()) waiting++;
+        }
     };
     refresh_status();
 
@@ -531,7 +853,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
     }
     rows[3].push_back({Tile::EXCHANGE, 0, "Exchange Room", "Exchange Room", "Trade Pok\xC3\xA9mon between your saves",
                        kExchangeAccent});
-    rows[3].push_back({Tile::OPTIONS, 0, "Options", "Options", "Controls  \xC2\xB7  Window size  \xC2\xB7  Volume",
+    rows[3].push_back({Tile::OPTIONS, 0, "Options", "Options", "Controls  \xC2\xB7  Window  \xC2\xB7  Shaders  \xC2\xB7  Cloud saves",
                        ImVec4(0.62f, 0.66f, 0.76f, 1.0f)});
     /* on retire les rangées vides (aucune ROM de cette génération) */
     std::vector<std::vector<Tile>> grid;
@@ -554,17 +876,40 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         gi.rom = g_games[i].rom;
         gi.rom_size = *g_games[i].rom_size;
     }
-    for (int g = 0; g < solo::GAME_COUNT; g++) {
+    for (int k = 0; k < kGbaCount; k++) {
+        solo::GameInfo& gi = infos[solo::GAME_RUBY + k];
+        gi.accent = kGba[k].accent;
+        if (!gba_available(k)) continue;
+        const std::vector<uint8_t>& rom = gba_rom_data(k);
+        gi.available = !rom.empty();
+        gi.name = kGba[k].name;
+        gi.rom = rom.data();
+        gi.rom_size = rom.size();
+    }
+    for (int g = 0; g < solo::GB_GAME_COUNT; g++) {
         if (!infos[g].available) infos[g].accent = kAccent[g];
     }
     solo::OptionsScreen options;
     Screen screen = initial_screen;
     if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) { /* captures automatisées */
-        if (!strcmp(forced, "options")) screen = SCREEN_OPTIONS;
+        if (!strcmp(forced, "options") || !strcmp(forced, "shaders") || !strcmp(forced, "delete-all")) screen = SCREEN_OPTIONS;
         if (!strcmp(forced, "exchange")) screen = SCREEN_EXCHANGE;
+        if (!strcmp(forced, "panel-delete")) g_force_ask_delete = true;
+        if ((!strcmp(forced, "panel") || !strcmp(forced, "panel-delete")) && !grid.empty() && grid[0][0].kind == Tile::GB) {
+            solo::Store store;
+            solo::store_load(&store);
+            g_focus_row = 0;
+            g_focus_col = grid[0].size() > 1 ? 1 : 0;
+            g_panel_stats = read_game_stats(g_games[grid[0][g_focus_col].index].game, store);
+            g_panel_deletable = !game_save_files(g_games[grid[0][g_focus_col].index].game).empty();
+            g_panel_open = true;
+        }
     }
     if (screen == SCREEN_EXCHANGE) room.open(exchange_message);
-    if (screen == SCREEN_OPTIONS) options.open();
+    if (screen == SCREEN_OPTIONS) {
+        options.open();
+        if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) options.debug_open(forced);
+    }
 
     bool running = true;
     Uint32 stick_next = 0;
@@ -591,6 +936,23 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 }
                 continue;
             }
+            if (solo::g_text_entry) { /* fenêtre de confirmation : le clavier tape */
+                if (ev.type == SDL_TEXTINPUT) {
+                    nav.text += ev.text.text;
+                    continue;
+                }
+                if (ev.type == SDL_KEYDOWN) {
+                    switch (ev.key.keysym.scancode) {
+                        case SDL_SCANCODE_BACKSPACE: nav.erase = true; break;
+                        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: if (!ev.key.repeat) nav.back = true; break;
+                        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: if (!ev.key.repeat) nav.accept = true; break;
+                        case SDL_SCANCODE_UP: nav.up = true; break;
+                        case SDL_SCANCODE_DOWN: nav.down = true; break;
+                        default: break;
+                    }
+                    continue;
+                }
+            }
             if (ev.type == SDL_KEYDOWN) {
                 switch (ev.key.keysym.scancode) {
                     case SDL_SCANCODE_UP: case SDL_SCANCODE_W: nav.up = true; break;
@@ -600,7 +962,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
                         if (!ev.key.repeat) nav.accept = true;
                         break;
-                    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE:
+                    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_AC_BACK:
                         if (!ev.key.repeat) nav.back = true;
                         break;
                     default: break;
@@ -633,8 +995,28 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             }
         }
 
+#if defined(__ANDROID__)
+        /* Téléphone : l'interface est conçue en pixels pour un écran de PC ; on la
+         * dessine sur une surface logique de 820 px de haut, agrandie à l'écran
+         * (SDL convertit aussi les touchers dans ces coordonnées). */
+        {
+            int pw = 0, ph = 0;
+            SDL_GetRendererOutputSize(renderer, &pw, &ph);
+            if (ph > 0) SDL_RenderSetLogicalSize(renderer, pw * 820 / ph, 820);
+        }
+#endif
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
+#if defined(__ANDROID__)
+        {
+            int lw = 0, lh = 0;
+            SDL_RenderGetLogicalSize(renderer, &lw, &lh);
+            if (lw > 0) {
+                io.DisplaySize = ImVec2((float)lw, (float)lh);
+                io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+            }
+        }
+#endif
         ImGui::NewFrame();
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->Pos);
@@ -645,6 +1027,10 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         if (screen == SCREEN_OPTIONS) {
             if (options.draw(g_settings, nav, title_scale)) {
                 screen = SCREEN_HOME;
+                if (options.saves_changed()) {
+                    refresh_status();
+                    g_panel_open = false;
+                }
             }
         } else if (screen == SCREEN_EXCHANGE) {
             solo::ExchangeRoomAction act = room.draw(infos, title_scale, nav);
@@ -665,6 +1051,44 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         } else {
             /* --- navigation dans la grille --- */
             const int nrows = (int)grid.size();
+            /* sauvegarde en ligne : un conflit bloque l'accueil jusqu'au choix */
+            const solo::cloud::Status cst = solo::cloud::status();
+            static int conflict_next = 0, conflict_focus = 0;
+            bool conflict_pick = false;
+            if (cst.state != solo::cloud::State::Conflict) conflict_next = 0;
+            const bool in_conflict = cst.state == solo::cloud::State::Conflict && conflict_next < (int)cst.conflicts.size();
+            if (in_conflict) {
+                if (nav.left || nav.right) conflict_focus ^= 1;
+                if (nav.accept) conflict_pick = true;
+                nav = solo::NavInput();
+            }
+            /* suppression d'une sauvegarde : fenêtre de confirmation par-dessus */
+            static solo::TypedConfirm del_confirm;
+            static int del_game = -1;
+            static int panel_focus = 0; /* 0 = jouer, 1 = supprimer la sauvegarde */
+            const bool modal = del_confirm.active();
+            if (modal) {
+                const int r = del_confirm.draw(nav);
+                if (r == 1 && del_game >= 0) {
+                    delete_game_save(del_game);
+                    refresh_status();
+                    solo::Store store;
+                    solo::store_load(&store);
+                    g_panel_stats = read_game_stats(del_game, store);
+                    g_panel_deletable = !game_save_files(del_game).empty();
+                    panel_focus = 0;
+                }
+                nav = solo::NavInput();
+            }
+            /* panneau ouvert : A lance le jeu (ou supprime), haut/bas choisit, B le referme */
+            bool launch = false, ask_delete = false;
+            if (!g_panel_open) panel_focus = 0;
+            if (g_panel_open) {
+                if ((nav.up || nav.down) && g_panel_deletable) panel_focus ^= 1;
+                else if (nav.accept) (panel_focus == 0 ? launch : ask_delete) = true;
+                else if (nav.back || nav.left || nav.right) g_panel_open = false;
+                nav = solo::NavInput();
+            }
             if (nav.up || nav.down) {
                 const float frac = grid[g_focus_row].size() > 1
                                        ? (float)g_focus_col / (float)(grid[g_focus_row].size() - 1) : 0.0f;
@@ -707,14 +1131,16 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     const ImVec2 mn(x, y), mx(x + w, y + th);
                     const bool focus = r == g_focus_row && c == g_focus_col;
                     /* souris : survol = focus, clic = valider */
-                    if (ImGui::IsMouseHoveringRect(mn, mx) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+                    if (!modal && !g_panel_open && ImGui::IsMouseHoveringRect(mn, mx) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
                         g_focus_row = r;
                         g_focus_col = c;
                     }
-                    if (ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+                    if (!modal && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+                        if (g_panel_open && r == g_focus_row && c == g_focus_col) launch = true;
+                        g_panel_open = false;
                         g_focus_row = r;
                         g_focus_col = c;
-                        activate = true;
+                        if (!launch) activate = true;
                     }
                     dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, focus ? 14 : 5), 16.0f);
                     if (focus) solo::draw_neon(dl, mn, mx, t.accent, 16.0f, k);
@@ -759,25 +1185,161 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 dl->AddText(ImVec2(wp.x + margin, py + 56.0f),
                             st && st->badge_ready ? IM_COL32(240, 190, 60, 255) : IM_COL32(140, 210, 160, 255), l2.c_str());
             }
+            {   /* état de la sauvegarde en ligne, sous le titre */
+                const char* cl = nullptr;
+                ImU32 cc = dim;
+                if (cst.state == solo::cloud::State::Syncing) cl = "Cloud: syncing...";
+                else if (cst.state == solo::cloud::State::Conflict) cl = "Cloud: waiting for your choice";
+                else if ((cst.state == solo::cloud::State::Idle || cst.state == solo::cloud::State::SignedOut) &&
+                         !cst.message.empty()) {
+                    cl = cst.message.c_str();
+                    cc = cst.last_ok ? IM_COL32(140, 210, 160, 255) : IM_COL32(242, 140, 120, 255);
+                }
+                if (cl) dl->AddText(ImVec2(wp.x + margin, wp.y + 66.0f), cc, cl);
+            }
             const char* hint = "Arrows / D-pad  move     Enter / A  select     Esc / B  quit";
             const ImVec2 hs = ImGui::CalcTextSize(hint);
             dl->AddText(ImVec2(wp.x + ws.x - margin - hs.x, wp.y + 36.0f), dim, hint);
 
-            if (activate) {
+            /* --- panneau de droite : statistiques de la partie --- */
+            if (g_panel_open && (sel.kind == Tile::GB || sel.kind == Tile::GBA)) {
+                const float pw = 360.0f;
+                const ImVec2 pmn(wp.x + ws.x - margin - pw, wp.y + 92.0f), pmx(wp.x + ws.x - margin, py - 34.0f);
+                dl->AddRectFilled(pmn, pmx, IM_COL32(255, 255, 255, 8), 16.0f);
+                dl->AddRect(pmn, pmx, ImGui::GetColorU32(solo::with_alpha(sel.accent, 0.45f)), 16.0f, 0, 1.5f);
+                float ly = pmn.y + 24.0f;
+                const float lx = pmn.x + 28.0f, rx = pmx.x - 28.0f;
+                dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.4f, ImVec2(lx, ly), ImGui::GetColorU32(sel.accent),
+                            sel.name.c_str());
+                ly += ImGui::GetFontSize() * 1.4f + 6.0f;
+                dl->AddText(ImVec2(lx, ly), dim, sel.subtitle);
+                ly += 44.0f;
+                const GameStats& gs = g_panel_stats;
+                auto row = [&](const char* label, const std::string& value, float frac) {
+                    dl->AddText(ImVec2(lx, ly), dim, label);
+                    const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
+                    dl->AddText(ImVec2(rx - vs.x, ly), text, value.c_str());
+                    ly += ImGui::GetFontSize() + 8.0f;
+                    if (frac >= 0.0f) { /* barre de progression */
+                        dl->AddRectFilled(ImVec2(lx, ly), ImVec2(rx, ly + 5.0f), IM_COL32(255, 255, 255, 16), 3.0f);
+                        if (frac > 0.0f)
+                            dl->AddRectFilled(ImVec2(lx, ly), ImVec2(lx + (rx - lx) * (frac > 1.0f ? 1.0f : frac), ly + 5.0f),
+                                              ImGui::GetColorU32(sel.accent), 3.0f);
+                        ly += 5.0f;
+                    }
+                    ly += 22.0f;
+                };
+                if (gs.has_save) {
+                    char buf[64];
+                    snprintf(buf, sizeof(buf), "%dh %02dm", gs.hours, gs.minutes);
+                    row("Play time", buf, -1.0f);
+                    snprintf(buf, sizeof(buf), "%d / %d", gs.badges, gs.badges_total);
+                    row("Badges", buf, (float)gs.badges / (float)gs.badges_total);
+                    row("Trades", std::to_string(gs.trades), -1.0f);
+                    snprintf(buf, sizeof(buf), "%d / %d  (%d%%)", gs.dex, gs.dex_total, gs.dex * 100 / gs.dex_total);
+                    row("Poké" "dex", buf, (float)gs.dex / (float)gs.dex_total);
+                } else {
+                    dl->AddText(ImVec2(lx, ly), dim, "No save yet: a new adventure awaits!");
+                    ly += 40.0f;
+                }
+                /* bouton Play */
+                const char* label = gs.has_save ? "Continue" : "New game";
+                const ImVec2 ts = ImGui::CalcTextSize(label);
+                const ImVec2 bmn(lx, pmx.y - 28.0f - ts.y - 22.0f), bmx(rx, pmx.y - 28.0f);
+                dl->AddRectFilled(bmn, bmx, IM_COL32(255, 255, 255, 14), 12.0f);
+                if (panel_focus == 0) solo::draw_neon(dl, bmn, bmx, sel.accent, 12.0f, k);
+                solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 11.0f, text, label);
+                if (!modal && ImGui::IsMouseHoveringRect(bmn, bmx) && ImGui::IsMouseClicked(0)) launch = true;
+                /* bouton Supprimer la sauvegarde, au-dessus */
+                if (g_panel_deletable) {
+                    const ImVec2 dmn(lx, bmn.y - 14.0f - ts.y - 16.0f), dmx(rx, bmn.y - 14.0f);
+                    dl->AddRectFilled(dmn, dmx, IM_COL32(255, 255, 255, panel_focus == 1 ? 14 : 6), 10.0f);
+                    if (panel_focus == 1) solo::draw_neon(dl, dmn, dmx, ImVec4(0.95f, 0.42f, 0.38f, 1.0f), 10.0f, k);
+                    solo::text_centered(dl, dmn.x, dmx.x - dmn.x, dmn.y + 8.0f,
+                                        panel_focus == 1 ? IM_COL32(242, 120, 110, 255) : dim, "Delete save");
+                    if (!modal && ImGui::IsMouseHoveringRect(dmn, dmx) && ImGui::IsMouseClicked(0)) ask_delete = true;
+                }
+                const char* back = g_panel_deletable ? "A  select     Up/Down  choose     B  back" : "A  play     B  back";
+                const ImVec2 bs = ImGui::CalcTextSize(back);
+                dl->AddText(ImVec2(rx - bs.x, bmx.y + 6.0f), dim, back);
+            }
+            if (launch && solo::cloud::busy()) launch = false; /* attendre la fin de la synchro */
+            if (g_force_ask_delete) {
+                ask_delete = true;
+                g_force_ask_delete = false;
+            }
+            if (ask_delete && g_panel_open && (sel.kind == Tile::GB || sel.kind == Tile::GBA)) {
+                launch = false;
+                del_game = sel.kind == Tile::GBA ? solo::GAME_RUBY + sel.index : g_games[sel.index].game;
+                std::string word = sel.name;
+                for (char& ch : word) ch = (char)toupper((unsigned char)ch);
+                const bool online = solo::cloud::signed_in();
+                del_confirm.open("Delete this save?",
+                                 "Your " + sel.full + " save will be erased\n" +
+                                     (online ? "on this device AND in your Google Drive." : "from this device.") +
+                                     "\nThis cannot be undone.",
+                                 word);
+            }
+            if (in_conflict && !modal) { /* fenêtre de choix par-dessus l'accueil */
+                const solo::cloud::Conflict& c = cst.conflicts[conflict_next];
+                dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(0, 0, 0, 170));
+                const float bw = 640.0f, bh = 300.0f;
+                const ImVec2 mn(wp.x + (ws.x - bw) * 0.5f, wp.y + (ws.y - bh) * 0.5f), mx(mn.x + bw, mn.y + bh);
+                dl->AddRectFilled(mn, mx, IM_COL32(24, 27, 36, 255), 16.0f);
+                dl->AddRect(mn, mx, IM_COL32(110, 150, 230, 200), 16.0f, 0, 2.0f);
+                std::string title = c.file + " changed on both devices";
+                solo::text_centered(dl, mn.x, bw, mn.y + 28.0f, text, title.c_str(), 1.2f);
+                solo::text_centered(dl, mn.x, bw, mn.y + 70.0f, dim, "Which save do you want to keep? The other one is replaced.");
+                const char* labels[2] = {"This device", "Cloud"};
+                const std::string dates[2] = {c.local_date, c.remote_date};
+                for (int i = 0; i < 2; i++) {
+                    const ImVec2 bmn(mn.x + 40.0f + i * (bw - 80.0f) * 0.5f + (i ? 10.0f : 0.0f), mn.y + 130.0f);
+                    const ImVec2 bmx(bmn.x + (bw - 80.0f) * 0.5f - 10.0f, bmn.y + 110.0f);
+                    dl->AddRectFilled(bmn, bmx, IM_COL32(255, 255, 255, i == conflict_focus ? 22 : 8), 12.0f);
+                    if (i == conflict_focus) solo::draw_neon(dl, bmn, bmx, ImVec4(0.43f, 0.59f, 0.90f, 1.0f), 12.0f, k);
+                    solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 26.0f, text, labels[i], 1.15f);
+                    solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 64.0f, dim, dates[i].c_str());
+                    if (ImGui::IsMouseHoveringRect(bmn, bmx) && ImGui::IsMouseClicked(0)) {
+                        conflict_focus = i;
+                        conflict_pick = true;
+                    }
+                }
+                if (conflict_pick) {
+                    solo::cloud::resolve(conflict_next, conflict_focus == 0);
+                    conflict_next++;
+                    conflict_focus = 0;
+                }
+                launch = false;
+                activate = false;
+            }
+            if (launch) {
+                g_panel_open = false;
+                if (sel.kind == Tile::GBA) {
+                    out.kind = LauncherResult::PLAY_GBA;
+                    out.index = sel.index;
+                    running = false;
+                } else if (sel.kind == Tile::GB) {
+                    out.kind = LauncherResult::PLAY;
+                    out.index = sel.index;
+                    running = false;
+                }
+            }
+
+            if (activate && !launch) {
                 if (sel.kind == Tile::EXCHANGE) {
                     screen = SCREEN_EXCHANGE;
                     room.open();
                 } else if (sel.kind == Tile::OPTIONS) {
                     screen = SCREEN_OPTIONS;
                     options.open();
-                } else if (sel.kind == Tile::GBA) {
-                    out.kind = LauncherResult::PLAY_GBA;
-                    out.index = sel.index;
-                    running = false;
                 } else {
-                    out.kind = LauncherResult::PLAY;
-                    out.index = sel.index;
-                    running = false;
+                    /* un jeu : on ouvre le panneau de statistiques */
+                    solo::Store store;
+                    solo::store_load(&store);
+                    const int game = sel.kind == Tile::GBA ? solo::GAME_RUBY + sel.index : g_games[sel.index].game;
+                    g_panel_stats = read_game_stats(game, store);
+                    g_panel_deletable = !game_save_files(game).empty();
+                    g_panel_open = true;
                 }
             }
         }
@@ -884,12 +1446,19 @@ int main(int argc, char* argv[]) {
 
     if (!user_save_dir) g_save_dir = resolve_save_dir();
     solo::set_save_dir(g_save_dir);
+    solo::cloud::init(g_save_dir);
     if (!user_save_dir) {
         fwd.push_back((char*)"--save-dir");
         fwd.push_back((char*)g_save_dir.c_str());
     }
     fwd.push_back(NULL);
 
+    /* Développement : PS_TEST_GBA=<id> lance directement un jeu GBA. */
+    if (const char* gba_id = getenv("PS_TEST_GBA")) {
+        for (int k = 0; k < kGbaCount; k++)
+            if (!strcmp(kGba[k].id, gba_id)) run_gba_game(k);
+        return 0;
+    }
     /* Développement : PS_TEST_TRADE_ANIM=<jeu> joue l'animation puis quitte
      * (les options du runtime, ex. --dump-frames, sont transmises). */
     if (const char* test_game = getenv("PS_TEST_TRADE_ANIM")) {
@@ -918,10 +1487,14 @@ int main(int argc, char* argv[]) {
     std::string exchange_message;
     for (;;) {
         if (selected < 0) {
+            solo::cloud::start_sync(); /* au démarrage et après chaque partie */
             LauncherResult res = run_launcher(screen, exchange_message);
             screen = SCREEN_HOME;
             exchange_message.clear();
-            if (res.kind == LauncherResult::QUIT) return 0;
+            if (res.kind == LauncherResult::QUIT) {
+                solo::cloud::wait();
+                return 0;
+            }
             if (res.kind == LauncherResult::UNAVAILABLE) {
                 fprintf(stderr, "[SOLO] Interface indisponible, utilise --game <id>.\n");
                 print_games();
@@ -929,14 +1502,18 @@ int main(int argc, char* argv[]) {
             }
             if (res.kind == LauncherResult::ANIMATE) {
                 solo::settings_apply(g_settings, false);
+                solo::cloud::set_playing(true);
                 play_trade_animation(res.index, res.anim, argv[0]);
+                solo::cloud::set_playing(false);
                 screen = SCREEN_EXCHANGE;
                 exchange_message = "Trade complete! Talk to the trade receptionist in each game to collect your Pokémon.";
                 continue;
             }
             if (res.kind == LauncherResult::PLAY_GBA) {
                 solo::settings_apply(g_settings, true);
+                solo::cloud::set_playing(true);
                 run_gba_game(res.index);
+                solo::cloud::set_playing(false);
                 continue;
             }
             selected = res.index;
@@ -944,11 +1521,14 @@ int main(int argc, char* argv[]) {
         solo::settings_apply(g_settings, false);
         fprintf(stderr, "[SOLO] Lancement de %s (sauvegardes : %s)\n", g_games[selected].name, g_save_dir.c_str());
         gb_platform_set_launcher_return_enabled(true);
+        solo::cloud::set_playing(true);
         int rc = run_game(selected, (int)fwd.size() - 1, fwd.data());
+        solo::cloud::set_playing(false);
         if (rc == GB_PLATFORM_RETURN_TO_LAUNCHER_EXIT_CODE) {
             selected = -1;
             continue;
         }
+        solo::cloud::wait();
         return rc;
     }
 }

@@ -11,3 +11,15 @@ GB_NATIVE_REPLACEMENT(solo_@ID@_cable_club) {
 GB_NATIVE_REPLACEMENT(solo_@ID@_play_intro) {
     return solo_play_intro(call, @GAME@);
 }
+
+GBNativeStatus solo_map_loaded(GBNativeCall* call, int game);
+
+GB_NATIVE_HOOK(solo_@ID@_map_loaded) {
+    return solo_map_loaded(call, @GAME@);
+}
+
+GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game);
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_overworld) {
+    return solo_overworld(call, @GAME@);
+}

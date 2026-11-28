@@ -59,7 +59,10 @@ RamLayout layout(const Symbols& s) {
 }
 
 constexpr size_t STEP_MAX = 0x48;
-constexpr size_t TEXT_MAX = 0x100;
+constexpr size_t TEXT_MAX = 0xF0;
+/* Fin de la zone (base + 0x150) : table de textes de la maison de Red
+ * quand Marina y est (3 pointeurs + 1 octet de script). */
+constexpr uint16_t MARINA_TABLE = 0x150;
 
 void write_block(GBContext* ctx, uint16_t addr, const std::vector<uint8_t>& bytes) {
     for (size_t i = 0; i < bytes.size(); i++) gb_write8(ctx, (uint16_t)(addr + i), bytes[i]);
@@ -188,6 +191,20 @@ public:
         commit(a);
     }
 
+    /* Donne un Pokémon par la routine du jeu (message et Pokédex compris). */
+    void step_give(uint8_t species, uint8_t level) {
+        Asm a;
+        if (g_npc.first_step) {
+            a.call(s_.SaveScreenTilesToBuffer2);
+            g_npc.first_step = false;
+        }
+        a.ld_b(species);
+        a.ld_c(level);
+        a.call(s_.GivePokemon);
+        a.jp(ram_.loop);
+        commit(a);
+    }
+
     /* Dernier texte puis fin normale du dialogue. */
     void step_end(const std::vector<uint8_t>& text) {
         Asm a;
@@ -298,6 +315,256 @@ std::vector<uint8_t> t_out_of_order() {
 }
 std::vector<uint8_t> t_saved(const uint8_t* player) {
     return TextBuilder().name(player).text(" saved").line("the game!").done();
+}
+
+
+/* --- Marina : Mew offert à 100 Pokémon capturés (Rouge, Bleu, Jaune) ---------------- */
+
+constexpr uint8_t MAP_REDS_HOUSE_1F = 0x25;
+constexpr uint8_t SPRITE_COOLTRAINER_F = 0x06;
+constexpr uint8_t SPECIES_MEW = 0x15;
+constexpr uint8_t MEW_LEVEL = 5;
+constexpr int MARINA_EVENT = 20;      /* bit inutilisé des événements de Bourg Palette */
+constexpr uint8_t MARINA_X = 2, MARINA_Y = 4;
+constexpr uint8_t MARINA_TEXT_ID = 3; /* après la mère (1) et la télé (2) */
+
+bool marina_given(GBContext* ctx, const Symbols& s) {
+    return gb_read8(ctx, (uint16_t)(s.wEventFlags + MARINA_EVENT / 8)) & (1u << (MARINA_EVENT % 8));
+}
+
+int owned_count(GBContext* ctx, const Symbols& s) {
+    int n = 0;
+    for (int i = 0; i < 151; i++) n += (gb_read8(ctx, (uint16_t)(s.wPokedexOwned + i / 8)) >> (i % 8)) & 1;
+    return n;
+}
+
+bool in_reds_house(GBContext* ctx, const Symbols& s) { return gb_read8(ctx, s.wCurMap) == MAP_REDS_HOUSE_1F; }
+
+enum MarinaPhase { MA_IDLE, MA_TALK, MA_GIVING };
+struct Marina {
+    MarinaPhase phase = MA_IDLE;
+    size_t next = 0;
+};
+Marina g_marina;
+
+std::vector<std::vector<uint8_t>> marina_intro(const uint8_t* player) {
+    std::vector<std::vector<uint8_t>> t;
+    t.push_back(TextBuilder()
+                    .text("Oh! You must be")
+                    .line("")
+                    .name(player)
+                    .text("!")
+                    .para("I'm MARINA, PROF.")
+                    .line("OAK's assistant.")
+                    .cont("I came all the")
+                    .cont("way from JOHTO!")
+                    .prompt());
+    t.push_back(TextBuilder()
+                    .text("Your mom and I")
+                    .line("were just talking")
+                    .cont("about you!")
+                    .para("The PROF. checked")
+                    .line("your #DEX...")
+                    .para("100 #MON")
+                    .line("caught! That's")
+                    .cont("incredible!")
+                    .prompt());
+    t.push_back(TextBuilder()
+                    .text("To celebrate, the")
+                    .line("PROF. and I want")
+                    .cont("you to have a")
+                    .cont("very special")
+                    .cont("#MON.")
+                    .para("Nobody has ever")
+                    .line("owned one...")
+                    .para("It's said to hold")
+                    .line("the genes of")
+                    .cont("every #MON.")
+                    .para("It's MEW!")
+                    .prompt());
+    return t;
+}
+
+void marina_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    g_npc.first_step = true;
+    if (marina_given(ctx, s)) {
+        g_marina.phase = MA_IDLE;
+        ses.step_end(TextBuilder()
+                         .text("Take good care of")
+                         .line("MEW!")
+                         .para("I'll tell the")
+                         .line("PROF. all about")
+                         .cont("you when I'm back")
+                         .cont("in JOHTO!")
+                         .done());
+        return;
+    }
+    g_marina.phase = MA_TALK;
+    g_marina.next = 1;
+    ses.step_text(marina_intro(player)[0]);
+}
+
+void marina_resume(Session& ses, GBContext* ctx, const Symbols& s) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    if (g_marina.phase == MA_TALK) {
+        const auto intro = marina_intro(player);
+        if (g_marina.next < intro.size()) {
+            ses.step_text(intro[g_marina.next++]);
+            return;
+        }
+        if (gb_read8(ctx, s.wPartyCount) >= PARTY_LENGTH) {
+            g_marina.phase = MA_IDLE;
+            ses.step_end(TextBuilder()
+                             .text("Oh, but your")
+                             .line("party is full!")
+                             .para("Make some room")
+                             .line("and come back to")
+                             .cont("see me. I'll wait")
+                             .cont("right here!")
+                             .done());
+            return;
+        }
+        g_marina.phase = MA_GIVING;
+        ses.step_give(SPECIES_MEW, MEW_LEVEL);
+        return;
+    }
+    if (g_marina.phase == MA_GIVING) {
+        /* Mew de distribution : dresseur d'origine « GF », ID 22796 ($590C).
+         * Il est le dernier de l'équipe (on ne le donne que s'il y a de la place). */
+        const uint8_t n = gb_read8(ctx, s.wPartyCount);
+        if (n > 0 && gb_read8(ctx, (uint16_t)(s.wPartySpecies + n - 1)) == SPECIES_MEW) {
+            const std::vector<uint8_t> gf = encode("GF");
+            uint8_t ot[NAME_LENGTH];
+            memset(ot, 0x50, NAME_LENGTH);
+            memcpy(ot, gf.data(), gf.size() < NAME_LENGTH - 1 ? gf.size() : NAME_LENGTH - 1);
+            write_bytes(ctx, (uint16_t)(s.wPartyMonOT + (n - 1) * NAME_LENGTH), ot, NAME_LENGTH);
+            const uint16_t mon = (uint16_t)(s.wPartyMons + (n - 1) * PARTYMON_LENGTH);
+            gb_write8(ctx, (uint16_t)(mon + MON_OTID), 0x59);
+            gb_write8(ctx, (uint16_t)(mon + MON_OTID + 1), 0x0C);
+        }
+        const uint16_t f = (uint16_t)(s.wEventFlags + MARINA_EVENT / 8);
+        gb_write8(ctx, f, (uint8_t)(gb_read8(ctx, f) | (1u << (MARINA_EVENT % 8))));
+        g_marina.phase = MA_IDLE;
+        ses.step_end(TextBuilder()
+                         .text("MEW looks happy")
+                         .line("with you!")
+                         .para("PROF.OAK will be")
+                         .line("so proud. Keep up")
+                         .cont("the good work!")
+                         .done());
+        return;
+    }
+    ses.step_end(t_come_again());
+}
+
+/* Après LoadMapHeader : ajoute Marina à la maison de Red si le palier est
+ * atteint (le jeu charge ensuite son sprite comme pour tout PNJ). */
+void marina_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+    if (!in_reds_house(ctx, s) || marina_given(ctx, s) || owned_count(ctx, s) < 100) return;
+    if (gb_read8(ctx, s.wStatusFlags4) & (1u << 5)) return; /* retour de combat : données intactes */
+    const uint8_t n = gb_read8(ctx, s.wNumSprites);
+    if (n >= 15) return;
+    for (uint8_t i = 1; i <= n; i++) /* déjà là ? */
+        if (gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16)) == SPRITE_COOLTRAINER_F) return;
+    const uint8_t idx = (uint8_t)(n + 1);
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), SPRITE_COOLTRAINER_F); /* image */
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(MARINA_Y + 4));
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(MARINA_X + 4));
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 6), 0xFF); /* STAY */
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), 0xD3);   /* face à droite (la mère) */
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), MARINA_TEXT_ID);
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2), 0);
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
+    gb_write8(ctx, s.wNumSprites, idx);
+    /* table de textes : celle de la carte + Marina (script Cable Club -> notre patch) */
+    const uint16_t table = (uint16_t)(ram.loop + MARINA_TABLE);
+    const uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
+    for (int i = 0; i < 2 * (MARINA_TEXT_ID - 1); i++)
+        gb_write8(ctx, (uint16_t)(table + i), gb_read8(ctx, (uint16_t)(orig + i)));
+    const uint16_t script = (uint16_t)(table + 2 * MARINA_TEXT_ID);
+    gb_write16(ctx, (uint16_t)(table + 2 * (MARINA_TEXT_ID - 1)), script);
+    gb_write8(ctx, script, 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+    gb_write16(ctx, s.wCurMapTextPtr, table);
+    fprintf(stderr, "[SOLO] Marina est dans la maison (%d Pokémon capturés)\n", owned_count(ctx, s));
+}
+
+
+/* --- Appel de la mère : guide le joueur vers Marina ---------------------- */
+
+constexpr int PHONE_EVENT = 21;        /* bit inutilisé : appel déjà reçu */
+/* > nombre de PNJ, hors textes spéciaux ; (id - 1) * 2 < $100 : même décalage
+ * pour Rouge/Bleu (calcul sur 8 bits) et Jaune (calcul sur 16 bits) */
+constexpr uint8_t PHONE_TEXT_ID = 0x40;
+constexpr uint16_t PHONE_ROUTINE = 0x140; /* fin de la zone de texte (textes < 0xE0) */
+constexpr uint16_t PHONE_PTR = 0x158;     /* pointeur de texte, puis octet de script */
+
+struct Phone {
+    bool pending = false;     /* message programmé, pas encore affiché */
+    uint16_t saved_text_ptr = 0;
+};
+Phone g_phone;
+
+bool event_set(GBContext* ctx, const Symbols& s, int ev) {
+    return gb_read8(ctx, (uint16_t)(s.wEventFlags + ev / 8)) & (1u << (ev % 8));
+}
+void set_event(GBContext* ctx, const Symbols& s, int ev) {
+    const uint16_t a = (uint16_t)(s.wEventFlags + ev / 8);
+    gb_write8(ctx, a, (uint8_t)(gb_read8(ctx, a) | (1u << (ev % 8))));
+}
+
+/* Au début d'un tour de la boucle du monde (JoypadOverworld) : si le palier
+ * vient d'être atteint, on fait afficher le message par DisplayTextID au
+ * retour de la fonction, comme une conversation normale. */
+void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+    if (g_phone.pending || in_reds_house(ctx, s)) return;
+    if (event_set(ctx, s, PHONE_EVENT) || marina_given(ctx, s)) return;
+    if (gb_read8(ctx, s.wJoyIgnore) || gb_read8(ctx, s.wCurOpponent)) return;
+    if (gb_read8(ctx, s.wStatusFlags5) & 0x80) return; /* déplacement scripté */
+    if (owned_count(ctx, s) < 100) return;
+    const uint16_t ptr = (uint16_t)(ram.loop + PHONE_PTR);
+    gb_write16(ctx, ptr, (uint16_t)(ptr + 2));
+    gb_write8(ctx, (uint16_t)(ptr + 2), 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+    g_phone.saved_text_ptr = gb_read16(ctx, s.wCurMapTextPtr);
+    /* DisplayTextID calcule le décalage sur 8 bits (sla e) : ((id - 1) * 2) & $FF */
+    gb_write16(ctx, s.wCurMapTextPtr, (uint16_t)(ptr - ((2 * (PHONE_TEXT_ID - 1)) & 0xFF)));
+    const uint16_t sp = ctx->sp;
+    Asm a;
+    a.ld_a(PHONE_TEXT_ID);
+    a.b.push_back(0xE0); /* ldh [hSpriteIndex], a */
+    a.b.push_back(0x8C);
+    a.call(s.DisplayTextID);
+    a.jp(gb_read16(ctx, sp));
+    write_block(ctx, (uint16_t)(ram.loop + PHONE_ROUTINE), a.b);
+    gb_write16(ctx, sp, (uint16_t)(ram.loop + PHONE_ROUTINE));
+    g_phone.pending = true;
+}
+
+void phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
+    gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
+    g_phone.pending = false;
+    set_event(ctx, s, PHONE_EVENT);
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    g_npc.first_step = true;
+    ses.step_end(TextBuilder()
+                     .text("...Ring! Ring!")
+                     .para("Oh! It's a call")
+                     .line("from MOM!")
+                     .para("MOM: ")
+                     .name(player)
+                     .text("?")
+                     .line("It's me!")
+                     .para("Someone came all")
+                     .line("the way to meet")
+                     .cont("you, dear!")
+                     .para("She's waiting at")
+                     .line("home. Come back")
+                     .cont("soon, OK?")
+                     .para("...Click!")
+                     .done());
 }
 
 /* --- Étapes ------------------------------------------------------------- */
@@ -556,6 +823,30 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
     const uint16_t entry_sp = ctx->sp;
     const uint16_t caller_ret = gb_read16(ctx, (uint16_t)(entry_sp + 4));
 
+    if (game_gen(game) == 1 && g_phone.pending && caller_ret != ses.ram().loop_ret) {
+        /* appel de la mère : un seul message */
+        ses.install_loop();
+        phone_show(ses, ctx, symbols(game));
+        gb_ret(ctx);
+        gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
+    if (game_gen(game) == 1 && in_reds_house(ctx, symbols(game))) {
+        /* Marina : même mécanique que le réceptionniste, autre dialogue */
+        if (caller_ret == ses.ram().loop_ret) {
+            marina_resume(ses, ctx, symbols(game));
+            gb_ret(ctx);
+        } else {
+            ses.install_loop();
+            marina_begin(ses, ctx, symbols(game));
+            gb_ret(ctx);
+            gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
+        }
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
+
     if (caller_ret == ses.ram().loop_ret) {
         /* Rappel depuis notre routine : étape suivante. */
         resume_dialogue(ses, ctx, game);
@@ -614,4 +905,22 @@ extern "C" GBNativeReplaceResult solo_play_intro(GBNativeCall* call, int game) {
     gb_write16(ctx, (uint16_t)(entry_sp + 4), ram.loop);
     gb_tick(ctx, 24);
     return GB_NATIVE_REPLACE_HANDLED;
+}
+
+extern "C" GBNativeStatus solo_map_loaded(GBNativeCall* call, int game) {
+    if (game_gen(game) != 1) return GB_NATIVE_STATUS_OK;
+    GBContext* ctx = gb_native_context(call);
+    const Symbols& s = symbols(game);
+    g_phone.pending = false; /* nouvelle carte : table de textes d'origine rechargée */
+    marina_inject(ctx, s, layout(s));
+    return GB_NATIVE_STATUS_OK;
+}
+
+extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
+    if (game_gen(game) == 1) {
+        GBContext* ctx = gb_native_context(call);
+        const Symbols& s = symbols(game);
+        phone_check(ctx, s, layout(s));
+    }
+    return gb_native_call_original(call);
 }

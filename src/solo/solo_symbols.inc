@@ -61,6 +61,23 @@ uint16_t wTradedEnemyMonOT;
 uint16_t wTradedEnemyMonOTID;
 uint16_t wDoNotWaitForButtonPressAfterDisplayingText;
 uint16_t hTileAnimations;
+uint16_t wPlayTimeHours;
+uint16_t wPlayTimeMinutes;
+uint16_t wObtainedBadges;
+uint16_t wCurMap;
+uint16_t wNumSprites;
+uint16_t wMapSpriteData;
+uint16_t wMapSpriteExtraData;
+uint16_t wSpriteStateData1;
+uint16_t wSpriteStateData2;
+uint16_t wCurMapTextPtr;
+uint16_t wEventFlags;
+uint16_t GivePokemon;
+uint16_t wStatusFlags4;
+uint16_t DisplayTextID;
+uint16_t wJoyIgnore;
+uint16_t wStatusFlags5;
+uint16_t wCurOpponent;
 #else
     /* red (pokered.sym) */
     {
@@ -125,6 +142,23 @@ uint16_t hTileAnimations;
         .wTradedEnemyMonOTID = 0xcd59,
         .wDoNotWaitForButtonPressAfterDisplayingText = 0xcc3c,
         .hTileAnimations = 0xffd7,
+        .wPlayTimeHours = 0xda41,
+        .wPlayTimeMinutes = 0xda43,
+        .wObtainedBadges = 0xd356,
+        .wCurMap = 0xd35e,
+        .wNumSprites = 0xd4e1,
+        .wMapSpriteData = 0xd4e4,
+        .wMapSpriteExtraData = 0xd504,
+        .wSpriteStateData1 = 0xc100,
+        .wSpriteStateData2 = 0xc200,
+        .wCurMapTextPtr = 0xd36c,
+        .wEventFlags = 0xd747,
+        .GivePokemon = 0x3e48,
+        .wStatusFlags4 = 0xd72e,
+        .DisplayTextID = 0x2920,
+        .wJoyIgnore = 0xcd6b,
+        .wStatusFlags5 = 0xd730,
+        .wCurOpponent = 0xd059,
     },
     /* blue (pokeblue.sym) */
     {
@@ -189,6 +223,23 @@ uint16_t hTileAnimations;
         .wTradedEnemyMonOTID = 0xcd59,
         .wDoNotWaitForButtonPressAfterDisplayingText = 0xcc3c,
         .hTileAnimations = 0xffd7,
+        .wPlayTimeHours = 0xda41,
+        .wPlayTimeMinutes = 0xda43,
+        .wObtainedBadges = 0xd356,
+        .wCurMap = 0xd35e,
+        .wNumSprites = 0xd4e1,
+        .wMapSpriteData = 0xd4e4,
+        .wMapSpriteExtraData = 0xd504,
+        .wSpriteStateData1 = 0xc100,
+        .wSpriteStateData2 = 0xc200,
+        .wCurMapTextPtr = 0xd36c,
+        .wEventFlags = 0xd747,
+        .GivePokemon = 0x3e48,
+        .wStatusFlags4 = 0xd72e,
+        .DisplayTextID = 0x2920,
+        .wJoyIgnore = 0xcd6b,
+        .wStatusFlags5 = 0xd730,
+        .wCurOpponent = 0xd059,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -253,5 +304,22 @@ uint16_t hTileAnimations;
         .wTradedEnemyMonOTID = 0xcd59,
         .wDoNotWaitForButtonPressAfterDisplayingText = 0xcc3c,
         .hTileAnimations = 0xffd7,
+        .wPlayTimeHours = 0xda40,
+        .wPlayTimeMinutes = 0xda42,
+        .wObtainedBadges = 0xd355,
+        .wCurMap = 0xd35d,
+        .wNumSprites = 0xd4e0,
+        .wMapSpriteData = 0xd4e3,
+        .wMapSpriteExtraData = 0xd503,
+        .wSpriteStateData1 = 0xc100,
+        .wSpriteStateData2 = 0xc200,
+        .wCurMapTextPtr = 0xd36b,
+        .wEventFlags = 0xd746,
+        .GivePokemon = 0x3e59,
+        .wStatusFlags4 = 0xd72d,
+        .DisplayTextID = 0x2817,
+        .wJoyIgnore = 0xcd6b,
+        .wStatusFlags5 = 0xd72f,
+        .wCurOpponent = 0xd058,
     },
 #endif

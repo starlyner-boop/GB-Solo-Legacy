@@ -36,10 +36,14 @@ struct Record {
     int recv_from = -1;                 /* jeu d'origine du Pokémon reçu */
     uint8_t recv_trainer[NAME_LENGTH] = {};
     Mon recv;                           /* Pokémon à récupérer */
+    /* Gen 3, relevé au dépôt : Pokédex National, Machine Réseau (RF/VF) */
+    int natdex = 0;
+    int link = 1;
 };
 
 struct Store {
     Record rec[GAME_COUNT];
+    int trades[GAME_COUNT] = {}; /* échanges effectués par jeu (statistiques) */
 };
 
 void set_save_dir(const std::string& dir);

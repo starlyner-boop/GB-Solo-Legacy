@@ -18,10 +18,12 @@ namespace solo {
 enum Game {
     GAME_RED = 0, GAME_BLUE = 1, GAME_YELLOW = 2,
     GAME_GOLD = 3, GAME_SILVER = 4, GAME_CRYSTAL = 5,
-    GAME_COUNT = 6
+    GAME_RUBY = 6, GAME_SAPPHIRE = 7, GAME_EMERALD = 8, GAME_FIRERED = 9, GAME_LEAFGREEN = 10,
+    GAME_COUNT = 11
 };
+constexpr int GB_GAME_COUNT = 6; /* jeux Game Boy (Gen 1 et 2) */
 
-inline int game_gen(int game) { return game >= GAME_GOLD ? 2 : 1; }
+inline int game_gen(int game) { return game >= GAME_RUBY ? 3 : game >= GAME_GOLD ? 2 : 1; }
 const char* game_id(int game);           /* "red", ..., "crystal" */
 const char* game_display_name(int game); /* "Rouge", ..., "Cristal" */
 int game_from_id(const std::string& id); /* -1 si inconnu */
@@ -78,23 +80,26 @@ constexpr int MON2_HP = 34;
 constexpr uint8_t EGG_SPECIES = 0xFD; /* dans la liste d'espèces Gen 2 */
 
 /* Un Pokémon complet, au format de sa génération. */
+uint16_t mon3_species(const uint8_t* raw); /* solo_gen3.cpp */
+
 struct Mon {
-    uint8_t data[PARTYMON2_LENGTH] = {};
+    uint8_t data[100] = {}; /* Gen 3 : format « party » de 100 octets, chiffré */
     uint8_t ot[NAME_LENGTH] = {};
     uint8_t nick[NAME_LENGTH] = {};
     uint8_t gen = 1;
 
-    int length() const { return gen == 2 ? PARTYMON2_LENGTH : PARTYMON_LENGTH; }
-    int box_length() const { return gen == 2 ? BOXMON2_LENGTH : BOXMON_LENGTH; }
-    /* Gen 1 : index interne ; Gen 2 : numéro de Pokédex */
-    uint8_t species() const { return data[0]; }
-    uint8_t level() const { return gen == 2 ? data[MON2_LEVEL] : data[MON_LEVEL]; }
+    int length() const { return gen == 3 ? 100 : gen == 2 ? PARTYMON2_LENGTH : PARTYMON_LENGTH; }
+    int box_length() const { return gen == 3 ? 80 : gen == 2 ? BOXMON2_LENGTH : BOXMON_LENGTH; }
+    /* Gen 1 : index interne ; Gen 2 : numéro de Pokédex ; Gen 3 : index interne */
+    uint16_t species() const { return gen == 3 ? mon3_species(data) : data[0]; }
+    uint8_t level() const { return gen == 3 ? data[84] : gen == 2 ? data[MON2_LEVEL] : data[MON_LEVEL]; }
     uint16_t hp() const {
+        if (gen == 3) return (uint16_t)(data[86] | (data[87] << 8));
         const int o = gen == 2 ? MON2_HP : MON_HP;
         return (uint16_t)((data[o] << 8) | data[o + 1]);
     }
-    const uint8_t* otid() const { return data + (gen == 2 ? MON2_OTID : MON_OTID); }
-    bool valid() const { return species() != 0 && species() != 0xFF; }
+    const uint8_t* otid() const { return data + (gen == 3 ? 4 : gen == 2 ? MON2_OTID : MON_OTID); }
+    bool valid() const { return species() != 0 && (gen == 3 || species() != 0xFF); }
 };
 
 /* Deux Pokémon sont « le même » si leurs données de boîte, leur DO et leur

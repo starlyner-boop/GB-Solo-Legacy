@@ -1,0 +1,8 @@
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+# ROMs et code dérivé des ROMs : ne jamais publier
+app/src/main/assets/
+app/src/main/jniLibs/

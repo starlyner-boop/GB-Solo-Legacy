@@ -1,4 +1,7 @@
 #include "solo_store.h"
+#include "solo_gen3.h"
+
+#include <stdlib.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -69,7 +72,8 @@ static void write_mon(std::ostream& o, const std::string& prefix, const Mon& m) 
 
 static void read_mon(std::map<std::string, std::string>& kv, const std::string& prefix, Mon* m) {
     const std::string& hex = kv[prefix + "data"];
-    m->gen = hex.size() == (size_t)PARTYMON2_LENGTH * 2 ? 2 : 1; /* la longueur donne la génération */
+    /* la longueur donne la génération */
+    m->gen = hex.size() == 200 ? 3 : hex.size() == (size_t)PARTYMON2_LENGTH * 2 ? 2 : 1;
     from_hex(hex, m->data, (size_t)m->length());
     from_hex(kv[prefix + "ot"], m->ot, NAME_LENGTH);
     from_hex(kv[prefix + "nick"], m->nick, NAME_LENGTH);
@@ -90,7 +94,10 @@ bool store_load(Store* store) {
     for (int g = 0; g < GAME_COUNT; g++) {
         const std::string p = std::string(game_id(g)) + ".";
         Record& r = store->rec[g];
+        store->trades[g] = atoi(kv["stats." + p + "trades"].c_str());
         r.state = state_from(kv[p + "state"]);
+        if (!kv[p + "natdex"].empty()) r.natdex = atoi(kv[p + "natdex"].c_str());
+        if (!kv[p + "link"].empty()) r.link = atoi(kv[p + "link"].c_str());
         if (r.state == REC_NONE) continue;
         from_hex(kv[p + "trainer"], r.trainer, NAME_LENGTH);
         read_mon(kv, p + "mon.", &r.mon);
@@ -106,10 +113,14 @@ bool store_save(const Store& store) {
     std::ostringstream o;
     o << "# GB Solo Legacy - echanges en attente. Ne pas modifier.\n";
     for (int g = 0; g < GAME_COUNT; g++) {
+        if (store.trades[g]) o << "stats." << game_id(g) << ".trades=" << store.trades[g] << "\n";
+    }
+    for (int g = 0; g < GAME_COUNT; g++) {
         const Record& r = store.rec[g];
         if (r.state == REC_NONE) continue;
         const std::string p = std::string(game_id(g)) + ".";
         o << p << "state=" << state_name(r.state) << "\n";
+        if (game_gen(g) == 3) o << p << "natdex=" << r.natdex << "\n" << p << "link=" << r.link << "\n";
         o << p << "trainer=" << to_hex(r.trainer, NAME_LENGTH) << "\n";
         write_mon(o, p + "mon.", r.mon);
         if (r.recv_from >= 0) {
@@ -141,6 +152,19 @@ bool store_recover(Store* store, int live_game, const uint8_t* live_sram) {
     for (int g = 0; g < GAME_COUNT; g++) {
         Record& r = store->rec[g];
         if (r.state != REC_PENDING_DEPOSIT && r.state != REC_PENDING_CLAIM) continue;
+        if (game_gen(g) == 3) {
+            Sav3 sav;
+            if (!read_sav3(sav_path(g), &sav)) continue; /* impossible de trancher : on attend */
+            if (r.state == REC_PENDING_DEPOSIT) {
+                if (sav3_contains_mon(g, sav, r.mon.data)) r = Record();
+                else r.state = REC_DEPOSITED;
+            } else {
+                if (sav3_contains_mon(g, sav, r.recv.data)) r = Record();
+                else r.state = REC_TRADED;
+            }
+            changed = true;
+            continue;
+        }
         std::vector<uint8_t> file;
         const uint8_t* sram = nullptr;
         if (g == live_game && live_sram) {

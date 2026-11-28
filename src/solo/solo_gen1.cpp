@@ -5,7 +5,7 @@
 
 namespace solo {
 
-static const Symbols kSymbols[GAME_COUNT] = {
+static const Symbols kSymbols[3] = {
 #include "solo_symbols.inc"
 };
 
@@ -14,7 +14,7 @@ static const Symbols2 kSymbols2[3] = {
 };
 
 const Symbols& symbols(int game) { return kSymbols[game < GAME_GOLD ? game : 0]; }
-const Symbols2& symbols2(int game) { return kSymbols2[game >= GAME_GOLD ? game - GAME_GOLD : 0]; }
+const Symbols2& symbols2(int game) { return kSymbols2[game >= GAME_GOLD && game <= GAME_CRYSTAL ? game - GAME_GOLD : 0]; }
 
 const char* game_id(int game) {
     switch (game) {
@@ -24,6 +24,11 @@ const char* game_id(int game) {
         case GAME_GOLD: return "gold";
         case GAME_SILVER: return "silver";
         case GAME_CRYSTAL: return "crystal";
+        case GAME_RUBY: return "ruby";
+        case GAME_SAPPHIRE: return "sapphire";
+        case GAME_EMERALD: return "emerald";
+        case GAME_FIRERED: return "firered";
+        case GAME_LEAFGREEN: return "leafgreen";
         default: return "?";
     }
 }
@@ -36,6 +41,11 @@ const char* game_display_name(int game) {
         case GAME_GOLD: return "Gold";
         case GAME_SILVER: return "Silver";
         case GAME_CRYSTAL: return "Crystal";
+        case GAME_RUBY: return "Ruby";
+        case GAME_SAPPHIRE: return "Sapphire";
+        case GAME_EMERALD: return "Emerald";
+        case GAME_FIRERED: return "FireRed";
+        case GAME_LEAFGREEN: return "LeafGreen";
         default: return "?";
     }
 }

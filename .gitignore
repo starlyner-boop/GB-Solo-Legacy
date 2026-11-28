@@ -16,3 +16,9 @@ imgui.ini
 # pret disassemblies are only used for reading; their .sym files are kept
 third_party/pret/*/
 third_party/pret/pokecrystal11.sym
+
+# OAuth credentials (cloud saves): never published, see src/launcher/cloud_client.example.h
+src/launcher/cloud_client.h
+
+# Sprites extracted from the games
+docs/marina-sprites.png

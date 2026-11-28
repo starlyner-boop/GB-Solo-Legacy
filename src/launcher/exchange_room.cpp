@@ -1,6 +1,7 @@
 #include "exchange_room.h"
 
 #include "solo_convert.h"
+#include "solo_gen3.h"
 #include "solo_store.h"
 
 #include <string.h>
@@ -50,6 +51,8 @@ bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* e
     nb.recv = for_b;
     nb.recv_from = a;
     memcpy(nb.recv_trainer, ra.trainer, NAME_LENGTH);
+    next.trades[a]++;
+    next.trades[b]++;
     if (!store_save(next)) {
         *error = "Could not save the trade (saves folder).";
         return false;
@@ -59,8 +62,17 @@ bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* e
 }
 
 static std::string mon_title(const GameInfo& gi, int game, const Mon& m) {
+    if (m.gen == 3) {
+        Mon3 n;
+        const Gen3Rom* r = gen3_rom(game, gi.rom, gi.rom_size);
+        if (!mon3_unpack(m.data, &n)) return "?";
+        const std::string nick = decode3(n.head + 8, 10);
+        if (!r) return nick;
+        const std::string species = n.egg() ? "Egg" : species3_name(gi.rom, gi.rom_size, *r, n.species());
+        return nick == species ? nick : nick + " (" + species + ")";
+    }
     std::string nick = decode(m.nick, NAME_LENGTH);
-    std::string species = species_name(game, gi.rom, gi.rom_size, m.species());
+    std::string species = species_name(game, gi.rom, gi.rom_size, (uint8_t)m.species());
     std::string s = nick;
     if (nick != species) s += " (" + species + ")";
     return s;
@@ -80,10 +92,10 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     std::string block;
     if (a >= 0 && b >= 0) {
         std::string why;
-        if (!can_send(g_store.rec[a].mon, a, b, &why))
-            block = decode(g_store.rec[a].mon.nick, NAME_LENGTH) + " cannot go to " + game_display_name(b) + ": " + why + ".";
-        else if (!can_send(g_store.rec[b].mon, b, a, &why))
-            block = decode(g_store.rec[b].mon.nick, NAME_LENGTH) + " cannot go to " + game_display_name(a) + ": " + why + ".";
+        if (!can_trade(g_store.rec[a], a, g_store.rec[b], b, roms, &why))
+            block = mon_title(games[a], a, g_store.rec[a].mon) + " cannot go to " + game_display_name(b) + ": " + why + ".";
+        else if (!can_trade(g_store.rec[b], b, g_store.rec[a], a, roms, &why))
+            block = mon_title(games[b], b, g_store.rec[b].mon) + " cannot go to " + game_display_name(a) + ": " + why + ".";
     }
     /* Boutons du bas : [Trade / Confirm] [Cancel] [Back], ou moins. */
     const bool can_trade = a >= 0 && b >= 0 && block.empty();
@@ -94,21 +106,35 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     if (focus_ >= GAME_COUNT + (int)buttons.size()) focus_ = GAME_COUNT + (int)buttons.size() - 1;
 
     /* navigation : 2 rangées de 3 emplacements, puis la rangée de boutons */
+    /* rangées : Gen 1 (3), Gen 2 (3), Gen 3 (5) */
+    static const int kRowStart[3] = {0, GAME_GOLD, GAME_RUBY}, kRowLen[3] = {3, 3, 5};
+    auto row_of = [](int g) { return g >= GAME_RUBY ? 2 : g >= GAME_GOLD ? 1 : 0; };
+    auto slot = [&](int row, int col) { return kRowStart[row] + (col < kRowLen[row] ? col : kRowLen[row] - 1); };
     if (nav.left) {
-        if (focus_ < GAME_COUNT) focus_ = (focus_ / 3) * 3 + (focus_ % 3 + 2) % 3;
-        else if (focus_ > GAME_COUNT) focus_--;
+        if (focus_ < GAME_COUNT) {
+            const int r = row_of(focus_), c = focus_ - kRowStart[r];
+            focus_ = kRowStart[r] + (c + kRowLen[r] - 1) % kRowLen[r];
+        } else if (focus_ > GAME_COUNT) {
+            focus_--;
+        }
     }
     if (nav.right) {
-        if (focus_ < GAME_COUNT) focus_ = (focus_ / 3) * 3 + (focus_ % 3 + 1) % 3;
-        else if (focus_ + 1 < GAME_COUNT + (int)buttons.size()) focus_++;
+        if (focus_ < GAME_COUNT) {
+            const int r = row_of(focus_), c = focus_ - kRowStart[r];
+            focus_ = kRowStart[r] + (c + 1) % kRowLen[r];
+        } else if (focus_ + 1 < GAME_COUNT + (int)buttons.size()) {
+            focus_++;
+        }
     }
     if (nav.down) {
-        if (focus_ < 3) focus_ += 3;
-        else if (focus_ < GAME_COUNT) focus_ = GAME_COUNT;
+        if (focus_ < GAME_COUNT) {
+            const int r = row_of(focus_);
+            focus_ = r < 2 ? slot(r + 1, focus_ - kRowStart[r]) : GAME_COUNT;
+        }
     }
     if (nav.up) {
-        if (focus_ >= GAME_COUNT) focus_ = 3;
-        else if (focus_ >= 3) focus_ -= 3;
+        if (focus_ >= GAME_COUNT) focus_ = GAME_RUBY;
+        else if (row_of(focus_) > 0) focus_ = slot(row_of(focus_) - 1, focus_ - kRowStart[row_of(focus_)]);
     }
     if (nav.back) {
         if (a >= 0) {
@@ -143,7 +169,11 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
             confirming_ = true;
         } else {
             std::string error;
-            if (commit_trade(a, b, roms, &error)) {
+            if (commit_trade(a, b, roms, &error) && (game_gen(a) == 3 || game_gen(b) == 3)) {
+                /* pas d'animation pour la 3e génération : le Pokémon attend au comptoir */
+                message_ = "Trade done! Collect each Pokémon from the desk in its game.";
+                message_ok_ = true;
+            } else if (error.empty()) {
                 action.start_animation = true;
                 action.anim_game = a;
                 /* L'animation se joue dans le jeu de A : les deux Pokémon
@@ -185,9 +215,10 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float spacing = 26.0f;
     const float avail = ImGui::GetContentRegionAvail().x;
-    const float card_w = (avail - spacing * 2) / 3;
-    float card_h = (ImGui::GetContentRegionAvail().y - 150.0f - spacing) / 2;
-    if (card_h < 150.0f) card_h = 150.0f;
+    const float spacing_y = 16.0f;
+    const float card_w = (avail - spacing * 4) / 5;
+    float card_h = (ImGui::GetContentRegionAvail().y - 150.0f - spacing_y * 2) / 3;
+    if (card_h < 120.0f) card_h = 120.0f;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
     const ImU32 dim_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
@@ -196,11 +227,17 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
         const GameInfo& gi = games[g];
         const Record& r = g_store.rec[g];
         const bool selected = selected_[0] == g || selected_[1] == g;
-        const ImVec2 min(origin.x + (g % 3) * (card_w + spacing), origin.y + (g / 3) * (card_h + spacing));
+        const int row = g >= GAME_RUBY ? 2 : g >= GAME_GOLD ? 1 : 0;
+        const int col = g - (row == 2 ? GAME_RUBY : row == 1 ? GAME_GOLD : 0);
+        const ImVec2 min(origin.x + col * (card_w + spacing), origin.y + row * (card_h + spacing_y));
         const ImVec2 max(min.x + card_w, min.y + card_h);
         dl->AddRectFilled(min, max, IM_COL32(255, 255, 255, selected ? 16 : 7), 12.0f);
         if (selected) dl->AddRect(min, max, ImGui::GetColorU32(gi.accent), 12.0f, 0, 2.5f);
         if (focus_ == g) draw_neon(dl, min, max, gi.accent, 12.0f, k);
+        if (ImGui::IsMouseHoveringRect(min, max) && ImGui::IsMouseClicked(0)) { /* tap / clic */
+            focus_ = g;
+            toggle_slot(g);
+        }
 
         float y = min.y + 16.0f;
         auto line = [&](const std::string& t, ImU32 col, float scale) {
@@ -213,7 +250,7 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
             line("Not installed", dim_col, 1.0f);
         } else if (r.state == REC_DEPOSITED) {
             line(mon_title(gi, g, r.mon), text_col, 1.2f);
-            line("Lv. " + std::to_string(r.mon.level()) + "  \xC2\xB7  " + decode(r.trainer, NAME_LENGTH), dim_col, 1.0f);
+            line("Lv. " + std::to_string(r.mon.level()) + "  \xC2\xB7  " + (game_gen(g) == 3 ? decode3(r.trainer, 8) : decode(r.trainer, NAME_LENGTH)), dim_col, 1.0f);
             y = max.y - 34.0f;
             line(selected ? "Selected" : "Ready to trade",
                  selected ? ImGui::GetColorU32(gi.accent) : IM_COL32(140, 210, 160, 255), 1.0f);
@@ -229,7 +266,7 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     }
 
     /* message + boutons */
-    float y = origin.y + 2 * (card_h + spacing) + 4.0f;
+    float y = origin.y + 3 * (card_h + spacing_y) + 4.0f;
     std::string info;
     ImU32 info_col = dim_col;
     if (!block.empty()) {
@@ -256,6 +293,10 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
         const ImVec4 col = buttons[i] == 0 ? ImVec4(0.30f, 0.78f, 0.62f, 1.0f) : ImVec4(0.60f, 0.64f, 0.74f, 1.0f);
         dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 10), 10.0f);
         if (focus_ == GAME_COUNT + (int)i) draw_neon(dl, bmin, bmax, col, 10.0f, k);
+        if (ImGui::IsMouseHoveringRect(bmin, bmax) && ImGui::IsMouseClicked(0)) {
+            focus_ = GAME_COUNT + (int)i;
+            press_button(buttons[i]);
+        }
         dl->AddText(ImVec2(x + 24.0f, y + 9.0f), text_col, label);
         x = bmax.x + 22.0f;
     }

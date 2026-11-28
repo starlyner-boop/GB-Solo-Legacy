@@ -1,8 +1,16 @@
 diff --git a/crates/recomp/src/main.rs b/crates/recomp/src/main.rs
-index 9b511e5..4bf5405 100644
+index 9b511e5..1a71b86 100644
 --- a/crates/recomp/src/main.rs
 +++ b/crates/recomp/src/main.rs
-@@ -55,6 +55,7 @@ fn main() -> ExitCode {
+@@ -11,6 +11,7 @@ use recomp_core::{analyze, build_library, labels, Compiler, FileLabels, LabelSou
+ 
+ mod packfile;
+ mod play;
++mod solo_trade;
+ 
+ use armv4t::{decode_arm, decode_thumb, Op};
+ use gba_core::{is_self_loop, Machine, StepEvent};
+@@ -55,6 +56,7 @@ fn main() -> ExitCode {
          Some("frames") => cmd_frames(&args[1..]),
          Some("play") => play::cmd_play(&args[1..]),
          Some("build") => cmd_build(&args[1..]),
@@ -10,7 +18,7 @@ index 9b511e5..4bf5405 100644
          Some("mp2k-scan") => cmd_mp2k_scan(&args[1..]),
          Some("engine-scan") => cmd_engine_scan(&args[1..]),
          Some("runc") => cmd_runc(&args[1..]),
-@@ -1024,6 +1025,14 @@ const TRANSLATION_REV: u32 = 5;
+@@ -1024,6 +1026,21 @@ const TRANSLATION_REV: u32 = 5;
  /// Cache key is the ROM's SHA-256 under the `TRANSLATION_REV` directory,
  /// so stale natives can never load; superseded revision dirs are swept.
  /// With `status`, build progress is reported as `STATUS building <pct>`.
@@ -19,13 +27,20 @@ index 9b511e5..4bf5405 100644
 +fn cmd_prepare(args: &[String]) -> Result<(), String> {
 +    let rom_path = args.first().ok_or("usage: recomp prepare <rom.gba>")?;
 +    let rom = std::fs::read(rom_path).map_err(|e| format!("{rom_path}: {e}"))?;
++    // GB Solo Legacy (Android) : GBSOLO_PREPARE_OUT=<lib> construit la même
++    // traduction vers ce fichier sans la charger — pour une compilation
++    // croisée (GBA_RECOMP_CC = compilateur du NDK).
++    if let Ok(out) = std::env::var("GBSOLO_PREPARE_OUT") {
++        let source = FileLabels { rom_path, explicit: None };
++        return build_dylib(rom_path, true, None, &source, false, &out, &mut term_progress).map(|_| ());
++    }
 +    ensure_native(rom_path, &rom, false, None, None).map(|_| ())
 +}
 +
  fn ensure_native(
      rom_path: &str,
      rom: &[u8],
-@@ -1032,9 +1041,13 @@ fn ensure_native(
+@@ -1032,9 +1049,13 @@ fn ensure_native(
      gamedb: Option<&gamedb::GameDb>,
  ) -> Result<(libloading::Library, BlockTable), String> {
      let sha = rom_sha256(rom);
@@ -42,7 +57,7 @@ index 9b511e5..4bf5405 100644
      let dir = base.join(format!("t{TRANSLATION_REV}"));
      // Sweep superseded revision directories — they can only hold stale
      // translations no current binary will ever load.
-@@ -1224,6 +1237,18 @@ struct Enhanced {
+@@ -1224,6 +1245,18 @@ struct Enhanced {
  /// failure path says what broke and that the session falls back to
  /// silent, wall-clock-paced play (the loop also retries after a
  /// mid-session device death).
@@ -61,7 +76,7 @@ index 9b511e5..4bf5405 100644
  fn start_audio(streams: std::sync::Arc<std::sync::Mutex<AudioStreams>>) -> Option<cpal::Stream> {
      use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
      let Some(device) = cpal::default_host().default_output_device() else {
-@@ -1334,6 +1359,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+@@ -1334,6 +1367,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
          .build_output_stream(
              &cfg.config(),
              move |out: &mut [T], _| {
@@ -69,7 +84,7 @@ index 9b511e5..4bf5405 100644
                  let mut st = streams.lock().unwrap();
                  // Liveness signal for the play loop's device watchdog.
                  st.consumed += (out.len() / channels.max(1)) as u64;
-@@ -1435,8 +1461,9 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+@@ -1435,8 +1469,9 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                      // path's soft knee. The clamp is a safety net for
                      // DC-block overshoot — faithful content was already
                      // rail-clipped at the mix (the canon hard clip).
@@ -81,8 +96,18 @@ index 9b511e5..4bf5405 100644
                      match frame {
                          [m] => *m = T::from_sample((l + r) * 0.5),
                          [fl, fr, rest @ ..] => {
+@@ -2278,6 +2313,9 @@ fn run_frame_native(
+                 m.bus.rdrv_frame_hook(key);
+             }
+         }
++        if crate::solo_trade::hook(m, key) {
++            continue;
++        }
+         match table.get(key) {
+             Some(f) => {
+                 // Diagnostic: census of executed IWRAM natives.
 diff --git a/crates/recomp/src/play.rs b/crates/recomp/src/play.rs
-index 32db16d..1761629 100644
+index 32db16d..768be7a 100644
 --- a/crates/recomp/src/play.rs
 +++ b/crates/recomp/src/play.rs
 @@ -111,6 +111,17 @@ fn winit_key(name: &str) -> Option<KeyCode> {
@@ -282,7 +307,15 @@ index 32db16d..1761629 100644
              self.next_frame += Duration::from_nanos(16_742_706); // 59.7275 Hz
              let now = Instant::now();
              if self.next_frame > now {
-@@ -1148,10 +1265,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1085,6 +1202,7 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+         machine.bus.load_save_data(&sav);
+         eprintln!("loaded {sav_path}");
+     }
++    crate::solo_trade::install(&mut machine);
+ 
+     // Triage (RECOMP_RECORD_INPUT=<path>): record this session's input as a
+     // replayable script (frames/runc/verify --input). The save state at
+@@ -1148,10 +1266,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
              (key, b.bit())
          })
          .collect();
@@ -298,7 +331,7 @@ index 32db16d..1761629 100644
  
      // Screen simulation (see crates/screen): temporal response on the emulated-
      // frame stream, color LUT to the display's colorspace, and a GPU grid pass.
-@@ -1238,6 +1356,9 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1238,6 +1357,9 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
          menu_enabled,
          menu: menu::Menu::new(true, false),
          paused: false,
@@ -308,3 +341,689 @@ index 32db16d..1761629 100644
          // Starts visible (windowed); the loop reconciles against fullscreen.
          cursor_visible: true,
          suppress: 0,
+diff --git a/crates/recomp/src/solo_trade.rs b/crates/recomp/src/solo_trade.rs
+new file mode 100644
+index 0000000..c0e138d
+--- /dev/null
++++ b/crates/recomp/src/solo_trade.rs
+@@ -0,0 +1,680 @@
++//! GB Solo Legacy — Exchange Room receptionist for the Gen 3 games.
++//!
++//! At boot the cable-club attendant's script is redirected (in memory only,
++//! never on disk) to a script of ours written into the unused end of the
++//! ROM image. That script uses the game's own commands (messages, yes/no
++//! box, party menu, save dialog) and calls into the host through `callnative`
++//! targets that no translation covers: the dispatcher hands them to `hook`,
++//! which reads/writes guest memory and saves/exchange.dat, then returns to
++//! the script engine like a normal native function.
++//!
++//! exchange.dat is shared with the launcher (same key=value format):
++//!   <id>.state = pending_deposit | deposited | traded | pending_claim
++//!   <id>.trainer / <id>.mon.data|ot|nick / <id>.natdex / <id>.link
++//!   <id>.recv.data ...  (prepared by the launcher, Gen 3 party format)
++//! PENDING_* states are resolved by the launcher against the .sav file.
++
++use gba_core::{Bus, Machine};
++use std::sync::atomic::{AtomicU32, Ordering};
++use std::sync::Mutex;
++
++struct GameAddrs {
++    code: &'static [u8; 4],
++    version: u8,
++    attendant: u32,
++    save_script: u32,
++    choose_mon: u32,
++    natdex_fn: u32,
++    dex_flag_fn: u32,
++    species_to_national: u32,
++    party: u32,
++    party_count: u32,
++    var_8004: u32,
++    var_result: u32,
++    str_var1: u32,
++    save_block2: u32, // address of the block (RS) ...
++    save_block2_is_ptr: bool, // ... or of a pointer to it (E, FRLG)
++    frlg: bool,
++}
++
++// Addresses from the pret decompilation symbol files (symbols branch).
++const GAMES: &[GameAddrs] = &[
++    GameAddrs { // Emerald (U)
++        code: b"BPEE", version: 0,
++        attendant: 0x0827_3767, save_script: 0x0827_134f, choose_mon: 0x081b_94b0,
++        natdex_fn: 0x0809_d42c, dex_flag_fn: 0x080c_0664, species_to_national: 0x0831_dc82,
++        party: 0x0202_44ec, party_count: 0x0202_44e9, var_8004: 0x0203_75e0, var_result: 0x0203_75f0,
++        str_var1: 0x0202_1cc4, save_block2: 0x0300_5d90, save_block2_is_ptr: true, frlg: false,
++    },
++    GameAddrs { // Ruby (U) rev 2
++        code: b"AXVE", version: 2,
++        attendant: 0x081a_40ec, save_script: 0x0819_f826, choose_mon: 0x080f_9a2c,
++        natdex_fn: 0x0806_914c, dex_flag_fn: 0x0809_0db0, species_to_national: 0x081f_c52e,
++        party: 0x0300_4360, party_count: 0x0300_4350, var_8004: 0x0202_e8cc, var_result: 0x0202_e8dc,
++        str_var1: 0x0202_31cc, save_block2: 0x0202_4ea4, save_block2_is_ptr: false, frlg: false,
++    },
++    GameAddrs { // Sapphire (U) rev 0
++        code: b"AXPE", version: 0,
++        attendant: 0x081a_405c, save_script: 0x0819_f796, choose_mon: 0x080f_9a0c,
++        natdex_fn: 0x0806_9130, dex_flag_fn: 0x0809_0d90, species_to_national: 0x081f_c4a6,
++        party: 0x0300_4360, party_count: 0x0300_4350, var_8004: 0x0202_e8cc, var_result: 0x0202_e8dc,
++        str_var1: 0x0202_31cc, save_block2: 0x0202_4ea4, save_block2_is_ptr: false, frlg: false,
++    },
++    GameAddrs { // FireRed (U) 1.0
++        code: b"BPRE", version: 0,
++        attendant: 0x081a_8d02, save_script: 0x081a_4eaf, choose_mon: 0x080b_f8fc,
++        natdex_fn: 0x0806_e25c, dex_flag_fn: 0x0808_8e74, species_to_national: 0x0825_1fee,
++        party: 0x0202_4284, party_count: 0x0202_4029, var_8004: 0x0203_70c0, var_result: 0x0203_70d0,
++        str_var1: 0x0202_1cd0, save_block2: 0x0300_500c, save_block2_is_ptr: true, frlg: true,
++    },
++    GameAddrs { // LeafGreen (U) 1.0
++        code: b"BPGE", version: 0,
++        attendant: 0x081a_8cde, save_script: 0x081a_4e8b, choose_mon: 0x080b_f8d0,
++        natdex_fn: 0x0806_e25c, dex_flag_fn: 0x0808_8e48, species_to_national: 0x0825_1fca,
++        party: 0x0202_4284, party_count: 0x0202_4029, var_8004: 0x0203_70c0, var_result: 0x0203_70d0,
++        str_var1: 0x0202_1cd0, save_block2: 0x0300_500c, save_block2_is_ptr: true, frlg: true,
++    },
++];
++
++/// Where our hooks, script and texts live (unused 0xFF padding of the ROM).
++const BASE: u32 = 0x08F8_0000;
++const AREA: usize = 0x2000;
++const PARTY_MON: u32 = 100;
++
++// Hook entry points (Thumb, 2 bytes apart from BASE).
++const H_STATUS: u32 = 0;
++const H_DEPOSIT: u32 = 1;
++const H_DEPOSIT_DONE: u32 = 2;
++const H_CLAIM: u32 = 3;
++const H_CLAIM_DONE: u32 = 4;
++const H_NATDEX: u32 = 5;
++const H_NATDEX_RET: u32 = 6;
++const H_DEX_SEEN: u32 = 7;
++const H_DEX_CAUGHT: u32 = 8;
++const HOOK_COUNT: u32 = 9;
++
++static ACTIVE_BASE: AtomicU32 = AtomicU32::new(0);
++
++struct State {
++    game: &'static GameAddrs,
++    id: String,
++    store_path: std::path::PathBuf,
++    /// Deposit in progress: the mon and its party slot (to put it back if the
++    /// save is cancelled).
++    deposit: Option<([u8; 100], u32)>,
++    natdex_lr: u32,
++}
++
++static STATE: Mutex<Option<State>> = Mutex::new(None);
++
++fn hook_addr(n: u32) -> u32 {
++    BASE + n * 2
++}
++
++/// Called once after the machine is built. Does nothing unless the launcher
++/// asked for it (GBSOLO_GAME_ID / GBSOLO_SAVE_DIR) and the ROM is a known one.
++pub fn install(m: &mut Machine) {
++    let (Ok(id), Ok(dir)) = (std::env::var("GBSOLO_GAME_ID"), std::env::var("GBSOLO_SAVE_DIR")) else {
++        return;
++    };
++    let rom = &mut m.bus.rom;
++    if rom.len() < 0x0100_0000 {
++        return;
++    }
++    let Some(game) = GAMES.iter().find(|g| &rom[0xAC..0xB0] == g.code && rom[0xBC] == g.version) else {
++        eprintln!("[SOLO] Exchange desk: unsupported ROM revision, desk disabled");
++        return;
++    };
++    let off = (BASE - 0x0800_0000) as usize;
++    if rom[off..off + AREA].iter().any(|&b| b != 0xFF) {
++        eprintln!("[SOLO] Exchange desk: ROM area in use, desk disabled");
++        return;
++    }
++    // hooks: "bx lr" placeholders (never executed: the dispatcher intercepts)
++    for n in 0..HOOK_COUNT {
++        let o = off + (n * 2) as usize;
++        rom[o] = 0x70;
++        rom[o + 1] = 0x47;
++    }
++    let script = build_script(game);
++    rom[off + 0x40..off + 0x40 + script.len()].copy_from_slice(&script);
++    // attendant -> goto our script
++    let a = (game.attendant - 0x0800_0000) as usize;
++    rom[a] = 0x05;
++    rom[a + 1..a + 5].copy_from_slice(&(BASE + 0x40).to_le_bytes());
++
++    *STATE.lock().unwrap() = Some(State {
++        game,
++        id,
++        store_path: std::path::Path::new(&dir).join("exchange.dat"),
++        deposit: None,
++        natdex_lr: 0,
++    });
++    ACTIVE_BASE.store(BASE, Ordering::Relaxed);
++    eprintln!("[SOLO] Exchange desk installed");
++}
++
++/// Dispatcher hook: returns true when `key` was one of ours (the CPU then
++/// continues at the caller, or at a game function we tail-called).
++#[inline]
++pub fn hook(m: &mut Machine, key: u32) -> bool {
++    let base = ACTIVE_BASE.load(Ordering::Relaxed);
++    if base == 0 || key < base || key >= base + HOOK_COUNT * 2 || key & 1 == 0 {
++        return false;
++    }
++    let n = (key - base) / 2;
++    let mut guard = STATE.lock().unwrap();
++    let Some(st) = guard.as_mut() else { return false };
++    let lr = m.cpu.regs[14];
++    let mut target = lr; // default: return to caller
++    match n {
++        H_STATUS => status(m, st),
++        H_DEPOSIT => deposit(m, st),
++        H_DEPOSIT_DONE => deposit_done(m, st),
++        H_CLAIM => claim(m, st),
++        H_CLAIM_DONE => claim_done(m, st),
++        H_NATDEX => {
++            // call IsNationalPokedexEnabled(), come back to H_NATDEX_RET
++            st.natdex_lr = lr;
++            m.cpu.regs[14] = hook_addr(H_NATDEX_RET) | 1;
++            target = st.game.natdex_fn | 1;
++        }
++        H_NATDEX_RET => {
++            let v = (m.cpu.regs[0] & 0xFF != 0) as u16;
++            write16(m, st.game.var_8004 + 2, v); // VAR_0x8005
++            target = st.natdex_lr;
++        }
++        H_DEX_SEEN | H_DEX_CAUGHT => {
++            // tail call GetSetPokedexFlag(national, FLAG_SET_SEEN / FLAG_SET_CAUGHT)
++            m.cpu.regs[0] = read16(m, st.game.var_8004) as u32;
++            m.cpu.regs[1] = if n == H_DEX_SEEN { 2 } else { 3 };
++            if m.cpu.regs[0] == 0 {
++                target = lr;
++            } else {
++                target = st.game.dex_flag_fn | 1;
++            }
++        }
++        _ => {}
++    }
++    m.cpu.regs[15] = target & !1;
++    m.cpu.set_thumb(target & 1 != 0);
++    true
++}
++
++// ---------------------------------------------------------------- memory
++
++fn read8(m: &mut Machine, a: u32) -> u8 {
++    m.bus.read8(a)
++}
++fn read16(m: &mut Machine, a: u32) -> u16 {
++    read8(m, a) as u16 | (read8(m, a + 1) as u16) << 8
++}
++fn read32(m: &mut Machine, a: u32) -> u32 {
++    read16(m, a) as u32 | (read16(m, a + 2) as u32) << 16
++}
++fn write8(m: &mut Machine, a: u32, v: u8) {
++    m.bus.write8(a, v);
++}
++fn write16(m: &mut Machine, a: u32, v: u16) {
++    write8(m, a, v as u8);
++    write8(m, a + 1, (v >> 8) as u8);
++}
++fn read_bytes(m: &mut Machine, a: u32, n: usize) -> Vec<u8> {
++    (0..n as u32).map(|i| read8(m, a + i)).collect()
++}
++fn write_bytes(m: &mut Machine, a: u32, d: &[u8]) {
++    for (i, &b) in d.iter().enumerate() {
++        write8(m, a + i as u32, b);
++    }
++}
++
++fn set_result(m: &mut Machine, st: &State, v: u16) {
++    write16(m, st.game.var_result, v);
++}
++
++/// gStringVar1 = nickname (10 chars max, 0xFF-terminated).
++fn set_str_var1(m: &mut Machine, st: &State, mon: &[u8]) {
++    let mut s: Vec<u8> = mon[8..18].iter().copied().take_while(|&b| b != 0xFF).collect();
++    s.push(0xFF);
++    write_bytes(m, st.game.str_var1, &s);
++}
++
++/// The box-data substructure 0 (growth) holds the species; the 48 bytes at
++/// offset 32 are XOR-encrypted with personality ^ otId and ordered by
++/// personality % 24.
++fn species_of(mon: &[u8]) -> u16 {
++    let pid = u32::from_le_bytes(mon[0..4].try_into().unwrap());
++    let otid = u32::from_le_bytes(mon[4..8].try_into().unwrap());
++    const ORDER: [[u8; 4]; 24] = [
++        [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 3, 1, 2], [0, 2, 3, 1], [0, 3, 2, 1],
++        [1, 0, 2, 3], [1, 0, 3, 2], [2, 0, 1, 3], [3, 0, 1, 2], [2, 0, 3, 1], [3, 0, 2, 1],
++        [1, 2, 0, 3], [1, 3, 0, 2], [2, 1, 0, 3], [3, 1, 0, 2], [2, 3, 0, 1], [3, 2, 0, 1],
++        [1, 2, 3, 0], [1, 3, 2, 0], [2, 1, 3, 0], [3, 1, 2, 0], [2, 3, 1, 0], [3, 2, 1, 0],
++    ];
++    let pos = ORDER[(pid % 24) as usize].iter().position(|&s| s == 0).unwrap();
++    let o = 32 + pos * 12;
++    let w = u32::from_le_bytes(mon[o..o + 4].try_into().unwrap()) ^ (pid ^ otid);
++    (w & 0xFFFF) as u16
++}
++
++fn is_egg(mon: &[u8]) -> bool {
++    mon[19] & 0x04 != 0 // flags: bit 2 = "is egg" (mirrors the substructure bit)
++}
++
++fn party_count(m: &mut Machine, st: &State) -> u32 {
++    read8(m, st.game.party_count) as u32
++}
++
++fn party_mon(m: &mut Machine, st: &State, i: u32) -> Vec<u8> {
++    read_bytes(m, st.game.party + i * PARTY_MON, PARTY_MON as usize)
++}
++
++/// Removes slot `i` and shifts the others up (like CompactPartySlots).
++fn party_remove(m: &mut Machine, st: &State, i: u32) {
++    let n = party_count(m, st);
++    for k in i..n.saturating_sub(1) {
++        let next = party_mon(m, st, k + 1);
++        write_bytes(m, st.game.party + k * PARTY_MON, &next);
++    }
++    write_bytes(m, st.game.party + (n - 1) * PARTY_MON, &[0u8; 100]);
++    write8(m, st.game.party_count, (n - 1) as u8);
++}
++
++/// Inserts at slot `i` (shifting the others down). The party must have room.
++fn party_insert(m: &mut Machine, st: &State, i: u32, mon: &[u8]) {
++    let n = party_count(m, st);
++    let mut k = n;
++    while k > i {
++        let prev = party_mon(m, st, k - 1);
++        write_bytes(m, st.game.party + k * PARTY_MON, &prev);
++        k -= 1;
++    }
++    write_bytes(m, st.game.party + i * PARTY_MON, mon);
++    write8(m, st.game.party_count, (n + 1) as u8);
++}
++
++fn player_name(m: &mut Machine, st: &State) -> Vec<u8> {
++    let sb2 = if st.game.save_block2_is_ptr { read32(m, st.game.save_block2) } else { st.game.save_block2 };
++    let mut v = read_bytes(m, sb2, 8);
++    v.resize(11, 0xFF);
++    v
++}
++
++// ---------------------------------------------------------- exchange.dat
++
++fn load_store(st: &State) -> Vec<(String, String)> {
++    let Ok(text) = std::fs::read_to_string(&st.store_path) else { return Vec::new() };
++    text.lines()
++        .filter_map(|l| {
++            let l = l.trim_end_matches('\r');
++            if l.starts_with('#') {
++                return None;
++            }
++            l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))
++        })
++        .collect()
++}
++
++fn get<'a>(kv: &'a [(String, String)], key: &str) -> Option<&'a str> {
++    kv.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
++}
++
++/// Replaces this game's record (all "<id>." keys) and writes atomically.
++fn save_record(st: &State, rec: &[(String, String)]) -> bool {
++    let prefix = format!("{}.", st.id);
++    let mut out = String::from("# GB Solo Legacy - echanges en attente. Ne pas modifier.\n");
++    for (k, v) in load_store(st) {
++        if !k.starts_with(&prefix) {
++            out += &format!("{k}={v}\n");
++        }
++    }
++    for (k, v) in rec {
++        out += &format!("{prefix}{k}={v}\n");
++    }
++    let tmp = st.store_path.with_extension("dat.tmp");
++    if std::fs::write(&tmp, out).is_err() {
++        return false;
++    }
++    std::fs::rename(&tmp, &st.store_path).is_ok()
++}
++
++fn record(st: &State) -> Vec<(String, String)> {
++    let prefix = format!("{}.", st.id);
++    load_store(st)
++        .into_iter()
++        .filter_map(|(k, v)| k.strip_prefix(&prefix).map(|r| (r.to_string(), v)))
++        .collect()
++}
++
++fn set_key(rec: &mut Vec<(String, String)>, k: &str, v: String) {
++    match rec.iter_mut().find(|(key, _)| key == k) {
++        Some(e) => e.1 = v,
++        None => rec.push((k.to_string(), v)),
++    }
++}
++
++fn hex(d: &[u8]) -> String {
++    d.iter().map(|b| format!("{b:02x}")).collect()
++}
++
++fn unhex(s: &str) -> Option<Vec<u8>> {
++    if s.len() % 2 != 0 {
++        return None;
++    }
++    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()).collect()
++}
++
++// ----------------------------------------------------------------- hooks
++
++/// VAR_RESULT: 0 = nothing, 1 = a Pokémon is waiting in the room,
++/// 2 = a traded Pokémon is ready to collect. gStringVar1 = its name.
++fn status(m: &mut Machine, st: &mut State) {
++    let rec = record(st);
++    let (r, key) = match get(&rec, "state") {
++        Some("traded") => (2, "recv.data"),
++        Some("deposited") | Some("pending_deposit") => (1, "mon.data"),
++        Some("pending_claim") => (2, "recv.data"),
++        _ => (0, ""),
++    };
++    let mut r = r;
++    if r != 0 {
++        match get(&rec, key).and_then(unhex) {
++            Some(mon) if mon.len() == 100 => set_str_var1(m, st, &mon),
++            _ => r = 0,
++        }
++    }
++    set_result(m, st, r);
++}
++
++/// VAR_0x8004 = chosen slot, VAR_0x8005 = National Dex, VAR_0x8006 = link
++/// with RS (FRLG Network Machine). VAR_RESULT: 0 = cancelled, 1 = removed
++/// from the party (pending save), 2 = it is the last Pokémon able to battle.
++fn deposit(m: &mut Machine, st: &mut State) {
++    let slot = read16(m, st.game.var_8004) as u32;
++    let natdex = read16(m, st.game.var_8004 + 2);
++    let link = read16(m, st.game.var_8004 + 4);
++    let n = party_count(m, st);
++    if slot >= n || st.deposit.is_some() {
++        return set_result(m, st, 0);
++    }
++    let others_ok = (0..n).filter(|&i| i != slot).any(|i| {
++        let p = party_mon(m, st, i);
++        !is_egg(&p) && species_of(&p) != 0
++    });
++    if !others_ok {
++        return set_result(m, st, 2);
++    }
++    let mon = party_mon(m, st, slot);
++    let mut ot = mon[20..27].to_vec();
++    ot.resize(11, 0xFF);
++    let mut nick = mon[8..18].to_vec();
++    nick.resize(11, 0xFF);
++    let rec = vec![
++        ("state".to_string(), "pending_deposit".to_string()),
++        ("trainer".to_string(), hex(&player_name(m, st))),
++        ("mon.data".to_string(), hex(&mon)),
++        ("mon.ot".to_string(), hex(&ot)),
++        ("mon.nick".to_string(), hex(&nick)),
++        ("natdex".to_string(), natdex.to_string()),
++        ("link".to_string(), if st.game.frlg { link.to_string() } else { "1".to_string() }),
++    ];
++    if !save_record(st, &rec) {
++        return set_result(m, st, 0);
++    }
++    set_str_var1(m, st, &mon);
++    party_remove(m, st, slot);
++    st.deposit = Some((mon.try_into().unwrap(), slot));
++    set_result(m, st, 1);
++}
++
++/// VAR_0x8005 = result of the save dialog. VAR_RESULT: 1 = deposited,
++/// 0 = save cancelled (the Pokémon is back in the party).
++fn deposit_done(m: &mut Machine, st: &mut State) {
++    let saved = read16(m, st.game.var_8004 + 2) != 0;
++    let Some((mon, slot)) = st.deposit.take() else { return set_result(m, st, 0) };
++    let mut rec = record(st);
++    if saved {
++        set_key(&mut rec, "state", "deposited".to_string());
++        save_record(st, &rec);
++        set_result(m, st, 1);
++    } else {
++        party_insert(m, st, slot, &mon);
++        save_record(st, &[]);
++        set_result(m, st, 0);
++    }
++}
++
++/// VAR_RESULT: 1 = added to the party (pending save), 2 = party full,
++/// 0 = nothing to collect. VAR_0x8004 = its National Dex number.
++fn claim(m: &mut Machine, st: &mut State) {
++    let mut rec = record(st);
++    if get(&rec, "state") != Some("traded") {
++        return set_result(m, st, 0);
++    }
++    let Some(mon) = get(&rec, "recv.data").and_then(unhex).filter(|v| v.len() == 100) else {
++        return set_result(m, st, 0);
++    };
++    let n = party_count(m, st);
++    if n >= 6 {
++        return set_result(m, st, 2);
++    }
++    set_key(&mut rec, "state", "pending_claim".to_string());
++    if !save_record(st, &rec) {
++        return set_result(m, st, 0);
++    }
++    party_insert(m, st, n, &mon);
++    set_str_var1(m, st, &mon);
++    let species = species_of(&mon) as u32;
++    let national = if is_egg(&mon) || species == 0 || species > 411 {
++        0
++    } else {
++        let a = (st.game.species_to_national + (species - 1) * 2 - 0x0800_0000) as usize;
++        u16::from_le_bytes([m.bus.rom[a], m.bus.rom[a + 1]])
++    };
++    write16(m, st.game.var_8004, national);
++    set_result(m, st, 1);
++}
++
++/// VAR_0x8005 = result of the save dialog. VAR_RESULT: 1 = collected,
++/// 0 = save cancelled (taken back out of the party).
++fn claim_done(m: &mut Machine, st: &mut State) {
++    let saved = read16(m, st.game.var_8004 + 2) != 0;
++    let mut rec = record(st);
++    if get(&rec, "state") != Some("pending_claim") {
++        return set_result(m, st, 0);
++    }
++    if saved {
++        save_record(st, &[]);
++        set_result(m, st, 1);
++    } else {
++        let n = party_count(m, st);
++        if n > 0 {
++            party_remove(m, st, n - 1);
++        }
++        set_key(&mut rec, "state", "traded".to_string());
++        save_record(st, &rec);
++        set_result(m, st, 0);
++    }
++}
++
++// ---------------------------------------------------------------- script
++
++/// Gen 3 character encoding (English subset).
++fn enc(s: &str) -> Vec<u8> {
++    let mut v = Vec::new();
++    let mut it = s.chars().peekable();
++    while let Some(c) = it.next() {
++        let b: u8 = match c {
++            ' ' => 0x00,
++            'é' => 0x1B,
++            '0'..='9' => 0xA1 + (c as u8 - b'0'),
++            '!' => 0xAB,
++            '?' => 0xAC,
++            '.' => 0xAD,
++            '-' => 0xAE,
++            '\'' => 0xB4,
++            ',' => 0xB8,
++            ':' => 0xF0,
++            'A'..='Z' => 0xBB + (c as u8 - b'A'),
++            'a'..='z' => 0xD5 + (c as u8 - b'a'),
++            '\n' => 0xFE,
++            '\x0c' => 0xFB, // new paragraph (wait, clear)
++            '{' => {
++                // {STR_VAR_1} / {PLAYER}
++                let mut name = String::new();
++                for c2 in it.by_ref() {
++                    if c2 == '}' {
++                        break;
++                    }
++                    name.push(c2);
++                }
++                v.push(0xFD);
++                v.push(if name == "PLAYER" { 0x01 } else { 0x02 });
++                continue;
++            }
++            _ => 0x00,
++        };
++        v.push(b);
++    }
++    v.push(0xFF);
++    v
++}
++
++/// Tiny assembler for the script: labels are resolved in a second pass.
++struct Asm {
++    code: Vec<u8>,
++    labels: std::collections::HashMap<&'static str, u32>,
++    fixups: Vec<(usize, &'static str)>,
++    base: u32,
++}
++
++impl Asm {
++    fn b(&mut self, bytes: &[u8]) -> &mut Self {
++        self.code.extend_from_slice(bytes);
++        self
++    }
++    fn h(&mut self, v: u16) -> &mut Self {
++        self.b(&v.to_le_bytes())
++    }
++    fn w(&mut self, v: u32) -> &mut Self {
++        self.b(&v.to_le_bytes())
++    }
++    fn label(&mut self, l: &'static str) -> &mut Self {
++        self.labels.insert(l, self.base + self.code.len() as u32);
++        self
++    }
++    fn r(&mut self, l: &'static str) -> &mut Self {
++        self.fixups.push((self.code.len(), l));
++        self.w(0)
++    }
++    fn callnative(&mut self, addr: u32) -> &mut Self {
++        self.b(&[0x23]).w(addr | 1)
++    }
++    fn hookcall(&mut self, n: u32) -> &mut Self {
++        self.callnative(hook_addr(n))
++    }
++    fn setvar(&mut self, var: u16, v: u16) -> &mut Self {
++        self.b(&[0x16]).h(var).h(v)
++    }
++    fn copyvar(&mut self, dst: u16, src: u16) -> &mut Self {
++        self.b(&[0x19]).h(dst).h(src)
++    }
++    fn compare(&mut self, var: u16, v: u16) -> &mut Self {
++        self.b(&[0x21]).h(var).h(v)
++    }
++    fn goto_if(&mut self, cond: u8, l: &'static str) -> &mut Self {
++        self.b(&[0x06, cond]).r(l)
++    }
++    fn goto(&mut self, l: &'static str) -> &mut Self {
++        self.b(&[0x05]).r(l)
++    }
++    fn call(&mut self, addr: u32) -> &mut Self {
++        self.b(&[0x04]).w(addr)
++    }
++    fn message(&mut self, l: &'static str) -> &mut Self {
++        self.b(&[0x67]).r(l).b(&[0x66])
++    }
++}
++
++const VAR_8005: u16 = 0x8005;
++const VAR_8006: u16 = 0x8006;
++const VAR_RESULT: u16 = 0x800D;
++const EQ: u8 = 1;
++const NE: u8 = 5;
++
++fn build_script(g: &GameAddrs) -> Vec<u8> {
++    let mut a = Asm { code: Vec::new(), labels: Default::default(), fixups: Vec::new(), base: BASE + 0x40 };
++    a.b(&[0x6A, 0x5A]); // lock, faceplayer
++    a.hookcall(H_STATUS);
++    a.compare(VAR_RESULT, 2).goto_if(EQ, "claim");
++    a.compare(VAR_RESULT, 1).goto_if(EQ, "waiting");
++    a.message("t_welcome").b(&[0x6E, 20, 8]); // yesnobox
++    a.compare(VAR_RESULT, 0).goto_if(EQ, "bye");
++    a.message("t_which").b(&[0x6D, 0x68]); // waitbuttonpress, closemessage
++    a.callnative(g.choose_mon).b(&[0x27]); // party menu, waitstate
++    a.b(&[0x6A, 0x5A]);
++    a.setvar(VAR_8005, 0).hookcall(H_NATDEX);
++    a.setvar(VAR_8006, 1);
++    if g.frlg {
++        a.setvar(VAR_8006, 0);
++        a.b(&[0x2B]).h(0x0844).goto_if(EQ, "link_ok"); // FLAG_SYS_CAN_LINK_WITH_RS
++        a.goto("link_done");
++        a.label("link_ok").setvar(VAR_8006, 1);
++        a.label("link_done");
++    }
++    a.hookcall(H_DEPOSIT);
++    a.compare(VAR_RESULT, 0).goto_if(EQ, "bye");
++    a.compare(VAR_RESULT, 2).goto_if(EQ, "lastmon");
++    a.message("t_sending").b(&[0x6D]);
++    a.call(g.save_script);
++    a.copyvar(VAR_8005, VAR_RESULT).hookcall(H_DEPOSIT_DONE);
++    a.compare(VAR_RESULT, 1).goto_if(NE, "cancelled");
++    a.message("t_sent").goto("end");
++
++    a.label("waiting").message("t_waiting").goto("end");
++
++    a.label("claim").message("t_arrived").b(&[0x6D]);
++    a.hookcall(H_CLAIM);
++    a.compare(VAR_RESULT, 2).goto_if(EQ, "full");
++    a.compare(VAR_RESULT, 1).goto_if(NE, "bye");
++    a.hookcall(H_DEX_SEEN).hookcall(H_DEX_CAUGHT);
++    a.message("t_saving").b(&[0x6D]);
++    a.call(g.save_script);
++    a.copyvar(VAR_8005, VAR_RESULT).hookcall(H_CLAIM_DONE);
++    a.compare(VAR_RESULT, 1).goto_if(NE, "cancelled_claim");
++    a.message("t_received").goto("end");
++
++    a.label("full").message("t_full").goto("end");
++    a.label("lastmon").message("t_lastmon").goto("end");
++    a.label("cancelled").message("t_cancelled").goto("end");
++    a.label("cancelled_claim").message("t_cancelled_claim").goto("end");
++    a.label("bye").message("t_bye");
++    a.label("end").b(&[0x6D, 0x68, 0x6C, 0x02]); // waitbuttonpress, closemessage, release, end
++
++    let texts: &[(&'static str, &str)] = &[
++        ("t_welcome", "Welcome to the Exchange Room desk!\x0cI can send one of your POKéMON\nto the Exchange Room.\x0cWould you like to send one?"),
++        ("t_which", "Which POKéMON should I send?"),
++        ("t_sending", "I'll send {STR_VAR_1} to the\nExchange Room.\x0cThe game will be saved first."),
++        ("t_sent", "{STR_VAR_1} is now waiting in the\nExchange Room.\x0cPick its trade partner in the\nGB Solo Legacy launcher."),
++        ("t_waiting", "Your {STR_VAR_1} is waiting in the\nExchange Room.\x0cPick its trade partner in the\nGB Solo Legacy launcher."),
++        ("t_arrived", "Welcome back! {STR_VAR_1} arrived\nfrom the Exchange Room for you!"),
++        ("t_saving", "The game will be saved."),
++        ("t_received", "{PLAYER} received {STR_VAR_1}!\x0cTake good care of it!"),
++        ("t_full", "Your party is full.\nPlease make room and come back."),
++        ("t_lastmon", "That's your last POKéMON!\nI can't send it."),
++        ("t_cancelled", "The game wasn't saved, so\n{STR_VAR_1} stays with you."),
++        ("t_cancelled_claim", "The game wasn't saved.\n{STR_VAR_1} will wait for you here."),
++        ("t_bye", "Please come again!"),
++    ];
++    for (l, t) in texts {
++        a.label(l);
++        let bytes = enc(t);
++        a.b(&bytes);
++    }
++    for (pos, l) in std::mem::take(&mut a.fixups) {
++        let addr = a.labels[l];
++        a.code[pos..pos + 4].copy_from_slice(&addr.to_le_bytes());
++    }
++    assert!(a.code.len() + 0x40 <= AREA);
++    a.code
++}

@@ -23,7 +23,9 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       wTradedPlayerMonSpecies wTradedEnemyMonSpecies wLinkEnemyTrainerName
       wTradedPlayerMonOT wTradedPlayerMonOTID wTradedEnemyMonOT wTradedEnemyMonOTID
       wDoNotWaitForButtonPressAfterDisplayingText
-      hTileAnimations)
+      hTileAnimations wPlayTimeHours wPlayTimeMinutes wObtainedBadges
+      wCurMap wNumSprites wMapSpriteData wMapSpriteExtraData wSpriteStateData1 wSpriteStateData2
+      wCurMapTextPtr wEventFlags GivePokemon wStatusFlags4 DisplayTextID wJoyIgnore wStatusFlags5 wCurOpponent)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
@@ -36,7 +38,8 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wPlayerTrademonDVs wPlayerTrademonID
        wOTTrademonSpecies wOTTrademonSenderName wOTTrademonOTName
        wOTTrademonDVs wOTTrademonID
-       sGameData sGameDataEnd sChecksum sPlayerData sPokemonData)
+       sGameData sGameDataEnd sChecksum sPlayerData sPokemonData
+       wGameTimeHours wGameTimeMinutes wJohtoBadges wKantoBadges)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym

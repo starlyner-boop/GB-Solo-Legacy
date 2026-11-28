@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "cloud.h"
 
 #include <SDL.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "solo_store.h"
+#include "shader.h"
 
 namespace fs = std::filesystem;
 
@@ -250,7 +252,8 @@ void settings_load(Settings* s) {
         if (eq == std::string::npos) continue;
         const std::string k = l.substr(0, eq), v = l.substr(eq + 1);
         const int n = atoi(v.c_str());
-        if (k == "volume") s->volume = n < 0 ? 0 : n > 100 ? 100 : n;
+        if (k == "shader") s->shader = v;
+        else if (k == "volume") s->volume = n < 0 ? 0 : n > 100 ? 100 : n;
         else if (k == "window") s->window = (n >= 0 && n < WIN_COUNT) ? n : WIN_LARGE;
         for (int a = 0; a < ACT_COUNT; a++) {
             const std::string id = kActionId[a];
@@ -269,6 +272,7 @@ bool settings_save(const Settings& s) {
     out << "# GB Solo Legacy settings\n";
     out << "volume=" << s.volume << "\n";
     out << "window=" << s.window << "\n";
+    out << "shader=" << s.shader << "\n";
     for (int a = 0; a < ACT_COUNT; a++) {
         out << "key." << kActionId[a] << "=" << s.key[a] << "\n";
         out << "pad." << kActionId[a] << "=" << s.pad[a].button << "\n";
@@ -285,6 +289,24 @@ void settings_apply(const Settings& s, bool gba) {
     set_env("GBSOLO_VOLUME", std::to_string(s.volume));
     set_env("GBSOLO_WINDOW_SCALE", std::to_string(gba ? kGbaScale[s.window] : kGbScale[s.window]));
     set_env("GBSOLO_FULLSCREEN", s.window == WIN_FULLSCREEN ? "1" : "0");
+    /* shaders : SDL dessine avec OpenGL (OpenGL ES sur Android) */
+    shader::select(s.shader);
+#if !defined(__ANDROID__)
+    set_env("SDL_RENDER_DRIVER", s.shader.empty() ? "" : "opengl");
+#endif
+}
+
+void delete_all_saves() {
+    std::error_code ec;
+    std::vector<fs::path> victims;
+    for (const auto& e : fs::directory_iterator(save_dir(), ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        const std::string n = e.path().filename().string();
+        const std::string ext = e.path().extension().string();
+        if (n == "exchange.dat" || ext == ".sav" || ext == ".rtc" || ext.rfind(".state", 0) == 0) victims.push_back(e.path());
+    }
+    for (const fs::path& p : victims) fs::remove(p, ec);
+    cloud::forget({}, true);
 }
 
 /* --- Écran Options ----------------------------------------------------------- */
@@ -292,16 +314,157 @@ void settings_apply(const Settings& s, bool gba) {
 namespace {
 constexpr int ROW_VOLUME = 0;
 constexpr int ROW_WINDOW = 1;
-constexpr int ROW_FIRST_ACTION = 2;
+constexpr int ROW_SHADER = 2;      /* shader RetroArch */
+constexpr int ROW_CLOUD = 3;       /* sauvegarde en ligne : connexion / synchroniser */
+constexpr int ROW_CLOUD_OUT = 4;   /* se déconnecter */
+constexpr int ROW_DELETE_ALL = 5;  /* supprimer toutes les sauvegardes */
+constexpr int ROW_FIRST_ACTION = 6;
+
+bool cloud_online(const cloud::Status& cs) {
+    return cs.state == cloud::State::Idle || cs.state == cloud::State::Syncing || cs.state == cloud::State::Conflict;
+}
 constexpr int ROW_RESET = ROW_FIRST_ACTION + ACT_COUNT;
 constexpr int ROW_BACK = ROW_RESET + 1;
 constexpr int ROW_COUNT = ROW_BACK + 1;
 }  // namespace
 
+void OptionsScreen::cloud_action(const cloud::Status& cs) {
+    if (cs.state == cloud::State::SignedOut) cloud::start_sign_in();
+    else if (cs.state == cloud::State::Idle) cloud::start_sync();
+}
+
+/* Connexion : le code à saisir sur google.com/device, en grand. */
+void OptionsScreen::draw_sign_in(const cloud::Status& cs, float title_scale) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wpos = ImGui::GetWindowPos(), wsize = ImGui::GetWindowSize();
+    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    ImGui::SetWindowFontScale(title_scale);
+    ImGui::TextUnformatted("Connect Google Drive");
+    ImGui::SetWindowFontScale(1.0f);
+    const float cx = wpos.x + wsize.x * 0.5f;
+    float y = wpos.y + wsize.y * 0.28f;
+    if (cs.user_code.empty()) {
+        text_centered(dl, wpos.x, wsize.x, y, dim, "Contacting Google...");
+        return;
+    }
+    text_centered(dl, wpos.x, wsize.x, y, dim, "On your phone or computer, open:");
+    y += 34.0f;
+    text_centered(dl, wpos.x, wsize.x, y, text, cs.verify_url.c_str(), 1.4f);
+    y += 70.0f;
+    text_centered(dl, wpos.x, wsize.x, y, dim, "and enter this code:");
+    y += 40.0f;
+    const ImVec2 ts = ImGui::CalcTextSize(cs.user_code.c_str());
+    const float sc = 3.0f;
+    const ImVec2 mn(cx - ts.x * sc * 0.5f - 30.0f, y - 12.0f), mx(cx + ts.x * sc * 0.5f + 30.0f, y + ts.y * sc + 12.0f);
+    dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, 12), 14.0f);
+    draw_neon(dl, mn, mx, ImVec4(0.30f, 0.62f, 0.96f, 1.0f), 14.0f, breath(ImGui::GetTime()));
+    text_centered(dl, wpos.x, wsize.x, y, text, cs.user_code.c_str(), sc);
+    y += ts.y * sc + 60.0f;
+    text_centered(dl, wpos.x, wsize.x, y, dim, "Waiting for Google...   (Esc / B: cancel)");
+}
+
 void OptionsScreen::open() {
     row_ = 0;
     capture_ = -1;
     scroll_ = 0.0;
+    picker_ = false;
+    saves_changed_ = false;
+    notice_.clear();
+    presets_ = shader::list_presets();
+}
+
+void OptionsScreen::debug_open(const std::string& what) {
+    Settings s;
+    settings_load(&s);
+    if (what == "shaders") open_picker(s);
+    if (what == "delete-all") open_delete_all(cloud::status());
+}
+
+void OptionsScreen::open_picker(const Settings& s) {
+    if (presets_.empty()) return;
+    picker_ = true;
+    pick_ = 0;
+    for (int k = 0; k < (int)presets_.size(); k++)
+        if (presets_[k] == s.shader) pick_ = k + 1;
+    pick_scroll_ = 0.0;
+}
+
+void OptionsScreen::open_delete_all(const cloud::Status& cs) {
+    confirm_.open("Delete ALL saves?",
+                  cloud_online(cs) ? "Every game save and the Exchange Room will be erased\n"
+                                     "on this device AND in your Google Drive.\nThis cannot be undone."
+                                   : "Every game save and the Exchange Room will be erased\n"
+                                     "from this device. This cannot be undone.",
+                  "DELETE ALL");
+}
+
+void OptionsScreen::cycle_shader(Settings& s, int dir) {
+    const int n = (int)presets_.size();
+    if (n == 0) return;
+    int i = -1; /* -1 = aucun */
+    for (int k = 0; k < n; k++)
+        if (presets_[k] == s.shader) i = k;
+    i += dir;
+    if (i < -1) i = n - 1;
+    if (i >= n) i = -1;
+    s.shader = i < 0 ? std::string() : presets_[i];
+}
+
+/* Liste de tous les shaders : haut/bas, gauche/droite = page, Entrée choisit. */
+void OptionsScreen::draw_picker(Settings& s, const NavInput& nav, float title_scale) {
+    const int n = (int)presets_.size() + 1; /* + « None » */
+    if (nav.up) pick_ = (pick_ + n - 1) % n;
+    if (nav.down) pick_ = (pick_ + 1) % n;
+    if (nav.left) pick_ = pick_ >= 10 ? pick_ - 10 : 0;
+    if (nav.right) pick_ = pick_ + 10 < n ? pick_ + 10 : n - 1;
+    bool choose = nav.accept;
+    if (nav.back) {
+        picker_ = false;
+        return;
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wpos = ImGui::GetWindowPos(), wsize = ImGui::GetWindowSize();
+    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    ImGui::SetWindowFontScale(title_scale);
+    ImGui::TextUnformatted("Shader");
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::TextDisabled("%d RetroArch presets  \xC2\xB7  Up/Down: move  \xC2\xB7  Left/Right: page  \xC2\xB7  Enter/A: choose  \xC2\xB7  Esc/B: back",
+                        n - 1);
+    const float row_h = ImGui::GetTextLineHeight() + 12.0f;
+    const float x0 = wpos.x + ImGui::GetStyle().WindowPadding.x;
+    const float width = wsize.x - 2 * ImGui::GetStyle().WindowPadding.x;
+    const float top = wpos.y + ImGui::GetCursorPosY() + 10.0f;
+    const float visible = wsize.y - (top - wpos.y) - 30.0f;
+    const double target = (pick_ + 1) * row_h - visible * 0.5;
+    const double max_scroll = (n + 1) * row_h - visible;
+    const double want = target < 0 ? 0 : (target > max_scroll ? (max_scroll > 0 ? max_scroll : 0) : target);
+    pick_scroll_ += (want - pick_scroll_) * 0.3;
+    dl->PushClipRect(ImVec2(x0 - 30, top - 2), ImVec2(x0 + width + 30, top + visible + 30), true);
+    for (int i = 0; i < n; i++) {
+        const float y = top + i * row_h - (float)pick_scroll_;
+        if (y < top - row_h * 2 || y > top + visible + row_h) continue;
+        const std::string rel = i == 0 ? std::string() : presets_[i - 1];
+        const ImVec2 rmin(x0, y), rmax(x0 + width, y + row_h - 4.0f);
+        if (y >= top - 4.0f && y + row_h <= top + visible + 30.0f && ImGui::IsMouseHoveringRect(rmin, rmax) &&
+            ImGui::IsMouseClicked(0)) {
+            pick_ = i;
+            choose = true;
+        }
+        if (i == pick_) {
+            dl->AddRectFilled(rmin, rmax, IM_COL32(255, 255, 255, 10), 8.0f);
+            draw_neon(dl, rmin, rmax, ImVec4(0.55f, 0.62f, 0.78f, 1.0f), 8.0f, breath(ImGui::GetTime()) * 0.8f);
+        }
+        const bool current = rel == s.shader;
+        std::string label = shader::display_name(rel);
+        if (current) label += "   (current)";
+        dl->AddText(ImVec2(x0 + 24.0f, y + 6.0f), current ? IM_COL32(140, 210, 160, 255) : (i == pick_ ? text : dim),
+                    label.c_str());
+    }
+    dl->PopClipRect();
+    if (choose) {
+        s.shader = pick_ == 0 ? std::string() : presets_[pick_ - 1];
+        picker_ = false;
+    }
 }
 
 void OptionsScreen::capture_key(Settings& s, int scancode) {
@@ -316,7 +479,28 @@ void OptionsScreen::capture_pad(Settings& s, PadBind pad) {
     capture_ = -1;
 }
 
-bool OptionsScreen::draw(Settings& s, const NavInput& nav, float title_scale) {
+bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale) {
+    const cloud::Status cs = cloud::status();
+    NavInput nav = nav_in;
+    if (picker_) {
+        draw_picker(s, nav, title_scale);
+        return false;
+    }
+    if (confirm_.active()) {
+        const int r = confirm_.draw(nav);
+        if (r == 1) {
+            const bool online = cloud::signed_in();
+            delete_all_saves();
+            saves_changed_ = true;
+            notice_ = online ? "Deleted (this device + Google Drive)" : "Deleted from this device";
+        }
+        nav = NavInput(); /* la fenêtre garde le clavier ; l'écran est dessiné dessous */
+    }
+    if (cs.state == cloud::State::SigningIn) {
+        if (nav.back || nav.accept) cloud::cancel_sign_in();
+        draw_sign_in(cs, title_scale);
+        return false;
+    }
     if (capture_ < 0) {
         if (nav.up) row_ = (row_ + ROW_COUNT - 1) % ROW_COUNT;
         if (nav.down) row_ = (row_ + 1) % ROW_COUNT;
@@ -328,8 +512,13 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav, float title_scale) {
         if (row_ == ROW_WINDOW && (nav.left || nav.right)) {
             s.window = (s.window + (nav.right ? 1 : WIN_COUNT - 1)) % WIN_COUNT;
         }
+        if (row_ == ROW_SHADER && (nav.left || nav.right)) cycle_shader(s, nav.right ? 1 : -1);
         if (nav.accept) {
-            if (row_ >= ROW_FIRST_ACTION && row_ < ROW_RESET) capture_ = row_ - ROW_FIRST_ACTION;
+            if (row_ == ROW_SHADER) open_picker(s);
+            else if (row_ == ROW_DELETE_ALL) open_delete_all(cs);
+            else if (row_ == ROW_CLOUD) cloud_action(cs);
+            else if (row_ == ROW_CLOUD_OUT) cloud::sign_out();
+            else if (row_ >= ROW_FIRST_ACTION && row_ < ROW_RESET) capture_ = row_ - ROW_FIRST_ACTION;
             else if (row_ == ROW_RESET) settings_defaults(&s);
             else if (row_ == ROW_BACK) {
                 settings_save(s);
@@ -367,6 +556,8 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav, float title_scale) {
     scroll_ += (want - scroll_) * 0.25;
 
     dl->PushClipRect(ImVec2(x0 - 30, top - 30), ImVec2(x0 + width + 30, top + visible + 30), true);
+    int tapped = -1; /* écran tactile / souris : ligne touchée */
+    float tap_x = 0.0f;
     const float col_label = x0 + 24.0f, col_key = x0 + width * 0.45f, col_pad = x0 + width * 0.72f;
     for (int r = 0; r < ROW_COUNT; r++) {
         /* une ligne d'en-tête « KEYBOARD / CONTROLLER » avant les touches */
@@ -376,6 +567,11 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav, float title_scale) {
             dl->AddText(ImVec2(col_pad, y - row_h * 0.55f), dim, "CONTROLLER");
         }
         const ImVec2 rmin(x0, y), rmax(x0 + width, y + row_h - 6.0f);
+        if (capture_ < 0 && !confirm_.active() && y >= top - 4.0f && y + row_h <= top + visible + 30.0f && ImGui::IsMouseHoveringRect(rmin, rmax) &&
+            ImGui::IsMouseClicked(0)) {
+            tapped = r;
+            tap_x = ImGui::GetIO().MousePos.x;
+        }
         if (r == row_) {
             dl->AddRectFilled(rmin, rmax, IM_COL32(255, 255, 255, 10), 8.0f);
             draw_neon(dl, rmin, rmax, accent, 8.0f, breath(ImGui::GetTime()) * 0.8f);
@@ -388,6 +584,30 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav, float title_scale) {
         } else if (r == ROW_WINDOW) {
             label = "Window size";
             v1 = std::string("<  ") + kWindowLabel[s.window] + "  >";
+        } else if (r == ROW_SHADER) {
+            label = "Shader (RetroArch)";
+            if (presets_.empty()) {
+                v1 = "No shaders installed";
+            } else {
+                v1 = "<  " + shader::display_name(s.shader) + "  >";
+                v2 = "Enter: browse all " + std::to_string(presets_.size());
+            }
+        } else if (r == ROW_DELETE_ALL) {
+            label = "Delete all saves";
+            v1 = !notice_.empty() ? notice_ : cloud_online(cs) ? "This device + Google Drive" : "This device";
+        } else if (r == ROW_CLOUD) {
+            label = "Cloud saves (Google Drive)";
+            switch (cs.state) {
+                case cloud::State::NotConfigured: v1 = "Not available in this build"; break;
+                case cloud::State::SignedOut: v1 = "Connect"; break;
+                case cloud::State::Syncing: v1 = "Syncing..."; break;
+                case cloud::State::Conflict: v1 = "Waiting for your choice"; break;
+                default: v1 = "Connected  \xC2\xB7  Sync now"; break;
+            }
+            if (!cs.message.empty()) v2 = cs.message;
+        } else if (r == ROW_CLOUD_OUT) {
+            label = "Disconnect Google Drive";
+            if (cs.state == cloud::State::SignedOut || cs.state == cloud::State::NotConfigured) v1 = "-";
         } else if (r < ROW_RESET) {
             const int a = r - ROW_FIRST_ACTION;
             label = kActionLabel[a];
@@ -408,6 +628,35 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav, float title_scale) {
         if (!v2.empty()) dl->AddText(ImVec2(col_pad, ty), text, v2.c_str());
     }
     dl->PopClipRect();
+    if (tapped >= 0) {
+        row_ = tapped;
+        if (tapped == ROW_SHADER) {
+            open_picker(s);
+        } else if (tapped == ROW_DELETE_ALL) {
+            open_delete_all(cs);
+        } else if (tapped == ROW_VOLUME || tapped == ROW_WINDOW) {
+            /* moitié gauche de la valeur : diminuer, moitié droite : augmenter */
+            const bool up = tap_x >= col_key + 70.0f;
+            if (tapped == ROW_VOLUME) {
+                s.volume += up ? 10 : -10;
+                if (s.volume < 0) s.volume = 0;
+                if (s.volume > 100) s.volume = 100;
+            } else {
+                s.window = (s.window + (up ? 1 : WIN_COUNT - 1)) % WIN_COUNT;
+            }
+        } else if (tapped == ROW_CLOUD) {
+            cloud_action(cs);
+        } else if (tapped == ROW_CLOUD_OUT) {
+            cloud::sign_out();
+        } else if (tapped == ROW_RESET) {
+            settings_defaults(&s);
+        } else if (tapped == ROW_BACK) {
+            settings_save(s);
+            return true;
+        } else {
+            capture_ = tapped - ROW_FIRST_ACTION;
+        }
+    }
     return false;
 }
 

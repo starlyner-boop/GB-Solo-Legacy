@@ -3,6 +3,8 @@
 
 #include <math.h>
 
+#include <string>
+
 #include "imgui.h"
 
 namespace solo {
@@ -12,7 +14,13 @@ struct NavInput {
     bool up = false, down = false, left = false, right = false;
     bool accept = false; /* Entrée / A */
     bool back = false;   /* Échap / B */
+    /* saisie de texte (fenêtre de confirmation) : caractères tapés, effacement */
+    std::string text;
+    bool erase = false;
 };
+
+/* Une saisie de texte est ouverte : le clavier tape au lieu de naviguer. */
+extern bool g_text_entry;
 
 /* Respiration « breath » : s'allume vite, s'éteint lentement. 0..1 */
 inline float breath(double t) {

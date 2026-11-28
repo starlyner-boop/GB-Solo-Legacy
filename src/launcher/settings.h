@@ -5,8 +5,11 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "ui.h"
+#include "cloud.h"
+#include "confirm.h"
 
 namespace solo {
 
@@ -28,6 +31,7 @@ struct Settings {
     int window = WIN_LARGE;
     int key[ACT_COUNT];        /* SDL_Scancode, -1 = aucune */
     PadBind pad[ACT_COUNT];
+    std::string shader;        /* preset RetroArch (relatif à shaders/), "" = aucun */
 };
 
 void settings_defaults(Settings* s);
@@ -37,18 +41,40 @@ bool settings_save(const Settings& s);
 /* À appeler juste avant de lancer un jeu. */
 void settings_apply(const Settings& s, bool gba);
 
+/* Supprime toutes les sauvegardes de cet appareil (et en ligne si connecté). */
+void delete_all_saves();
+
 class OptionsScreen {
 public:
     void open();
+    /* captures automatisées : « shaders » (liste), « delete-all » (confirmation) */
+    void debug_open(const std::string& what);
     /* Renvoie true quand l'utilisateur quitte l'écran (réglages enregistrés). */
     bool draw(Settings& s, const NavInput& nav, float title_scale);
     bool capturing() const { return capture_ >= 0; }
+    /* Une saisie de texte (confirmation) est ouverte. */
+    bool typing() const { return confirm_.active(); }
+    /* Les sauvegardes ont été supprimées depuis l'ouverture (accueil à rafraîchir). */
+    bool saves_changed() const { return saves_changed_; }
     /* Fin de capture : touche clavier ou bouton/gâchette de manette. */
     void capture_key(Settings& s, int scancode);
     void capture_pad(Settings& s, PadBind pad);
     void cancel_capture() { capture_ = -1; }
 
 private:
+    void cloud_action(const cloud::Status& cs);
+    void draw_sign_in(const cloud::Status& cs, float title_scale);
+    void draw_picker(Settings& s, const NavInput& nav, float title_scale);
+    void cycle_shader(Settings& s, int dir);
+    void open_picker(const Settings& s);
+    void open_delete_all(const cloud::Status& cs);
+    TypedConfirm confirm_;
+    bool saves_changed_ = false;
+    std::string notice_;
+    bool picker_ = false;
+    std::vector<std::string> presets_;
+    int pick_ = 0;
+    double pick_scroll_ = 0.0;
     int row_ = 0;
     int capture_ = -1; /* action en cours de capture */
     double scroll_ = 0.0;
