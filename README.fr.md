@@ -1,167 +1,201 @@
 # GB Solo Legacy
 
-> 3e génération : Rubis, Saphir, Émeraude, Rouge Feu et Vert Feuille (GBA) sont
-> recompilés au build avec [gba-recomp](https://github.com/JRickey/gba-recomp)
-> (Rust requis, https://rustup.rs) et se lancent depuis le même lanceur, chacun
-> dans sa fenêtre. Pas encore d'échange pour la 3e génération.
+Recompilation native des jeux Pokémon des trois premières générations dans un
+seul programme pour **Windows et Android**, avec un lanceur, un dossier de
+sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 
-Recompilation native de Pokémon **Rouge**, **Bleu**, **Jaune**, **Or**, **Argent** et **Cristal** dans un seul
-programme, avec un lanceur qui permet de choisir sa version. Toutes les parties
-partagent un même dossier de sauvegardes, et peuvent s'échanger des Pokémon
-via le PNJ du Centre Pokémon et l'**Exchange Room** du lanceur.
+- Game Boy / Game Boy Color : **Rouge**, **Bleu**, **Jaune**, **Or**, **Argent**, **Cristal**
+- Game Boy Advance : **Rubis**, **Saphir**, **Émeraude**, **Rouge Feu**, **Vert Feuille**
 
-> Aucune ROM n'est fournie. Chacun apporte sa propre copie dans `Roms/`.
-> Les dossiers `build/` et `dist/` contiennent du code dérivé des ROMs : ils ne
-> doivent jamais être partagés.
+> **Aucune ROM n'est fournie.** Chacun apporte sa propre copie dans `Roms/`.
+> Les dossiers `build/`, `dist/` et l'APK contiennent du code dérivé des ROMs :
+> ils ne doivent jamais être partagés. Projet non affilié à Nintendo, Game Freak
+> ou The Pokémon Company.
 
-## Comment ça marche
+*English version: [README.md](README.md)*
 
-```
-Roms/*.gb(c) ──► identification (SHA-1 / en-tête) ──► build/roms/{red,blue,yellow}
-             ──► gbrecomp, un jeu à la fois, avec les symboles pret et le
-                 patch natif d'échange ──► build/gen/<jeu> (C généré, préfixé)
-             ──► src/ (lanceur, Exchange Room, logique d'échange) + runtime
-             ──► clang + SDL2 ──► dist/GBSoloLegacy/GBSoloLegacy.exe
-```
+![Lanceur](docs/launcher.png)
 
-Le code des jeux est traduit statiquement de l'assembleur Game Boy (LR35902)
-vers du C, puis compilé en natif. Le runtime de gb-recompiled fournit l'image,
-le son, les manettes et les sauvegardes batterie.
+## Fonctionnalités
 
-Nos modifications de gb-recompiled (paliers de vitesse, sortie programmée,
-option `--prefixed-symbols`) sont dans `patches/gb-recompiled.patch`, appliqué
-automatiquement par le build. Les symboles des jeux viennent des désassemblages
-pret (`third_party/pret/*.sym`).
+### Jeux
+- **Recompilation statique, pas d'émulation** : le code LR35902 de chaque jeu
+  Game Boy est traduit en C avec [gb-recompiled](https://github.com/arcanite24/gb-recompiled)
+  puis compilé en natif ; les six jeux sont dans un seul exécutable. Les cinq
+  jeux GBA sont recompilés avec [gba-recomp](https://github.com/JRickey/gba-recomp)
+  (BIOS HLE intégré : pas de fichier BIOS).
+- **Android** : le même lanceur et les mêmes jeux dans un APK pour téléphones
+  arm64, avec commandes tactiles, prise en charge des manettes et lecteur GBA
+  intégré.
+- Les sauvegardes d'état sont désactivées exprès : elles pourraient
+  désynchroniser les échanges. Utilise la sauvegarde du jeu.
+
+### Lanceur
+- Une tuile par jeu, rangée par génération, plus l'**Exchange Room** et les
+  **Options**. Navigation au clavier, à la manette, à la souris et au toucher,
+  avec un surlignage néon.
+- Panneau de chaque partie : **temps de jeu, badges, Pokédex, nombre
+  d'échanges**, nom et ID du dresseur, notifications d'échange.
+- **Supprimer une sauvegarde** : dans le panneau du jeu, *Delete save*, puis
+  recopier le nom du jeu. **Options > Delete all saves** efface toutes les
+  sauvegardes (recopier `DELETE ALL`).
+
+### Échanges entre sauvegardes
+1. **Déposer** : parle au réceptionniste d'échange et choisis un Pokémon de ton
+   équipe : Cable Club (1re génération, comptoir de droite du Centre Pokémon),
+   Centre Troc (2e génération, 1er étage du Centre Pokémon) ou hôtesse des
+   échanges à l'étage du Centre Pokémon (3e génération). Le jeu
+   **sauvegarde aussitôt** : pas de clone possible.
+2. **Échanger** : dans l'**Exchange Room** du lanceur, choisis deux Pokémon
+   déposés depuis deux jeux différents et valide. L'animation d'échange
+   originale du jeu se joue.
+3. **Récupérer** : reparle au réceptionniste. Tu reçois le Pokémon (équipe, ou
+   boîte du PC si l'équipe est pleine en 1re génération) et le jeu sauvegarde.
+
+- Les dialogues, menus et animations sont ceux des jeux, pilotés depuis le code
+  natif.
+- **Entre générations** : 1re ↔ 2e selon les règles de la **Capsule
+  Temporelle** (tout monte ; seuls les n°1 à 151 sans attaque de 2e génération
+  redescendent). 2e ↔ 3e selon le Pokédex du jeu qui reçoit (et la Machine
+  Réseau de Rouge Feu / Vert Feuille).
+- **Évolutions par échange** en 3e génération (avec ou sans objet tenu).
+- Le Pokémon reçu garde son dresseur d'origine et son ID, comme un vrai échange
+  (bonus d'expérience, obéissance selon les badges). Pas d'Œuf ni de Pokémon
+  portant une Lettre.
+- Les échanges sont dans `saves/exchange.dat`, écrit de façon atomique : jamais
+  de clone, jamais de Pokémon perdu.
+
+### Bonus dans Rouge / Bleu / Jaune
+- **Marina** apparaît dans ta maison quand tu as capturé 100 Pokémon et t'offre
+  un **Mew** (dresseur de distribution « GF »). Ta mère t'appelle pour te
+  prévenir.
+
+### Sauvegarde en ligne (WebDAV)
+- Synchronise tes sauvegardes entre PC et téléphone avec **ton propre serveur
+  WebDAV** : Nextcloud, ownCloud, NAS Synology/QNAP, Koofr, Yandex Disk...
+- Options > *Cloud saves (WebDAV)* : adresse, utilisateur et mot de passe (de
+  préférence un mot de passe d'application). Les sauvegardes vont dans un
+  dossier `GBSoloLegacy`.
+- Synchro automatique au démarrage, après chaque partie et dès qu'une
+  sauvegarde change ; pendant une partie, envoi seulement. Les sauvegardes
+  supprimées le sont aussi en ligne (plus tard si hors connexion). Sur Windows,
+  le mot de passe est chiffré avec ton compte Windows.
+- Exemple pour Koofr : adresse `https://app.koofr.net/dav/Koofr/`, ton e-mail
+  Koofr et un mot de passe d'application (Préférences > Password > App passwords).
+
+### Shaders RetroArch
+- Options > *Shader* liste les 600+ presets GLSL de
+  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders) (CRT, écrans
+  LCD de consoles portables, xBR, ScaleFX...), téléchargés par le build, pour
+  tous les jeux, sur PC et Android.
+- Presets multi-passes, textures LUT, paramètres et images précédentes pris en
+  charge. Ajoute tes propres presets `.glslp` dans `dist/GBSoloLegacy/shaders`.
+  Les formats Cg et Slang ne sont pas pris en charge.
+
+### Commandes
+| Action | Clavier | Manette Xbox |
+| --- | --- | --- |
+| Croix directionnelle | Flèches | Croix ou stick gauche |
+| A / B | Z / X | B / A (position Game Boy) |
+| L / R (GBA) | A / S | LB / RB |
+| Start / Select | Entrée / Retour arrière | Menu / Affichage |
+| Accélérer : x1 → x2 → x3 → x5 → x10 | Tab | RT |
+| Ralentir | ² (touche sous Échap) | LT |
+| Tir automatique A / B (maintenu) | C / V | X / Y |
+| Menu des paramètres, retour au lanceur | Échap ou F10 | Bouton Xbox, ou L3 + R3 |
+
+Toutes les touches sont réassignables dans les **Options**, avec le volume et
+la taille de fenêtre (jusqu'au plein écran).
 
 ## Versions vérifiées
 
-| Version | Fichier | SHA-1 |
-| --- | --- | --- |
-| Rouge (USA, Europe) | `.gb` | `ea9bcae617fdf159b045185467ae58b2e4a48b9a` |
-| Bleu (USA, Europe) | `.gb` | `d7037c83e1ae5b39bde3c30787637ba1d4c48ce2` |
-| Jaune (USA, Europe) | `.gbc` | `cc7d03262ebfaf2f06772c1a480c7d9d5f4a38e1` |
-| Or (USA, Europe) | `.gbc` | `d8b8a3600a465308c9953dfa04f0081c05bdcb94` |
-| Argent (USA, Europe) | `.gbc` | `49b163f7e57702bc939d642a18f591de55d92dae` |
-| Cristal (USA, Europe, rév. 0) | `.gbc` | `f4cd194bdee0d04ca4eac29e09b8e4e9d818c133` |
+L'échange demande exactement ces versions. Les autres versions des mêmes jeux
+sont reconnues par l'en-tête de la cartouche et jouables, mais sans échange.
 
-D'autres langues sont reconnues via l'en-tête de la cartouche et jouables, mais
-sans échange : le patch d'échange dépend des adresses exactes de ces ROMs.
-
-## Échanger des Pokémon
-
-1. **Déposer** : en 1re génération, parle au PNJ « Cable Club » (comptoir de
-   droite d'un Centre Pokémon) ; en 2e génération, à la réceptionniste du
-   **Centre Troc** (1er étage du Centre Pokémon), puis réponds OUI à « Voulez-vous
-   échanger ? » (disponible après avoir remis l'Œuf mystère au Prof. Orme). Il propose de garder un Pokémon pour un échange ; choisis-le
-   dans ton équipe. Le jeu **sauvegarde aussitôt** (pas de clone possible).
-   Une seule fiche par version ; reparler au PNJ permet de reprendre son Pokémon.
-2. **Échanger** : dans le lanceur, ouvre l'**Exchange Room**, sélectionne deux
-   Pokémon déposés (deux versions différentes) et valide. L'animation d'échange
-   originale du jeu se joue, puis tu reviens au lanceur.
-3. **Récupérer** : la carte de la version affiche « Échange prêt ». En jeu,
-   reparle au PNJ « Cable Club » : il annonce que l'échange est fait et te donne
-   le Pokémon (équipe, ou boîte du PC si l'équipe est pleine), puis sauvegarde.
-   Si l'équipe ET la boîte sont pleines, il te demande de faire de la place.
-
-**Entre générations** (règles de la Capsule Temporelle) : de la 1re vers la 2e
-génération, tout passe (le taux de capture devient l'objet tenu). De la 2e vers
-la 1re, seulement les Pokémon n°1 à 151 sans attaque de 2e génération ; l'objet
-tenu est perdu. En 2e génération, pas d'Œuf ni de Pokémon portant une Lettre,
-et la récupération demande une place libre dans l'équipe.
-
-Le Pokémon reçu garde son dresseur d'origine et son surnom, comme un vrai
-échange (bonus d'expérience, et désobéissance sans les badges requis).
-L'état des échanges est dans `saves/exchange.dat`.
+| Version | SHA-1 |
+| --- | --- |
+| Rouge (USA, Europe) | `ea9bcae617fdf159b045185467ae58b2e4a48b9a` |
+| Bleu (USA, Europe) | `d7037c83e1ae5b39bde3c30787637ba1d4c48ce2` |
+| Jaune (USA, Europe) | `cc7d03262ebfaf2f06772c1a480c7d9d5f4a38e1` |
+| Or (USA, Europe) | `d8b8a3600a465308c9953dfa04f0081c05bdcb94` |
+| Argent (USA, Europe) | `49b163f7e57702bc939d642a18f591de55d92dae` |
+| Cristal (USA, Europe, rév. 0) | `f4cd194bdee0d04ca4eac29e09b8e4e9d818c133` |
+| Rubis (USA, rév. 2) | `5b64eacf892920518db4ec664e62a086dd5f5bc8` |
+| Saphir (USA) | `3ccbbd45f8553c36463f13b938e833f652b793e4` |
+| Émeraude (USA) | `f3ae088181bf583e55daf962a92bb46f4f1d07b7` |
+| Rouge Feu (USA 1.0) | `41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc` |
+| Vert Feuille (USA 1.0) | `574fa542ffebb14be69902d1d36f1ec0a4afd71e` |
 
 ## Compiler (Windows et Android)
 
-Les outils sont portables, dans `toolchain/` (llvm-mingw, CMake, Ninja, SDL2).
-Rien n'est installé sur le système.
+Prérequis : [Git for Windows](https://git-scm.com/) (pour Git Bash), une
+connexion internet au premier build, et [Rust](https://rustup.rs) pour les jeux
+GBA (ignorés si Rust est absent).
 
 1. Mets tes ROMs (.gb, .gbc, .gba) dans un dossier `Roms`.
-2. Double-clique sur **`Install.cmd`** : l'installeur propose la version
+2. Double-clique sur **`Install.cmd`** : l'installeur compile la version
    **Windows**, l'**APK Android**, ou les deux, et affiche le suivi de la
    compilation (étape en cours, barre de progression, temps écoulé, journal).
 
 Ou depuis PowerShell :
 
 ```powershell
+git clone --recursive https://github.com/starlyner-boop/GB-Solo-Legacy
+cd GB-Solo-Legacy
 .\build.ps1                                          # Windows
 .\build.ps1 -Target both -AcceptAndroidLicenses      # Windows + APK Android
 ```
 
-La version Android télécharge un JDK, le SDK/NDK Android et Gradle portables
-dans `toolchain/android` (~2 Go, une seule fois) et demande d'accepter les
-[conditions du SDK Android](https://developer.android.com/studio/terms).
-L'APK est créé dans `dist\GBSoloLegacy.apk` (téléphones arm64).
+- Tout est portable : les outils sont téléchargés dans `toolchain/`
+  (llvm-mingw, CMake, Ninja, SDL2), rien n'est installé sur le système.
+- **Durée** : 10 à 20 minutes pour Windows (vraie compilation, le processeur
+  tourne à fond). Android ajoute un JDK, le SDK/NDK Android et Gradle portables
+  (~2 Go, une seule fois) et demande d'accepter les
+  [conditions du SDK Android](https://developer.android.com/studio/terms).
+- **Espace disque** : jusqu'à ~5 Go pendant le build, nettoyés à la fin
+  (`.\build.ps1 -Keep` garde les fichiers intermédiaires).
+- Résultat : `dist\GBSoloLegacy\GBSoloLegacy.exe` et `dist\GBSoloLegacy.apk`.
+  Les sauvegardes sont dans `dist\GBSoloLegacy\saves\`.
 
-La sauvegarde en ligne utilise **ton propre serveur WebDAV** (Nextcloud,
-ownCloud, NAS Synology/QNAP, Koofr, Yandex Disk...) : Options > *Cloud saves
-(WebDAV)*, saisis l'adresse WebDAV, l'utilisateur et le mot de passe (de
-préférence un mot de passe d'application). Les sauvegardes sont rangées dans
-un dossier `GBSoloLegacy` et synchronisées entre le PC et le téléphone.
+Options utiles : `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
+`GBSoloLegacy.exe --exchange`, `.\build.ps1 -Clean`.
 
-Le build traduit chaque jeu en C puis compile le tout :
+## Comment ça marche
 
-- **Durée** : entre 10 et 20 minutes selon la configuration (vraie
-  compilation, le processeur tourne à fond).
-- **Espace disque** : jusqu'à **4,6 Go** pendant le build. Ils sont nettoyés à
-  la fin, et il ne reste que `dist\GBSoloLegacy` (environ 330 Mo). `.\build.ps1
-  -Keep` conserve les fichiers intermédiaires.
+- `scripts/build.sh` identifie les ROMs, génère chaque jeu Game Boy séparément
+  avec gbrecomp (`--prefixed-symbols`, symboles pret et patch natif), traduit
+  les jeux GBA avec gba-recomp, puis assemble le tout avec le lanceur (`src/`).
+  `scripts/build_android.sh` construit l'APK à partir du même code généré.
+- `patches/gb-recompiled.patch` et `patches/gba-recomp.patch` contiennent nos
+  modifications des deux recompilateurs (paliers de vitesse, tir automatique,
+  sortie programmée, crochet des shaders, comptoirs d'échange...). Ils sont
+  appliqués automatiquement.
+- 1re et 2e générations : des patchs natifs remplacent la routine du
+  réceptionniste (`CableClubNPC`, le special `SetBitsForLinkTradeRequest`). Ils
+  écrivent une petite routine en WRAM inutilisée et redirigent l'adresse de
+  retour, pour que le jeu exécute ses propres textes, menus et sauvegarde
+  (`src/solo/`).
+- 3e génération : le script de l'hôtesse est redirigé en mémoire vers un script
+  écrit dans une zone libre de la ROM, dont les appels natifs sont traités par
+  le runtime.
+- Les symboles viennent des désassemblages [pret](https://github.com/pret).
 
-Puis lancer `dist\GBSoloLegacy\GBSoloLegacy.exe`.
+## Crédits
 
-Options utiles :
-
-- `GBSoloLegacy.exe --game red` (ou `blue`, `yellow`) : lance directement une version
-- `.\build.ps1 -Clean` : tout recompiler
-
-## Commandes en jeu
-
-| Action | Clavier | Manette Xbox |
-| --- | --- | --- |
-| Croix directionnelle | Flèches | Croix ou stick gauche |
-| A / B | Z / X | B / A (position Game Boy), ou RB / LB |
-| Start / Select | Entrée / Retour arrière | Menu / Affichage |
-| Accélérer : x1 → x2 → x3 → x5 → x10 | Tab | R2 (RT) |
-| Ralentir : x10 → x5 → x3 → x2 → x1 | ² (touche sous Échap) | L2 (LT) |
-| Tir automatique A / B (tant que maintenu) | C / V | X / Y |
-| Menu (paramètres, retour au lanceur) | Échap ou F10 | Bouton Xbox ou clic stick gauche |
-
-La vitesse en cours s'affiche en haut à droite dès qu'elle dépasse x1. Toutes les
-touches sont réassignables dans le menu (Échap).
-
-Les sauvegardes d'état (F5/F8) sont désactivées : recharger un état pourrait
-désynchroniser une partie et le fichier des échanges (clones ou Pokémon perdus).
-Utilise la sauvegarde normale du jeu.
-
-Les sauvegardes sont dans `dist/GBSoloLegacy/saves/`.
-
-## Shaders et suppression des sauvegardes
-
-- **Shaders RetroArch** : Options > Shader liste les 600+ presets de
-  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders) (CRT,
-  écrans LCD de consoles portables, xBR, ScaleFX...), téléchargés par le build.
-  Presets multi-passes, textures LUT et paramètres pris en charge. Tu peux
-  ajouter tes propres presets `.glslp` dans `dist/GBSoloLegacy/shaders`. Les
-  formats Cg et Slang ne sont pas pris en charge.
-- **Supprimer une sauvegarde** : ouvre le jeu dans le lanceur, choisis
-  *Delete save* et recopie le nom du jeu pour confirmer. Options > *Delete all
-  saves* efface toutes les sauvegardes (recopier `DELETE ALL`). Si un serveur
-  de sauvegarde est configuré, les copies en ligne sont aussi supprimées.
-
-## Roadmap
-
-1. **Recompilation PC & Android** — PC : fait. Android : à venir.
-2. **Échange inter-sauvegardes** via le PNJ du Centre Pokémon
-   - dépôt, Exchange Room, animation, récupération (équipe ou PC) : fait
-   - notification dans le lanceur quand un Pokémon est disponible : fait
-   - évolutions par échange (Kadabra, Machopeur, Gravalanch, Spectrum) : à venir
-   - don simple sans contrepartie : à venir
+- [gb-recompiled](https://github.com/arcanite24/gb-recompiled) (MIT),
+  recompilateur et runtime Game Boy / Game Boy Color.
+- [gba-recomp](https://github.com/JRickey/gba-recomp) (MIT / Apache-2.0),
+  recompilateur et runtime Game Boy Advance.
+- [pret](https://github.com/pret) pour les désassemblages pokered, pokeyellow,
+  pokegold et pokecrystal.
+- [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders),
+  téléchargés au build (chaque shader garde sa licence).
+- [SDL2](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui),
+  [stb_image](https://github.com/nothings/stb).
+- Pokémon est une marque de Nintendo, Creatures Inc. et GAME FREAK inc. Les noms
+  des jeux servent uniquement à décrire la compatibilité.
 
 ## Licence
 
-Le code original de ce dépôt est sous [licence MIT](LICENSE). Elle ne donne
-aucun droit sur les jeux, les ROMs ou les marques. Pokémon est une marque de
-Nintendo, Creatures Inc. et GAME FREAK inc. ; les noms des jeux ne servent qu'à
-indiquer la compatibilité.
+Le code original de ce dépôt est publié sous [licence MIT](LICENSE).
+Politique de confidentialité de la sauvegarde en ligne : [docs/PRIVACY.md](docs/PRIVACY.md).
