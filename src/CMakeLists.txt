@@ -57,6 +57,7 @@ add_executable(GBSoloLegacy
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher_main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/exchange_room.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/process_win.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/settings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen1.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_store.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc.cpp

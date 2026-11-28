@@ -81,7 +81,7 @@ index cb01b84..f8545a8 100644
              if (!(joyp & 0x10)) res &= dpad;
              if (!(joyp & 0x20)) res &= buttons;
 diff --git a/runtime/src/platform_sdl.cpp b/runtime/src/platform_sdl.cpp
-index 9e4eeb7..01198df 100644
+index 9e4eeb7..43dea80 100644
 --- a/runtime/src/platform_sdl.cpp
 +++ b/runtime/src/platform_sdl.cpp
 @@ -151,6 +151,15 @@ static constexpr int GB_SAVESTATE_SLOT_COUNT = 10;
@@ -259,7 +259,28 @@ index 9e4eeb7..01198df 100644
  /* ============================================================================
   * Audio - Simple Push Mode with SDL_QueueAudio
   * ========================================================================== */
-@@ -3414,6 +3484,16 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
+@@ -3128,6 +3198,11 @@ bool gb_platform_test_audio_concurrency(uint32_t frames,
+ 
+ bool gb_platform_init(int scale) {
+     g_benchmark_mode = g_benchmark_mode || env_flag_enabled("GBRECOMP_BENCHMARK");
++    /* GB Solo Legacy : taille de fenêtre choisie dans le lanceur. */
++    if (const char* solo_scale = getenv("GBSOLO_WINDOW_SCALE")) {
++        const int s = atoi(solo_scale);
++        if (s >= 1 && s <= 8) scale = s;
++    }
+     g_scale = scale;
+     if (g_scale < 1) g_scale = 1;
+     if (g_scale > 8) g_scale = 8;
+@@ -3140,7 +3215,7 @@ bool gb_platform_init(int scale) {
+     g_manual_joypad_dpad = 0xFF;
+     g_script_joypad_buttons = 0xFF;
+     g_script_joypad_dpad = 0xFF;
+-    g_fullscreen = platform_default_fullscreen();
++    g_fullscreen = platform_default_fullscreen() || env_flag_enabled("GBSOLO_FULLSCREEN");
+     g_app_suspended = false;
+     g_renderer_reset_pending = false;
+     g_show_overlay = false;
+@@ -3414,6 +3489,16 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
                  return true;
              }
  
@@ -276,7 +297,7 @@ index 9e4eeb7..01198df 100644
              for (int action = 0; action < GB_INPUT_ACTION_COUNT; action++) {
                  for (int slot = 0; slot < 2; slot++) {
                      if (binding_matches_controller_button(g_controller_bindings[action][slot], event->cbutton.button)) {
-@@ -3836,6 +3916,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
+@@ -3836,6 +3921,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
  }
  
  static bool save_savestate_slot(GBContext* ctx, int slot) {
@@ -284,7 +305,7 @@ index 9e4eeb7..01198df 100644
      if (!ctx) {
          set_savestate_status("Save", slot, false, "No active game context");
          return false;
-@@ -3849,6 +3930,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
+@@ -3849,6 +3935,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
  }
  
  static bool load_savestate_slot(GBContext* ctx, int slot) {
@@ -292,7 +313,7 @@ index 9e4eeb7..01198df 100644
      if (!ctx) {
          set_savestate_status("Load", slot, false, "No active game context");
          return false;
-@@ -4144,6 +4226,10 @@ GBPlatformExitAction gb_platform_get_exit_action(void) {
+@@ -4144,6 +4231,10 @@ GBPlatformExitAction gb_platform_get_exit_action(void) {
      return GB_PLATFORM_EXIT_QUIT;
  }
  

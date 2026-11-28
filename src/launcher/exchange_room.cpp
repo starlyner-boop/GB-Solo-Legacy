@@ -5,6 +5,8 @@
 
 #include <string.h>
 
+#include <vector>
+
 namespace solo {
 
 static Store g_store;
@@ -15,6 +17,7 @@ void ExchangeRoom::reload() {
 }
 
 void ExchangeRoom::open(const std::string& message) {
+    focus_ = 0;
     selected_[0] = selected_[1] = -1;
     confirming_ = false;
     message_ = message;
@@ -63,112 +66,13 @@ static std::string mon_title(const GameInfo& gi, int game, const Mon& m) {
     return s;
 }
 
-ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float title_scale) {
+ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float title_scale, const NavInput& nav) {
     ExchangeRoomAction action;
-    ImGuiIO& io = ImGui::GetIO();
-
-    ImGui::SetWindowFontScale(title_scale);
-    ImGui::TextUnformatted("Exchange Room");
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::TextDisabled("Leave a Pok\xC3\xA9mon with the trade receptionist of a Pok\xC3\xA9mon Center, "
-                        "then pick two deposited Pok\xC3\xA9mon here to trade them.");
-    ImGui::Spacing();
-
     RomSet roms;
     for (int g = 0; g < GAME_COUNT; g++) {
         roms.rom[g] = games[g].available ? games[g].rom : nullptr;
         roms.size[g] = games[g].rom_size;
     }
-
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float card_w = (avail - spacing * 2) / 3;
-    float card_h = (ImGui::GetContentRegionAvail().y - 150.0f - spacing) / 2;
-    if (card_h < 170.0f) card_h = 170.0f;
-    const ImVec2 origin = ImGui::GetCursorPos();
-
-    for (int g = 0; g < GAME_COUNT; g++) {
-        ImGui::SetCursorPos(ImVec2(origin.x + (g % 3) * (card_w + spacing), origin.y + (g / 3) * (card_h + spacing)));
-        const GameInfo& gi = games[g];
-        const Record& r = g_store.rec[g];
-        const bool selectable = gi.available && r.state == REC_DEPOSITED && !confirming_;
-        const bool selected = selected_[0] == g || selected_[1] == g;
-
-        ImGui::PushID(g);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 min = ImGui::GetCursorScreenPos();
-        const bool pressed = ImGui::InvisibleButton("slot", ImVec2(card_w, card_h));
-        const bool hovered = ImGui::IsItemHovered() && selectable;
-        ImVec2 max = ImGui::GetItemRectMax();
-
-        ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_ChildBg];
-        if (hovered || selected) bg = ImVec4(0.15f, 0.17f, 0.22f, 1.0f);
-        dl->AddRectFilled(min, max, ImGui::GetColorU32(bg), 14.0f);
-        dl->AddRectFilled(min, ImVec2(max.x, min.y + 10.0f), ImGui::GetColorU32(gi.accent), 14.0f,
-                          ImDrawFlags_RoundCornersTop);
-        if (selected) dl->AddRect(min, max, ImGui::GetColorU32(gi.accent), 14.0f, 0, 3.0f);
-
-        float y = min.y + 20.0f;
-        auto centered = [&](const std::string& text, ImU32 color, float scale = 1.0f) {
-            ImFont* font = ImGui::GetFont();
-            const float size = ImGui::GetFontSize() * scale;
-            ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, card_w - 24.0f, text.c_str());
-            dl->AddText(font, size, ImVec2(min.x + (card_w - ts.x) * 0.5f, y), color, text.c_str(), nullptr,
-                        card_w - 24.0f);
-            y += ts.y + 8.0f;
-        };
-        const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
-        const ImU32 dim_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-
-        centered(std::string(game_display_name(g)) + " Version", ImGui::GetColorU32(gi.accent), 1.1f);
-        y += 8.0f;
-        if (!gi.available) {
-            centered("Game not installed", dim_col);
-        } else if (r.state == REC_DEPOSITED) {
-            centered(mon_title(gi, g, r.mon), text_col, 1.25f);
-            centered("Level " + std::to_string(r.mon.level()), text_col);
-            centered("Trainer: " + decode(r.trainer, NAME_LENGTH), dim_col);
-            y = max.y - 40.0f;
-            centered(selected ? "Selected" : "Available for trade",
-                     selected ? ImGui::GetColorU32(gi.accent) : IM_COL32(140, 210, 160, 255));
-        } else if (r.state == REC_TRADED) {
-            centered(mon_title(gi, g, r.recv), text_col, 1.25f);
-            centered(std::string("received from ") +
-                         (r.recv_from >= 0 ? game_display_name(r.recv_from) : "?"),
-                     dim_col);
-            y = max.y - 64.0f;
-            centered("Trade complete!", IM_COL32(240, 200, 90, 255));
-            centered("Collect it at a Pok\xC3\xA9mon Center", dim_col);
-        } else {
-            y = min.y + card_h * 0.36f;
-            centered("No Pok\xC3\xA9mon deposited", dim_col);
-            if (game_gen(g) == 1) {
-                centered("Talk to the Cable Club", dim_col);
-                centered("of a Pok\xC3\xA9mon Center", dim_col);
-            } else {
-                centered("Trade Center, 2nd floor", dim_col);
-                centered("of a Pok\xC3\xA9mon Center", dim_col);
-            }
-        }
-
-        if (pressed && selectable) {
-            if (selected_[0] == g) {
-                selected_[0] = selected_[1];
-                selected_[1] = -1;
-            } else if (selected_[1] == g) {
-                selected_[1] = -1;
-            } else if (selected_[0] < 0) {
-                selected_[0] = g;
-            } else if (selected_[1] < 0) {
-                selected_[1] = g;
-            } else {
-                selected_[1] = g; /* remplace le second choix */
-            }
-            message_.clear();
-        }
-        ImGui::PopID();
-    }
-    ImGui::SetCursorPos(ImVec2(origin.x, origin.y + 2 * (card_h + spacing)));
 
     const int a = selected_[0], b = selected_[1];
     /* Règle de la Capsule Temporelle : de la 2e vers la 1re génération,
@@ -177,77 +81,184 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     if (a >= 0 && b >= 0) {
         std::string why;
         if (!can_send(g_store.rec[a].mon, a, b, &why))
-            block = decode(g_store.rec[a].mon.nick, NAME_LENGTH) + " cannot go to " +
-                    game_display_name(b) + " : " + why + ".";
+            block = decode(g_store.rec[a].mon.nick, NAME_LENGTH) + " cannot go to " + game_display_name(b) + ": " + why + ".";
         else if (!can_send(g_store.rec[b].mon, b, a, &why))
-            block = decode(g_store.rec[b].mon.nick, NAME_LENGTH) + " cannot go to " +
-                    game_display_name(a) + " : " + why + ".";
+            block = decode(g_store.rec[b].mon.nick, NAME_LENGTH) + " cannot go to " + game_display_name(a) + ": " + why + ".";
     }
-    if (!block.empty()) {
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.45f, 1.0f), "%s", block.c_str());
-    } else if (a >= 0 && b >= 0) {
-        const std::string line = mon_title(games[a], a, g_store.rec[a].mon) + "  (" + game_display_name(a) +
-                                 ")   \xE2\x86\x94   " + mon_title(games[b], b, g_store.rec[b].mon) + "  (" +
-                                 game_display_name(b) + ")";
-        ImGui::TextUnformatted(line.c_str());
-    } else if (!message_.empty()) {
-        ImGui::TextColored(message_ok_ ? ImVec4(0.55f, 0.85f, 0.62f, 1.0f) : ImVec4(0.95f, 0.45f, 0.45f, 1.0f),
-                           "%s", message_.c_str());
-    } else {
-        ImGui::TextDisabled("Select two deposited Pok\xC3\xA9mon to trade them.");
-    }
+    /* Boutons du bas : [Trade / Confirm] [Cancel] [Back], ou moins. */
+    const bool can_trade = a >= 0 && b >= 0 && block.empty();
+    std::vector<int> buttons; /* 0 = trade, 1 = cancel, 2 = back */
+    if (can_trade) buttons = {0, 1, 2};
+    else if (a >= 0) buttons = {1, 2};
+    else buttons = {2};
+    if (focus_ >= GAME_COUNT + (int)buttons.size()) focus_ = GAME_COUNT + (int)buttons.size() - 1;
 
-    ImGui::Spacing();
-    if (a >= 0 && b >= 0 && block.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.42f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.65f, 0.50f, 1.0f));
-        const char* label = confirming_ ? "Confirm trade" : "Trade";
-        if (ImGui::Button(label, ImVec2(260.0f, 0.0f))) {
-            if (!confirming_) {
-                confirming_ = true;
-            } else {
-                std::string error;
-                if (commit_trade(a, b, roms, &error)) {
-                    action.start_animation = true;
-                    action.anim_game = a;
-                    /* L'animation se joue dans le jeu de A : les deux Pokémon
-                     * doivent être au format de A (le sien, et celui de B converti). */
-                    const Mon& ma = g_store.rec[a].mon;  /* envoyé par A */
-                    const Mon& mb = g_store.rec[a].recv; /* envoyé par B, format de A */
-                    action.anim.left_species = ma.species();
-                    action.anim.right_species = mb.species();
-                    memcpy(action.anim.left_trainer, g_store.rec[a].trainer, NAME_LENGTH);
-                    memcpy(action.anim.right_trainer, g_store.rec[b].trainer, NAME_LENGTH);
-                    memcpy(action.anim.left_ot, ma.ot, NAME_LENGTH);
-                    memcpy(action.anim.right_ot, mb.ot, NAME_LENGTH);
-                    memcpy(action.anim.left_otid, ma.otid(), 2);
-                    memcpy(action.anim.right_otid, mb.otid(), 2);
-                    if (ma.gen == 2) memcpy(action.anim.left_dvs, ma.data + MON2_DVS, 2);
-                    if (mb.gen == 2) memcpy(action.anim.right_dvs, mb.data + MON2_DVS, 2);
-                } else {
-                    message_ = error;
-                    message_ok_ = false;
-                }
-                selected_[0] = selected_[1] = -1;
-                confirming_ = false;
-            }
+    /* navigation : 2 rangées de 3 emplacements, puis la rangée de boutons */
+    if (nav.left) {
+        if (focus_ < GAME_COUNT) focus_ = (focus_ / 3) * 3 + (focus_ % 3 + 2) % 3;
+        else if (focus_ > GAME_COUNT) focus_--;
+    }
+    if (nav.right) {
+        if (focus_ < GAME_COUNT) focus_ = (focus_ / 3) * 3 + (focus_ % 3 + 1) % 3;
+        else if (focus_ + 1 < GAME_COUNT + (int)buttons.size()) focus_++;
+    }
+    if (nav.down) {
+        if (focus_ < 3) focus_ += 3;
+        else if (focus_ < GAME_COUNT) focus_ = GAME_COUNT;
+    }
+    if (nav.up) {
+        if (focus_ >= GAME_COUNT) focus_ = 3;
+        else if (focus_ >= 3) focus_ -= 3;
+    }
+    if (nav.back) {
+        if (a >= 0) {
+            selected_[0] = selected_[1] = -1;
+            confirming_ = false;
+        } else {
+            action.back = true;
         }
-        ImGui::PopStyleColor(2);
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(140.0f, 0.0f))) {
+    }
+    auto toggle_slot = [&](int g) {
+        if (!games[g].available || g_store.rec[g].state != REC_DEPOSITED || confirming_) return;
+        if (selected_[0] == g) {
+            selected_[0] = selected_[1];
+            selected_[1] = -1;
+        } else if (selected_[1] == g) {
+            selected_[1] = -1;
+        } else if (selected_[0] < 0) {
+            selected_[0] = g;
+        } else {
+            selected_[1] = g;
+        }
+        message_.clear();
+        if (selected_[0] >= 0 && selected_[1] >= 0) focus_ = GAME_COUNT; /* aller au bouton Trade */
+    };
+    auto press_button = [&](int which) {
+        if (which == 2) {
+            action.back = true;
+        } else if (which == 1) {
+            selected_[0] = selected_[1] = -1;
+            confirming_ = false;
+        } else if (!confirming_) {
+            confirming_ = true;
+        } else {
+            std::string error;
+            if (commit_trade(a, b, roms, &error)) {
+                action.start_animation = true;
+                action.anim_game = a;
+                /* L'animation se joue dans le jeu de A : les deux Pokémon
+                 * doivent être au format de A (le sien, et celui de B converti). */
+                const Mon& ma = g_store.rec[a].mon;
+                const Mon& mb = g_store.rec[a].recv;
+                action.anim.left_species = ma.species();
+                action.anim.right_species = mb.species();
+                memcpy(action.anim.left_trainer, g_store.rec[a].trainer, NAME_LENGTH);
+                memcpy(action.anim.right_trainer, g_store.rec[b].trainer, NAME_LENGTH);
+                memcpy(action.anim.left_ot, ma.ot, NAME_LENGTH);
+                memcpy(action.anim.right_ot, mb.ot, NAME_LENGTH);
+                memcpy(action.anim.left_otid, ma.otid(), 2);
+                memcpy(action.anim.right_otid, mb.otid(), 2);
+                if (ma.gen == 2) memcpy(action.anim.left_dvs, ma.data + MON2_DVS, 2);
+                if (mb.gen == 2) memcpy(action.anim.right_dvs, mb.data + MON2_DVS, 2);
+            } else {
+                message_ = error;
+                message_ok_ = false;
+            }
             selected_[0] = selected_[1] = -1;
             confirming_ = false;
         }
-        ImGui::SameLine();
+    };
+    if (nav.accept) {
+        if (focus_ < GAME_COUNT) toggle_slot(focus_);
+        else press_button(buttons[focus_ - GAME_COUNT]);
     }
-    if (ImGui::Button("Back", ImVec2(140.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        action.back = true;
+
+    /* --- dessin --- */
+    const float k = breath(ImGui::GetTime());
+    ImGui::SetWindowFontScale(title_scale);
+    ImGui::TextUnformatted("Exchange Room");
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::TextDisabled("Leave a Pok\xC3\xA9mon with a trade receptionist, then pick two of them here.");
+    ImGui::Spacing();
+    ImGui::Spacing();
+
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float spacing = 26.0f;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float card_w = (avail - spacing * 2) / 3;
+    float card_h = (ImGui::GetContentRegionAvail().y - 150.0f - spacing) / 2;
+    if (card_h < 150.0f) card_h = 150.0f;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImU32 dim_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+
+    for (int g = 0; g < GAME_COUNT; g++) {
+        const GameInfo& gi = games[g];
+        const Record& r = g_store.rec[g];
+        const bool selected = selected_[0] == g || selected_[1] == g;
+        const ImVec2 min(origin.x + (g % 3) * (card_w + spacing), origin.y + (g / 3) * (card_h + spacing));
+        const ImVec2 max(min.x + card_w, min.y + card_h);
+        dl->AddRectFilled(min, max, IM_COL32(255, 255, 255, selected ? 16 : 7), 12.0f);
+        if (selected) dl->AddRect(min, max, ImGui::GetColorU32(gi.accent), 12.0f, 0, 2.5f);
+        if (focus_ == g) draw_neon(dl, min, max, gi.accent, 12.0f, k);
+
+        float y = min.y + 16.0f;
+        auto line = [&](const std::string& t, ImU32 col, float scale) {
+            text_centered(dl, min.x, card_w, y, col, t.c_str(), scale);
+            y += ImGui::GetFontSize() * scale + 8.0f;
+        };
+        line(game_display_name(g), ImGui::GetColorU32(gi.accent), 1.1f);
+        y += 6.0f;
+        if (!gi.available) {
+            line("Not installed", dim_col, 1.0f);
+        } else if (r.state == REC_DEPOSITED) {
+            line(mon_title(gi, g, r.mon), text_col, 1.2f);
+            line("Lv. " + std::to_string(r.mon.level()) + "  \xC2\xB7  " + decode(r.trainer, NAME_LENGTH), dim_col, 1.0f);
+            y = max.y - 34.0f;
+            line(selected ? "Selected" : "Ready to trade",
+                 selected ? ImGui::GetColorU32(gi.accent) : IM_COL32(140, 210, 160, 255), 1.0f);
+        } else if (r.state == REC_TRADED) {
+            line(mon_title(gi, g, r.recv), text_col, 1.2f);
+            line(std::string("from ") + (r.recv_from >= 0 ? game_display_name(r.recv_from) : "?"), dim_col, 1.0f);
+            y = max.y - 34.0f;
+            line("Collect it in game", IM_COL32(240, 200, 90, 255), 1.0f);
+        } else {
+            y = min.y + card_h * 0.45f;
+            line("Empty", dim_col, 1.0f);
+        }
     }
-    if (confirming_) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.4f, 1.0f), "This trade is final.");
+
+    /* message + boutons */
+    float y = origin.y + 2 * (card_h + spacing) + 4.0f;
+    std::string info;
+    ImU32 info_col = dim_col;
+    if (!block.empty()) {
+        info = block;
+        info_col = IM_COL32(242, 115, 115, 255);
+    } else if (a >= 0 && b >= 0) {
+        info = mon_title(games[a], a, g_store.rec[a].mon) + "   \xE2\x86\x94   " + mon_title(games[b], b, g_store.rec[b].mon);
+        info_col = text_col;
+        if (confirming_) info += "      This trade is final.";
+    } else if (!message_.empty()) {
+        info = message_;
+        info_col = message_ok_ ? IM_COL32(140, 216, 158, 255) : IM_COL32(242, 115, 115, 255);
+    } else {
+        info = "Select two Pok\xC3\xA9mon to trade.";
     }
-    (void)io;
+    dl->AddText(ImVec2(origin.x, y), info_col, info.c_str());
+    y += ImGui::GetTextLineHeight() + 18.0f;
+
+    float x = origin.x;
+    for (size_t i = 0; i < buttons.size(); i++) {
+        const char* label = buttons[i] == 0 ? (confirming_ ? "Confirm trade" : "Trade") : buttons[i] == 1 ? "Cancel" : "Back";
+        const ImVec2 ts = ImGui::CalcTextSize(label);
+        const ImVec2 bmin(x, y), bmax(x + ts.x + 48.0f, y + ts.y + 18.0f);
+        const ImVec4 col = buttons[i] == 0 ? ImVec4(0.30f, 0.78f, 0.62f, 1.0f) : ImVec4(0.60f, 0.64f, 0.74f, 1.0f);
+        dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 10), 10.0f);
+        if (focus_ == GAME_COUNT + (int)i) draw_neon(dl, bmin, bmax, col, 10.0f, k);
+        dl->AddText(ImVec2(x + 24.0f, y + 9.0f), text_col, label);
+        x = bmax.x + 22.0f;
+    }
     return action;
 }
 

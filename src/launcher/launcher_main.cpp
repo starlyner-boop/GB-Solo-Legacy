@@ -74,6 +74,8 @@ bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const 
 #include "solo_gen1.h"
 #include "solo_npc.h"
 #include "solo_store.h"
+#include "settings.h"
+#include "ui.h"
 
 namespace fs = std::filesystem;
 
@@ -385,102 +387,80 @@ static void load_fonts(ImGuiIO& io, float* out_title_scale) {
     *out_title_scale = 2.0f;
 }
 
-static void draw_centered(ImDrawList* dl, ImVec2 min, float width, float y, ImU32 color, const std::string& text) {
-    ImVec2 ts = ImGui::CalcTextSize(text.c_str());
-    dl->AddText(ImVec2(min.x + (width - ts.x) * 0.5f, y), color, text.c_str());
+/* ------------------------------------------------------------------------ */
+/* Écran d'accueil minimaliste                                               */
+/* ------------------------------------------------------------------------ */
+
+static solo::Settings g_settings;
+
+enum IconKind { ICON_CARTRIDGE, ICON_EXCHANGE, ICON_OPTIONS };
+
+static void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 c, float r, ImVec4 accent, float alpha) {
+    const ImU32 col = ImGui::GetColorU32(solo::with_alpha(accent, alpha));
+    if (kind == ICON_EXCHANGE) {
+        const float a = r * 0.75f, t = 3.5f;
+        dl->AddLine(ImVec2(c.x - a, c.y - r * 0.28f), ImVec2(c.x + a, c.y - r * 0.28f), col, t);
+        dl->AddTriangleFilled(ImVec2(c.x + a + 9, c.y - r * 0.28f), ImVec2(c.x + a - 4, c.y - r * 0.28f - 9),
+                              ImVec2(c.x + a - 4, c.y - r * 0.28f + 9), col);
+        dl->AddLine(ImVec2(c.x + a, c.y + r * 0.28f), ImVec2(c.x - a, c.y + r * 0.28f), col, t);
+        dl->AddTriangleFilled(ImVec2(c.x - a - 9, c.y + r * 0.28f), ImVec2(c.x - a + 4, c.y + r * 0.28f - 9),
+                              ImVec2(c.x - a + 4, c.y + r * 0.28f + 9), col);
+        return;
+    }
+    if (kind == ICON_OPTIONS) {
+        /* engrenage : anneau + 8 dents */
+        for (int i = 0; i < 8; i++) {
+            const float ang = (float)i * 3.14159265f / 4.0f;
+            const ImVec2 d(cosf(ang), sinf(ang));
+            dl->AddLine(ImVec2(c.x + d.x * r * 0.55f, c.y + d.y * r * 0.55f),
+                        ImVec2(c.x + d.x * r * 0.92f, c.y + d.y * r * 0.92f), col, 7.0f);
+        }
+        dl->AddCircle(c, r * 0.62f, col, 40, 5.0f);
+        dl->AddCircle(c, r * 0.24f, col, 24, 3.5f);
+        return;
+    }
+    /* cartouche */
+    const float w = r * 1.35f, h = r * 1.65f;
+    const ImVec2 tl(c.x - w * 0.5f, c.y - h * 0.5f), br(c.x + w * 0.5f, c.y + h * 0.5f);
+    dl->AddRectFilled(tl, br, IM_COL32(70, 74, 86, (int)(255 * alpha)), 6.0f, ImDrawFlags_RoundCornersBottom);
+    dl->AddRectFilled(ImVec2(br.x - w * 0.18f, tl.y), ImVec2(br.x, tl.y + h * 0.10f), IM_COL32(13, 15, 20, 255));
+    dl->AddRectFilled(ImVec2(tl.x + w * 0.14f, tl.y + h * 0.18f), ImVec2(br.x - w * 0.14f, tl.y + h * 0.62f), col, 4.0f);
+    for (int k = 0; k < 4; k++) {
+        const float y = tl.y + h * (0.70f + 0.06f * k);
+        dl->AddLine(ImVec2(tl.x + w * 0.22f, y), ImVec2(br.x - w * 0.22f, y), IM_COL32(45, 48, 58, (int)(255 * alpha)), 2.0f);
+    }
 }
 
-/* Carte cliquable. Renvoie true si activée. */
-static bool draw_card(int index, const char* name, const char* subtitle, ImVec4 accent, bool selected, float width,
-                      float height, const CardStatus* st, bool exchange_icon) {
-    ImGui::PushID(index);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 min = ImGui::GetCursorScreenPos();
-    bool pressed = ImGui::InvisibleButton("card", ImVec2(width, height));
-    bool hovered = ImGui::IsItemHovered();
-    bool focused = ImGui::IsItemFocused();
-    ImVec2 max = ImGui::GetItemRectMax();
-
-    ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_ChildBg];
-    if (hovered || selected || focused) bg = ImVec4(0.15f, 0.17f, 0.22f, 1.0f);
-    dl->AddRectFilled(min, max, ImGui::GetColorU32(bg), 14.0f);
-    dl->AddRectFilled(min, ImVec2(max.x, min.y + 10.0f), ImGui::GetColorU32(accent), 14.0f, ImDrawFlags_RoundCornersTop);
-    if (selected || focused) dl->AddRect(min, max, ImGui::GetColorU32(accent), 14.0f, 0, 3.0f);
-
-    ImVec2 center(min.x + width * 0.5f, min.y + (height > 320.0f ? height * 0.33f : height * 0.20f));
-    float r = (width < height ? width : height) * (height > 320.0f ? 0.2f : 0.13f);
-    if (exchange_icon) {
-        /* deux flèches qui se croisent */
-        const ImU32 col = ImGui::GetColorU32(accent);
-        dl->AddCircle(center, r, col, 48, 4.0f);
-        const float a = r * 0.55f;
-        dl->AddLine(ImVec2(center.x - a, center.y - a * 0.35f), ImVec2(center.x + a, center.y - a * 0.35f), col, 4.0f);
-        dl->AddTriangleFilled(ImVec2(center.x + a + 8, center.y - a * 0.35f), ImVec2(center.x + a - 4, center.y - a * 0.35f - 9),
-                              ImVec2(center.x + a - 4, center.y - a * 0.35f + 9), col);
-        dl->AddLine(ImVec2(center.x + a, center.y + a * 0.35f), ImVec2(center.x - a, center.y + a * 0.35f), col, 4.0f);
-        dl->AddTriangleFilled(ImVec2(center.x - a - 8, center.y + a * 0.35f), ImVec2(center.x - a + 4, center.y + a * 0.35f - 9),
-                              ImVec2(center.x - a + 4, center.y + a * 0.35f + 9), col);
-    } else {
-        /* Cartouche de jeu générique, à la couleur de la version */
-        const float w = r * 1.5f, h = r * 1.8f;
-        const ImVec2 tl(center.x - w * 0.5f, center.y - h * 0.5f);
-        const ImVec2 br(center.x + w * 0.5f, center.y + h * 0.5f);
-        dl->AddRectFilled(tl, br, IM_COL32(70, 74, 86, 255), 6.0f, ImDrawFlags_RoundCornersBottom);
-        /* encoche du haut */
-        dl->AddRectFilled(ImVec2(br.x - w * 0.18f, tl.y), ImVec2(br.x, tl.y + h * 0.10f), IM_COL32(18, 20, 28, 255));
-        /* étiquette */
-        dl->AddRectFilled(ImVec2(tl.x + w * 0.14f, tl.y + h * 0.18f), ImVec2(br.x - w * 0.14f, tl.y + h * 0.62f),
-                          ImGui::GetColorU32(accent), 4.0f);
-        /* stries de prise en main */
-        for (int k = 0; k < 4; k++) {
-            const float y = tl.y + h * (0.70f + 0.06f * k);
-            dl->AddLine(ImVec2(tl.x + w * 0.22f, y), ImVec2(br.x - w * 0.22f, y), IM_COL32(45, 48, 58, 255), 2.0f);
-        }
-    }
-
-    const bool compact = height <= 320.0f;
-    const bool has_badge = st && !st->badge.empty();
-    float y = min.y + (compact ? height * (has_badge ? 0.36f : 0.43f) : height * 0.58f);
-    draw_centered(dl, min, width, y, ImGui::GetColorU32(ImGuiCol_Text), name);
-    y += ImGui::GetTextLineHeight() + 4.0f;
-    /* carte basse avec notification : pas de sous-titre, pour laisser la place */
-    if (!(compact && has_badge)) draw_centered(dl, min, width, y, ImGui::GetColorU32(ImGuiCol_TextDisabled), subtitle);
-
-    if (st) {
-        const float line_h = ImGui::GetTextLineHeight();
-        float by = max.y - line_h - 14.0f;
-        if (!st->id_line.empty()) {
-            draw_centered(dl, min, width, by, ImGui::GetColorU32(ImGuiCol_TextDisabled), st->id_line);
-            by -= line_h + 4.0f;
-        }
-        draw_centered(dl, min, width, by, st->has_save ? IM_COL32(140, 210, 160, 255) : ImGui::GetColorU32(ImGuiCol_TextDisabled),
-                      st->save_line);
-        if (!st->badge.empty()) {
-            by -= line_h + 12.0f;
-            ImVec2 ts = ImGui::CalcTextSize(st->badge.c_str());
-            if (ts.x > width - 20.0f) ts.x = width - 20.0f;
-            ImVec2 bmin(min.x + (width - ts.x) * 0.5f - 8.0f, by - 3.0f);
-            ImVec2 bmax(bmin.x + ts.x + 16.0f, by + line_h + 3.0f);
-            dl->AddRectFilled(bmin, bmax, st->badge_ready ? IM_COL32(240, 190, 60, 255) : IM_COL32(60, 66, 82, 255), 8.0f);
-            dl->PushClipRect(bmin, bmax, true);
-            dl->AddText(ImVec2(bmin.x + 8.0f, by), st->badge_ready ? IM_COL32(25, 22, 10, 255) : IM_COL32(220, 225, 235, 255),
-                        st->badge.c_str());
-            dl->PopClipRect();
-        }
-    }
-    ImGui::PopID();
-    return pressed;
-}
-
-enum Screen { SCREEN_HOME, SCREEN_EXCHANGE };
+enum Screen { SCREEN_HOME, SCREEN_EXCHANGE, SCREEN_OPTIONS };
 
 struct LauncherResult {
     enum Kind { QUIT, PLAY, PLAY_GBA, ANIMATE, UNAVAILABLE } kind = QUIT;
-    int index = -1;                 /* index dans g_games */
+    int index = -1;                 /* index dans g_games, ou dans kGba */
     solo::TradeAnimRequest anim;
 };
 
-static LauncherResult run_launcher(int initial_index, Screen initial_screen, const std::string& exchange_message) {
+struct Tile {
+    enum Kind { GB, GBA, EXCHANGE, OPTIONS } kind;
+    int index;
+    std::string name;     /* court, sous l'icône */
+    std::string full;     /* complet, dans le panneau de détail */
+    const char* subtitle;
+    ImVec4 accent;
+};
+
+/* « Pokémon Red Version » -> « Red » */
+static std::string short_name(const std::string& full) {
+    std::string s = full;
+    const std::string pre = "Pok\xC3\xA9mon ", suf = " Version";
+    if (s.rfind(pre, 0) == 0) s = s.substr(pre.size());
+    if (s.size() > suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0) s.resize(s.size() - suf.size());
+    return s;
+}
+
+/* Position mémorisée entre deux ouvertures du lanceur. */
+static int g_focus_row = 0, g_focus_col = 0;
+
+static LauncherResult run_launcher(Screen initial_screen, const std::string& exchange_message) {
     LauncherResult out;
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
@@ -507,26 +487,62 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
-    io.IniFilename = NULL;
+    io.IniFilename = NULL; /* navigation gérée par nous (clavier + manette) */
     float title_scale = 1.6f;
     load_fonts(io, &title_scale);
     apply_style();
     ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer2_Init(renderer);
 
-    /* Cartes : les jeux puis l'Exchange Room. */
-    std::vector<int> gba_cards; /* jeux GBA traduits et présents */
-    for (int k = 0; k < kGbaCount; k++) {
-        if (gba_available(k)) gba_cards.push_back(k);
+    SDL_GameController* pad = NULL;
+    for (int i = 0; i < SDL_NumJoysticks() && !pad; i++) {
+        if (SDL_IsGameController(i)) pad = SDL_GameControllerOpen(i);
     }
-    const int exchange_card = g_game_count;
-    const int gba_first = g_game_count + 1;
-    const int card_count = gba_first + (int)gba_cards.size();
-    auto gba_of = [&](int i) { return (i >= gba_first && i < card_count) ? gba_cards[i - gba_first] : -1; };
-    int selected = (initial_index >= 0 && initial_index < card_count) ? initial_index : 0;
-    bool running = true;
-    Screen screen = initial_screen;
+
+    /* --- tuiles --- */
+    std::vector<CardStatus> status(g_game_count);
+    std::vector<CardStatus> gba_status(kGbaCount);
+    int waiting = 0, ready = 0;
+    auto refresh_status = [&]() {
+        solo::Store store;
+        solo::store_load(&store);
+        solo::store_recover(&store);
+        waiting = ready = 0;
+        for (int i = 0; i < g_game_count; i++) {
+            status[i] = read_card_status(g_games[i], store);
+            if (status[i].badge_ready) ready++;
+            else if (!status[i].badge.empty()) waiting++;
+        }
+        for (int k = 0; k < kGbaCount; k++) gba_status[k] = read_gba_status(k);
+    };
+    refresh_status();
+
+    std::vector<std::vector<Tile>> rows(4);
+    const char* row_names[4] = {"FIRST GENERATION", "SECOND GENERATION", "THIRD GENERATION", ""};
+    for (int i = 0; i < g_game_count; i++) {
+        const int gen = solo::game_gen(g_games[i].game);
+        rows[gen - 1].push_back({Tile::GB, i, short_name(g_games[i].name), g_games[i].name, g_games[i].subtitle,
+                                 g_games[i].accent});
+    }
+    for (int k = 0; k < kGbaCount; k++) {
+        if (gba_available(k))
+            rows[2].push_back({Tile::GBA, k, kGba[k].name, std::string("Pok\xC3\xA9mon ") + kGba[k].name, kGba[k].subtitle,
+                               kGba[k].accent});
+    }
+    rows[3].push_back({Tile::EXCHANGE, 0, "Exchange Room", "Exchange Room", "Trade Pok\xC3\xA9mon between your saves",
+                       kExchangeAccent});
+    rows[3].push_back({Tile::OPTIONS, 0, "Options", "Options", "Controls  \xC2\xB7  Window size  \xC2\xB7  Volume",
+                       ImVec4(0.62f, 0.66f, 0.76f, 1.0f)});
+    /* on retire les rangées vides (aucune ROM de cette génération) */
+    std::vector<std::vector<Tile>> grid;
+    std::vector<const char*> grid_names;
+    for (int r = 0; r < 4; r++) {
+        if (rows[r].empty()) continue;
+        grid.push_back(rows[r]);
+        grid_names.push_back(row_names[r]);
+    }
+    if (g_focus_row >= (int)grid.size()) g_focus_row = 0;
+    if (g_focus_col >= (int)grid[g_focus_row].size()) g_focus_col = 0;
 
     solo::ExchangeRoom room;
     solo::GameInfo infos[solo::GAME_COUNT];
@@ -541,41 +557,102 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
     for (int g = 0; g < solo::GAME_COUNT; g++) {
         if (!infos[g].available) infos[g].accent = kAccent[g];
     }
-
-    std::vector<CardStatus> status(g_game_count);
-    std::vector<CardStatus> gba_status(kGbaCount);
-    auto refresh_status = [&]() {
-        solo::Store store;
-        solo::store_load(&store);
-        solo::store_recover(&store);
-        for (int i = 0; i < g_game_count; i++) status[i] = read_card_status(g_games[i], store);
-        for (int k = 0; k < kGbaCount; k++) gba_status[k] = read_gba_status(k);
-    };
-    refresh_status();
+    solo::OptionsScreen options;
+    Screen screen = initial_screen;
+    if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) { /* captures automatisées */
+        if (!strcmp(forced, "options")) screen = SCREEN_OPTIONS;
+        if (!strcmp(forced, "exchange")) screen = SCREEN_EXCHANGE;
+    }
     if (screen == SCREEN_EXCHANGE) room.open(exchange_message);
+    if (screen == SCREEN_OPTIONS) options.open();
 
+    bool running = true;
+    Uint32 stick_next = 0;
+    int stick_dir = 0;
     while (running) {
+        solo::NavInput nav;
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             ImGui_ImplSDL2_ProcessEvent(&ev);
             if (ev.type == SDL_QUIT) running = false;
+            if (ev.type == SDL_CONTROLLERDEVICEADDED && !pad) pad = SDL_GameControllerOpen(ev.cdevice.which);
+            /* capture d'une touche dans Options */
+            if (screen == SCREEN_OPTIONS && options.capturing()) {
+                if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
+                    if (ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE) options.cancel_capture();
+                    else options.capture_key(g_settings, ev.key.keysym.scancode);
+                } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                    if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) options.cancel_capture();
+                    else options.capture_pad(g_settings, {ev.cbutton.button, -1});
+                } else if (ev.type == SDL_CONTROLLERAXISMOTION && ev.caxis.value > 20000 &&
+                           (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
+                            ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
+                    options.capture_pad(g_settings, {-1, ev.caxis.axis});
+                }
+                continue;
+            }
+            if (ev.type == SDL_KEYDOWN) {
+                switch (ev.key.keysym.scancode) {
+                    case SDL_SCANCODE_UP: case SDL_SCANCODE_W: nav.up = true; break;
+                    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: nav.down = true; break;
+                    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: nav.left = true; break;
+                    case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: nav.right = true; break;
+                    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
+                        if (!ev.key.repeat) nav.accept = true;
+                        break;
+                    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE:
+                        if (!ev.key.repeat) nav.back = true;
+                        break;
+                    default: break;
+                }
+            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                switch (ev.cbutton.button) {
+                    case SDL_CONTROLLER_BUTTON_DPAD_UP: nav.up = true; break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: nav.down = true; break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: nav.left = true; break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: nav.right = true; break;
+                    case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_START: nav.accept = true; break;
+                    case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_BACK: nav.back = true; break;
+                    default: break;
+                }
+            }
         }
+        /* stick gauche, avec répétition */
+        if (pad && !(screen == SCREEN_OPTIONS && options.capturing())) {
+            const int x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
+            const int y = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+            int dir = 0;
+            if (x < -22000) dir = 1; else if (x > 22000) dir = 2; else if (y < -22000) dir = 3; else if (y > 22000) dir = 4;
+            const Uint32 now = SDL_GetTicks();
+            if (dir != stick_dir) stick_next = now;
+            stick_dir = dir;
+            if (dir && now >= stick_next) {
+                stick_next = now + (stick_next == now ? 320 : 120);
+                if (dir == 1) nav.left = true; if (dir == 2) nav.right = true;
+                if (dir == 3) nav.up = true; if (dir == 4) nav.down = true;
+            }
+        }
+
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->Pos);
         ImGui::SetNextWindowSize(vp->Size);
-        ImGui::Begin("solo", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::Begin("solo", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                       ImGuiWindowFlags_NoScrollWithMouse);
 
-        if (screen == SCREEN_EXCHANGE) {
-            solo::ExchangeRoomAction act = room.draw(infos, title_scale);
+        if (screen == SCREEN_OPTIONS) {
+            if (options.draw(g_settings, nav, title_scale)) {
+                screen = SCREEN_HOME;
+            }
+        } else if (screen == SCREEN_EXCHANGE) {
+            solo::ExchangeRoomAction act = room.draw(infos, title_scale, nav);
             if (act.back) {
                 screen = SCREEN_HOME;
                 refresh_status();
             } else if (act.start_animation) {
-                int idx = find_game_index(act.anim_game);
+                const int idx = find_game_index(act.anim_game);
                 if (idx >= 0) {
                     out.kind = LauncherResult::ANIMATE;
                     out.index = idx;
@@ -586,135 +663,135 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
                 }
             }
         } else {
-            ImGui::SetWindowFontScale(title_scale);
-            ImGui::TextUnformatted("GB Solo Legacy");
-            ImGui::SetWindowFontScale(1.0f);
-            ImGui::TextDisabled("Pick a game, or open the Exchange Room to trade Pokémon between your save files.");
-            ImGui::Spacing();
-
-            /* Trois rangées (1re, 2e, 3e génération) + l'Exchange Room à droite. */
-            const float spacing = ImGui::GetStyle().ItemSpacing.x;
-            const float avail = ImGui::GetContentRegionAvail().x;
-            const float ex_w = (avail - spacing * 3) / 4;
-            const float left_w = avail - ex_w - spacing;
-            const float label_h = ImGui::GetTextLineHeight() + 8.0f;
-            float row_h = (ImGui::GetContentRegionAvail().y - 90.0f - 3 * label_h - 2 * spacing) / 3;
-            if (row_h < 170.0f) row_h = 170.0f;
-            const ImVec2 origin = ImGui::GetCursorPos();
-            auto card_at = [&](int i, float x, float y, float w, float h) {
-                ImGui::SetCursorPos(ImVec2(x, y));
-                bool activated;
-                const int k = gba_of(i);
-                if (i == exchange_card) {
-                    CardStatus ex;
-                    int waiting = 0;
-                    for (const CardStatus& st : status) {
-                        if (!st.badge.empty() && !st.badge_ready) waiting++;
-                    }
-                    ex.save_line = waiting ? std::to_string(waiting) + " Pokémon waiting" : "No Pokémon waiting";
-                    ex.has_save = waiting > 0;
-                    activated = draw_card(i, "Exchange Room", "Trade between saves", kExchangeAccent, selected == i, w, h,
-                                          &ex, true);
-                } else if (k >= 0) {
-                    activated = draw_card(i, kGba[k].name, kGba[k].subtitle, kGba[k].accent, selected == i, w, h,
-                                          &gba_status[k], false);
-                } else {
-                    activated = draw_card(i, g_games[i].name, g_games[i].subtitle, g_games[i].accent, selected == i, w, h,
-                                          &status[i], false);
-                }
-                if (activated) {
-                    if (selected == i || ImGui::IsMouseDoubleClicked(0)) {
-                        if (i == exchange_card) {
-                            screen = SCREEN_EXCHANGE;
-                            room.open();
-                        } else if (k >= 0) {
-                            out.kind = LauncherResult::PLAY_GBA;
-                            out.index = k;
-                            running = false;
-                        } else {
-                            out.kind = LauncherResult::PLAY;
-                            out.index = i;
-                            running = false;
-                        }
-                    }
-                    selected = i;
-                }
-                if (ImGui::IsItemFocused()) selected = i;
-            };
-            static const char* kRowNames[3] = {"FIRST GENERATION", "SECOND GENERATION", "THIRD GENERATION"};
-            for (int gen = 1; gen <= 3; gen++) {
-                const float y = origin.y + (gen - 1) * (label_h + row_h + spacing);
-                ImGui::SetCursorPos(ImVec2(origin.x, y));
-                ImGui::TextDisabled("%s", kRowNames[gen - 1]);
-                std::vector<int> row;
-                if (gen < 3) {
-                    for (int i = 0; i < g_game_count; i++)
-                        if (solo::game_gen(g_games[i].game) == gen) row.push_back(i);
-                } else {
-                    for (int i = gba_first; i < card_count; i++) row.push_back(i);
-                }
-                const int n = (int)row.size() < 3 ? 3 : (int)row.size();
-                const float w = (left_w - spacing * (n - 1)) / n;
-                for (size_t c = 0; c < row.size(); c++) card_at(row[c], origin.x + c * (w + spacing), y + label_h, w, row_h);
-                if (row.empty()) {
-                    ImGui::SetCursorPos(ImVec2(origin.x, y + label_h + row_h * 0.4f));
-                    ImGui::TextDisabled("No ROM of this generation in the Roms folder.");
-                }
+            /* --- navigation dans la grille --- */
+            const int nrows = (int)grid.size();
+            if (nav.up || nav.down) {
+                const float frac = grid[g_focus_row].size() > 1
+                                       ? (float)g_focus_col / (float)(grid[g_focus_row].size() - 1) : 0.0f;
+                g_focus_row = (g_focus_row + (nav.down ? 1 : nrows - 1)) % nrows;
+                const int n = (int)grid[g_focus_row].size();
+                g_focus_col = (int)(frac * (n - 1) + 0.5f);
             }
-            card_at(exchange_card, origin.x + left_w + spacing, origin.y + label_h, ex_w,
-                    3 * row_h + 2 * spacing + 2 * label_h);
-            ImGui::SetCursorPos(ImVec2(origin.x, origin.y + 3 * (label_h + row_h) + spacing * 3));
+            if (nav.left) g_focus_col = (g_focus_col + (int)grid[g_focus_row].size() - 1) % (int)grid[g_focus_row].size();
+            if (nav.right) g_focus_col = (g_focus_col + 1) % (int)grid[g_focus_row].size();
+            if (nav.back) running = false;
 
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) && !io.NavActive) selected = (selected + card_count - 1) % card_count;
-            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) && !io.NavActive) selected = (selected + 1) % card_count;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+            const float margin = 56.0f;
+            const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+            const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
 
-            ImGui::Spacing();
-            const bool is_exchange = selected == exchange_card;
-            const int sel_gba = gba_of(selected);
-            const ImVec4 accent = is_exchange ? kExchangeAccent : sel_gba >= 0 ? kGba[sel_gba].accent : g_games[selected].accent;
-            const bool light_accent = !is_exchange && sel_gba < 0 && g_games[selected].game == solo::GAME_YELLOW;
-            ImGui::PushStyleColor(ImGuiCol_Button, accent);
-            ImGui::PushStyleColor(ImGuiCol_Text, light_accent || is_exchange ? ImVec4(0.08f, 0.08f, 0.10f, 1.0f)
-                                                                              : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-            std::string play = is_exchange ? std::string("Open the Exchange Room")
-                               : sel_gba >= 0 ? std::string("Play — Pokémon ") + kGba[sel_gba].name
-                                              : std::string("Play — ") + g_games[selected].name;
-            bool go = ImGui::Button(play.c_str(), ImVec2(380.0f, 0.0f));
-            ImGui::PopStyleColor(2);
-            ImGui::SameLine();
-            if (ImGui::Button("Quit", ImVec2(140.0f, 0.0f))) running = false;
-            ImGui::SameLine();
-            ImGui::TextDisabled("Enter: select  ·  Esc: quit");
+            /* titre */
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.5f, ImVec2(wp.x + margin, wp.y + 30.0f), text,
+                        "GB SOLO LEGACY");
 
-            if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) go = true;
-            if (go) {
-                if (is_exchange) {
+            /* grille */
+            const float tile = 116.0f, gap = 20.0f, label_h = 28.0f, row_gap = 14.0f;
+            float y = wp.y + 92.0f;
+            const float k = solo::breath(ImGui::GetTime());
+            bool activate = nav.accept;
+            for (int r = 0; r < nrows; r++) {
+                if (grid_names[r][0]) {
+                    dl->AddText(ImVec2(wp.x + margin, y), dim, grid_names[r]);
+                    y += label_h;
+                } else {
+                    y += 10.0f;
+                }
+                const float th = grid_names[r][0] ? tile : 84.0f; /* rangée Exchange / Options plus basse */
+                for (int c = 0; c < (int)grid[r].size(); c++) {
+                    const Tile& t = grid[r][c];
+                    const bool wide = t.kind == Tile::EXCHANGE || t.kind == Tile::OPTIONS;
+                    const float w = wide ? tile * 2 + gap : tile;
+                    const float x = wp.x + margin + (wide ? c * (w + gap) : c * (tile + gap));
+                    const ImVec2 mn(x, y), mx(x + w, y + th);
+                    const bool focus = r == g_focus_row && c == g_focus_col;
+                    /* souris : survol = focus, clic = valider */
+                    if (ImGui::IsMouseHoveringRect(mn, mx) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
+                        g_focus_row = r;
+                        g_focus_col = c;
+                    }
+                    if (ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+                        g_focus_row = r;
+                        g_focus_col = c;
+                        activate = true;
+                    }
+                    dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, focus ? 14 : 5), 16.0f);
+                    if (focus) solo::draw_neon(dl, mn, mx, t.accent, 16.0f, k);
+                    const IconKind ik = t.kind == Tile::EXCHANGE ? ICON_EXCHANGE : t.kind == Tile::OPTIONS ? ICON_OPTIONS
+                                                                                                          : ICON_CARTRIDGE;
+                    if (th < tile) { /* tuile basse : icône à gauche, texte à droite */
+                        draw_icon(dl, ik, ImVec2(x + 56.0f, y + th * 0.5f), th * 0.26f, t.accent, focus ? 1.0f : 0.55f);
+                        dl->AddText(ImVec2(x + 100.0f, y + th * 0.5f - ImGui::GetFontSize() * 0.5f), focus ? text : dim,
+                                    t.name.c_str());
+                    } else {
+                        draw_icon(dl, ik, ImVec2(x + w * 0.5f, y + tile * 0.40f), tile * 0.22f, t.accent, focus ? 1.0f : 0.55f);
+                        solo::text_centered(dl, x, w, y + tile * 0.74f, focus ? text : dim, t.name.c_str());
+                    }
+                    /* pastille de notification */
+                    const CardStatus* st = t.kind == Tile::GB ? &status[t.index] : t.kind == Tile::GBA ? &gba_status[t.index] : nullptr;
+                    if ((st && st->badge_ready) || (t.kind == Tile::EXCHANGE && waiting > 0)) {
+                        dl->AddCircleFilled(ImVec2(mx.x - 14.0f, mn.y + 14.0f), 6.0f,
+                                            st && st->badge_ready ? IM_COL32(240, 190, 60, 255) : IM_COL32(140, 210, 160, 255));
+                    }
+                }
+                y += th + row_gap;
+            }
+
+            /* panneau de détail de la tuile sélectionnée */
+            const Tile& sel = grid[g_focus_row][g_focus_col];
+            const float py = wp.y + ws.y - 118.0f;
+            dl->AddLine(ImVec2(wp.x + margin, py - 14.0f), ImVec2(wp.x + ws.x - margin, py - 14.0f), IM_COL32(255, 255, 255, 18));
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.25f, ImVec2(wp.x + margin, py),
+                        ImGui::GetColorU32(sel.accent), sel.full.c_str());
+            std::string l1 = sel.subtitle, l2;
+            const CardStatus* st = sel.kind == Tile::GB ? &status[sel.index] : sel.kind == Tile::GBA ? &gba_status[sel.index] : nullptr;
+            if (st) {
+                l1 += "     " + st->save_line;
+                if (!st->id_line.empty()) l1 += "  \xC2\xB7  " + st->id_line;
+                l2 = st->badge;
+            } else if (sel.kind == Tile::EXCHANGE) {
+                l2 = waiting ? std::to_string(waiting) + " Pok\xC3\xA9mon waiting for a trade" : "No Pok\xC3\xA9mon waiting";
+                if (ready) l2 += "  \xC2\xB7  " + std::to_string(ready) + " ready to collect";
+            }
+            dl->AddText(ImVec2(wp.x + margin, py + 32.0f), dim, l1.c_str());
+            if (!l2.empty()) {
+                dl->AddText(ImVec2(wp.x + margin, py + 56.0f),
+                            st && st->badge_ready ? IM_COL32(240, 190, 60, 255) : IM_COL32(140, 210, 160, 255), l2.c_str());
+            }
+            const char* hint = "Arrows / D-pad  move     Enter / A  select     Esc / B  quit";
+            const ImVec2 hs = ImGui::CalcTextSize(hint);
+            dl->AddText(ImVec2(wp.x + ws.x - margin - hs.x, wp.y + 36.0f), dim, hint);
+
+            if (activate) {
+                if (sel.kind == Tile::EXCHANGE) {
                     screen = SCREEN_EXCHANGE;
                     room.open();
-                } else if (sel_gba >= 0) {
+                } else if (sel.kind == Tile::OPTIONS) {
+                    screen = SCREEN_OPTIONS;
+                    options.open();
+                } else if (sel.kind == Tile::GBA) {
                     out.kind = LauncherResult::PLAY_GBA;
-                    out.index = sel_gba;
+                    out.index = sel.index;
                     running = false;
                 } else {
                     out.kind = LauncherResult::PLAY;
-                    out.index = selected;
+                    out.index = sel.index;
                     running = false;
                 }
-            } else if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-                running = false;
             }
         }
         ImGui::End();
 
         ImGui::Render();
-        SDL_SetRenderDrawColor(renderer, 18, 20, 28, 255);
+        SDL_SetRenderDrawColor(renderer, 13, 15, 20, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData());
 
         /* Test automatisé : PS_LAUNCHER_SCREENSHOT=fichier.bmp capture l'écran puis quitte. */
         static int frame_counter = 0;
         const char* shot = SDL_getenv("PS_LAUNCHER_SCREENSHOT");
-        if (shot && ++frame_counter == 10) {
+        if (shot && ++frame_counter == 30) {
             int w = 0, h = 0;
             SDL_GetRendererOutputSize(renderer, &w, &h);
             SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -727,6 +804,7 @@ static LauncherResult run_launcher(int initial_index, Screen initial_screen, con
         SDL_RenderPresent(renderer);
     }
 
+    if (pad) SDL_GameControllerClose(pad);
     ImGui_ImplSDLRenderer2_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
@@ -835,12 +913,12 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    int last = 0;
+    solo::settings_load(&g_settings);
     Screen screen = open_exchange ? SCREEN_EXCHANGE : SCREEN_HOME;
     std::string exchange_message;
     for (;;) {
         if (selected < 0) {
-            LauncherResult res = run_launcher(last, screen, exchange_message);
+            LauncherResult res = run_launcher(screen, exchange_message);
             screen = SCREEN_HOME;
             exchange_message.clear();
             if (res.kind == LauncherResult::QUIT) return 0;
@@ -850,20 +928,20 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             if (res.kind == LauncherResult::ANIMATE) {
+                solo::settings_apply(g_settings, false);
                 play_trade_animation(res.index, res.anim, argv[0]);
                 screen = SCREEN_EXCHANGE;
-                last = g_game_count; /* carte Exchange Room */
                 exchange_message = "Trade complete! Talk to the trade receptionist in each game to collect your Pokémon.";
                 continue;
             }
             if (res.kind == LauncherResult::PLAY_GBA) {
+                solo::settings_apply(g_settings, true);
                 run_gba_game(res.index);
-                last = 0;
                 continue;
             }
             selected = res.index;
         }
-        last = selected;
+        solo::settings_apply(g_settings, false);
         fprintf(stderr, "[SOLO] Lancement de %s (sauvegardes : %s)\n", g_games[selected].name, g_save_dir.c_str());
         gb_platform_set_launcher_return_enabled(true);
         int rc = run_game(selected, (int)fwd.size() - 1, fwd.data());

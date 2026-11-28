@@ -9,6 +9,7 @@
 #include "solo_gen1.h"
 #include "solo_convert.h"
 #include "solo_npc.h"
+#include "ui.h"
 
 namespace solo {
 
@@ -31,12 +32,13 @@ class ExchangeRoom {
 public:
     void open(const std::string& message = std::string());
     /* Dessine l'écran dans la fenêtre ImGui courante. */
-    ExchangeRoomAction draw(const GameInfo games[GAME_COUNT], float title_scale);
+    ExchangeRoomAction draw(const GameInfo games[GAME_COUNT], float title_scale, const NavInput& nav);
 
 private:
     void reload();
     bool commit_trade(int a, int b, const RomSet& roms, std::string* error);
 
+    int focus_ = 0;
     int selected_[2] = {-1, -1};
     bool confirming_ = false;
     std::string message_;
