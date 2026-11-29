@@ -64,6 +64,8 @@ PATCH="$ROOT/patches/gb-recompiled.patch"
 step 2 "Recompilateur gbrecomp"
 if ! grep -q "prefixed-symbols" "$GBR/recompiler/src/main.cpp"; then
     echo "   application de patches/gb-recompiled.patch"
+    awk '/^--- \/dev\/null/{getline; sub(/^\+\+\+ b\//,""); print}' "$PATCH" |
+        while read -r f; do [[ -z "$f" ]] || rm -f "${GBR:?}/${f:?}"; done
     (cd "$GBR" && git apply --whitespace=nowarn "$PATCH")
     rm -rf "$GBR/build" # sources neuves : configuration CMake neuve
 fi
@@ -263,6 +265,10 @@ else
     GBAR="$ROOT/third_party/gba-recomp"
     if ! grep -q "GBA_RECOMP_CACHE" "$GBAR/crates/recomp/src/main.rs"; then
         echo "   application de patches/gba-recomp.patch"
+        # Dossier réutilisé : une ancienne version a pu laisser les fichiers
+        # que le patch crée (ex. solo_trade.rs), ce qui bloque git apply.
+        awk '/^--- \/dev\/null/{getline; sub(/^\+\+\+ b\//,""); print}' "$ROOT/patches/gba-recomp.patch" |
+            while read -r f; do [[ -z "$f" ]] || rm -f "${GBAR:?}/${f:?}"; done
         (cd "$GBAR" && git apply --whitespace=nowarn "$ROOT/patches/gba-recomp.patch")
     fi
     echo "   compilation de gba-recomp (Rust, ~5 min la première fois)"

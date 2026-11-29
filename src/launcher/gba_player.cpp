@@ -212,8 +212,23 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
             view.y = (oh - view.h) / 2;
         }
         const Layout lay = make_layout(ow, oh, view);
+        /* boutons du menu pause, en pixels de sortie (mêmes que le dessin) */
+        const float menu_bw = oh * 0.55f, menu_bh = oh * 0.11f, menu_cx = ow * 0.5f;
+        auto menu_rect = [&](int i, ImVec2& mn, ImVec2& mx) {
+            mn = ImVec2(menu_cx - menu_bw * 0.5f, oh * 0.42f + i * menu_bh * 1.3f);
+            mx = ImVec2(menu_cx + menu_bw * 0.5f, mn.y + menu_bh);
+        };
+        auto menu_hit = [&](float x, float y) {
+            for (int i = 0; i < 2; i++) {
+                ImVec2 mn, mx;
+                menu_rect(i, mn, mx);
+                if (x >= mn.x && x <= mx.x && y >= mn.y && y <= mx.y) return i;
+            }
+            return -1;
+        };
 
         bool menu_toggle = false, nav_up = false, nav_down = false, nav_ok = false;
+        int menu_tap = -1;
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             ImGui_ImplSDL2_ProcessEvent(&ev);
@@ -265,7 +280,13 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
                     const float x = ev.tfinger.x * ow, y = ev.tfinger.y * oh;
                     if (ev.type == SDL_FINGERDOWN) {
                         touch_visible = true;
-                        if (paused) break; /* le menu se manipule par ImGui (toucher = souris) */
+                        if (paused) {
+                            /* toucher direct : la souris d'ImGui ne suit pas le doigt
+                               de façon fiable ici (coordonnées logiques du lanceur) */
+                            const int i = menu_hit(x, y);
+                            if (i >= 0) menu_tap = i;
+                            break;
+                        }
                         for (Finger& f : fingers) {
                             if (f.active) continue;
                             f = {ev.tfinger.fingerId, x, y, hit(lay, x, y), true};
@@ -304,6 +325,10 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
             menu_focus = 0;
             for (Finger& f : fingers) f.active = false;
             if (paused) flush(gba);
+        }
+        if (paused && !menu_toggle && menu_tap >= 0) {
+            menu_focus = menu_tap;
+            nav_ok = true;
         }
         if (paused) {
             if (nav_up || nav_down) menu_focus ^= 1;
@@ -453,16 +478,18 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
         if (paused) {
             /* menu pause : Reprendre / Retour au lanceur */
             dl->AddRectFilled(ImVec2(0, 0), ImVec2((float)ow, (float)oh), IM_COL32(0, 0, 0, 150));
-            const float bw = oh * 0.55f, bh = oh * 0.11f, cx = ow * 0.5f;
+            const float bh = menu_bh, cx = menu_cx;
             const char* items[2] = {"Resume", "Quit to launcher"};
             text_at(cx, oh * 0.24f, oh * 0.06f, IM_COL32(255, 255, 255, 255), g.title.c_str());
             text_at(cx, oh * 0.31f, oh * 0.032f, IM_COL32(170, 176, 190, 255), "Save in the game before quitting.");
             for (int i = 0; i < 2; i++) {
-                const ImVec2 mn(cx - bw * 0.5f, oh * 0.42f + i * bh * 1.3f), mx(cx + bw * 0.5f, mn.y + bh);
+                ImVec2 mn, mx;
+                menu_rect(i, mn, mx);
                 dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, i == menu_focus ? 40 : 16), bh * 0.3f);
                 if (i == menu_focus) dl->AddRect(mn, mx, IM_COL32(150, 190, 255, 220), bh * 0.3f, 0, 2.5f);
                 text_at(cx, (mn.y + mx.y) * 0.5f, bh * 0.42f, IM_COL32(240, 242, 248, 255), items[i]);
-                if (ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+                /* souris (PC) ; le toucher est traité plus haut */
+                if (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
                     if (i == 0) paused = false;
                     else running = false;
                 }
