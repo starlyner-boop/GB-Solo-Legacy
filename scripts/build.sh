@@ -65,10 +65,19 @@ step 2 "Recompilateur gbrecomp"
 if ! grep -q "prefixed-symbols" "$GBR/recompiler/src/main.cpp"; then
     echo "   application de patches/gb-recompiled.patch"
     (cd "$GBR" && git apply --whitespace=nowarn "$PATCH")
-    rm -f "$GBR/build/bin/gbrecomp" "$GBR/build/bin/gbrecomp.exe" # recompiler avec le patch
+    rm -rf "$GBR/build" # sources neuves : configuration CMake neuve
 fi
-[[ -f "$GBR/build/build.ninja" ]] || cmake -G Ninja -S "$GBR" -B "$GBR/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-ninja -C "$GBR/build" gbrecomp >/dev/null
+# Un dossier réutilisé peut garder une configuration CMake d'une install
+# précédente (autre chemin, outils supprimés) : on la refait en cas d'échec.
+build_gbrecomp() {
+    [[ -f "$GBR/build/build.ninja" ]] || cmake -G Ninja -S "$GBR" -B "$GBR/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    ninja -C "$GBR/build" gbrecomp >/dev/null
+}
+if ! build_gbrecomp 2>/dev/null; then
+    echo "   ancienne configuration détectée, reconfiguration"
+    rm -rf "$GBR/build"
+    build_gbrecomp
+fi
 echo "   prêt"
 GBRECOMP="$GBR/build/bin/gbrecomp"
 [[ -x "$GBRECOMP.exe" ]] && GBRECOMP="$GBRECOMP.exe"
@@ -195,8 +204,15 @@ done
 step 5 "Compilation du C en programme natif (la partie la plus longue)"
 BUILD="$ROOT/build/cmake"
 GAMES_LIST="$(IFS=';'; echo "${GAMES[*]}")"
-cmake -G Ninja -S "$ROOT/src" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
-    -DSOLO_GEN_DIR="$GEN" -DSOLO_GAMES="$GAMES_LIST" -DGBRT_DIR="$GBR/runtime" >/dev/null
+configure_main() {
+    cmake -G Ninja -S "$ROOT/src" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
+        -DSOLO_GEN_DIR="$GEN" -DSOLO_GAMES="$GAMES_LIST" -DGBRT_DIR="$GBR/runtime" >/dev/null
+}
+if ! configure_main 2>/dev/null; then
+    echo "   ancienne configuration détectée, reconfiguration"
+    rm -rf "$BUILD"
+    configure_main
+fi
 # Une seule ligne de progression ; les erreurs éventuelles restent affichées.
 set +e
 # (installeur : GBSOLO_PROGRESS_LINES=1, une ligne par pourcent)
