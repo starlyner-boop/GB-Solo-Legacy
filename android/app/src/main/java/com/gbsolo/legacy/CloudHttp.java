@@ -85,8 +85,8 @@ public final class CloudHttp {
                 sock.connect(new InetSocketAddress(u.getHost(), port), 10000);
             }
             sock.setSoTimeout(30000);
-            String path = u.getRawPath().isEmpty() ? "/" : u.getRawPath();
-            if (u.getRawQuery() != null) path += "?" + u.getRawQuery();
+            String path = u.getPath().isEmpty() ? "/" : u.getPath();
+            if (u.getQuery() != null) path += "?" + u.getQuery();
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(path).append(" HTTP/1.1").append(crlf);
             req.append("Host: ").append(u.getHost()).append(u.getPort() > 0 ? ":" + u.getPort() : "").append(crlf);

@@ -70,12 +70,12 @@ int TypedConfirm::draw(const NavInput& nav) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const ImVec2 wp = vp->Pos, ws = vp->Size;
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const ImU32 danger = IM_COL32(242, 110, 100, 255);
+    const ImU32 danger = solo::kBad;
     dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(0, 0, 0, 180));
     const float bw = ws.x < 720.0f ? ws.x - 40.0f : 680.0f, bh = 360.0f;
     const ImVec2 mn(wp.x + (ws.x - bw) * 0.5f, wp.y + (ws.y - bh) * 0.5f), mx(mn.x + bw, mn.y + bh);
-    dl->AddRectFilled(mn, mx, IM_COL32(24, 27, 36, 255), 16.0f);
-    dl->AddRect(mn, mx, IM_COL32(230, 100, 90, 200), 16.0f, 0, 2.0f);
+    dl->AddRectFilled(mn, mx, IM_COL32(255, 247, 226, 255), 16.0f);
+    dl->AddRect(mn, mx, IM_COL32(185, 40, 30, 220), 16.0f, 0, 2.0f);
     text_centered(dl, mn.x, bw, mn.y + 26.0f, danger, title_.c_str(), 1.25f);
     /* message sur plusieurs lignes ('\n') */
     float y = mn.y + 72.0f;
@@ -95,7 +95,7 @@ int TypedConfirm::draw(const NavInput& nav) {
     /* champ de saisie */
     const float fw = bw - 120.0f, fh = ImGui::GetFontSize() * 1.4f + 18.0f;
     const ImVec2 fmn(mn.x + 60.0f, y), fmx(fmn.x + fw, y + fh);
-    dl->AddRectFilled(fmn, fmx, IM_COL32(255, 255, 255, 12), 10.0f);
+    dl->AddRectFilled(fmn, fmx, solo::card(12), 10.0f);
     draw_neon(dl, fmn, fmx, match ? ImVec4(0.95f, 0.42f, 0.38f, 1.0f) : ImVec4(0.55f, 0.62f, 0.78f, 1.0f), 10.0f,
               breath(ImGui::GetTime()) * 0.8f);
     const bool blink = fmod(ImGui::GetTime(), 1.0) < 0.55;
@@ -108,7 +108,7 @@ int TypedConfirm::draw(const NavInput& nav) {
     for (int i = 0; i < 2; i++) {
         const ImVec2 bmn(mn.x + 60.0f + i * (gw + 20.0f), y), bmx(bmn.x + gw, y + gh);
         const bool enabled = i == 1 || match;
-        dl->AddRectFilled(bmn, bmx, IM_COL32(255, 255, 255, enabled ? 16 : 5), 10.0f);
+        dl->AddRectFilled(bmn, bmx, solo::card(enabled ? 16 : 5), 10.0f);
         if (i == 0 && match) draw_neon(dl, bmn, bmx, ImVec4(0.95f, 0.42f, 0.38f, 1.0f), 10.0f, breath(ImGui::GetTime()));
         text_centered(dl, bmn.x, gw, bmn.y + 11.0f, enabled ? (i == 0 ? danger : text) : dim, labels[i]);
         if (ImGui::IsMouseHoveringRect(bmn, bmx, false) && ImGui::IsMouseClicked(0)) {

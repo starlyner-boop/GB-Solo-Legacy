@@ -779,36 +779,64 @@ bool supported_renderer(SDL_Renderer* r) {
 
 /* --- API ------------------------------------------------------------------ */
 
+/* Sélection des presets les plus utilisés du pack libretro (le pack complet
+ * reste dans shaders/ pour leurs dépendances). Les presets perso vont dans
+ * shaders/custom/ et s'ajoutent à la liste. */
+struct Curated {
+    const char* rel;
+    const char* label;
+};
+static const Curated kCurated[] = {
+    {"crt/zfast-crt.glslp", "CRT - Light (zfast)"},
+    {"crt/crt-easymode.glslp", "CRT - Easymode"},
+    {"crt/crt-geom.glslp", "CRT - Geom (curved)"},
+    {"crt/crt-lottes.glslp", "CRT - Lottes"},
+    {"crt/crt-guest-dr-venom.glslp", "CRT - Guest (Dr. Venom)"},
+    {"crt/crt-royale.glslp", "CRT - Royale (heavy)"},
+    {"handheld/gameboy.glslp", "Game Boy - DMG green screen"},
+    {"handheld/lcd-grid-v2-gbc-color.glslp", "LCD - Game Boy Color"},
+    {"handheld/lcd-grid-v2-gba-color.glslp", "LCD - Game Boy Advance"},
+    {"handheld/zfast-lcd.glslp", "LCD - Light (zfast)"},
+    {"handheld/lcd3x.glslp", "LCD - 3x grid"},
+    {"interpolation/sharp-bilinear-simple.glslp", "Sharp pixels (bilinear)"},
+    {"xbrz/xbrz-freescale.glslp", "Smooth - xBRZ"},
+    {"scalefx/scalefx.glslp", "Smooth - ScaleFX"},
+};
+
 std::vector<std::string> list_presets() {
     std::vector<std::string> out;
+    for (const Curated& c : kCurated) {
 #if defined(__ANDROID__)
-    std::string idx;
-    if (read_all(root() + "/index.txt", &idx)) {
-        size_t p = 0;
-        while (p < idx.size()) {
-            size_t e = idx.find('\n', p);
-            if (e == std::string::npos) e = idx.size();
-            const std::string l = trim(idx.substr(p, e - p));
-            p = e + 1;
-            if (!l.empty() && l[0] != '#') out.push_back(l);
-        }
-    }
+        SDL_RWops* rw = SDL_RWFromFile((root() + "/" + c.rel).c_str(), "rb");
+        if (!rw) continue;
+        SDL_RWclose(rw);
 #else
+        std::error_code ec;
+        if (!fs::exists(fs::path(root()) / c.rel, ec)) continue;
+#endif
+        out.push_back(c.rel);
+    }
+#if !defined(__ANDROID__)
+    std::vector<std::string> custom;
     std::error_code ec;
     const fs::path r = root();
-    for (fs::recursive_directory_iterator it(r, ec), end; !ec && it != end; it.increment(ec)) {
+    for (fs::recursive_directory_iterator it(r / "custom", ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         if (it->path().extension() != ".glslp") continue;
-        out.push_back(it->path().lexically_relative(r).generic_string());
+        custom.push_back(it->path().lexically_relative(r).generic_string());
     }
+    std::sort(custom.begin(), custom.end());
+    out.insert(out.end(), custom.begin(), custom.end());
 #endif
-    std::sort(out.begin(), out.end());
     return out;
 }
 
 std::string display_name(const std::string& rel) {
     if (rel.empty()) return "None";
+    for (const Curated& c : kCurated)
+        if (rel == c.rel) return c.label;
     std::string s = rel;
+    if (s.compare(0, 7, "custom/") == 0) s = s.substr(7);
     const size_t dot = s.rfind('.');
     if (dot != std::string::npos) s.resize(dot);
     std::string o;

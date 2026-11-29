@@ -83,6 +83,7 @@ bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const 
 #include "gba_player.h"
 #include "cloud.h"
 #include "confirm.h"
+#include "../third_party/stb_image.h"
 #include "shader.h"
 
 #if defined(__ANDROID__)
@@ -553,31 +554,218 @@ static void apply_style(void) {
     s.WindowBorderSize = 0.0f;
     s.ChildBorderSize = 0.0f;
     ImVec4* c = s.Colors;
-    c[ImGuiCol_WindowBg] = ImVec4(0.07f, 0.08f, 0.11f, 1.0f);
-    c[ImGuiCol_ChildBg] = ImVec4(0.11f, 0.12f, 0.16f, 1.0f);
-    c[ImGuiCol_Button] = ImVec4(0.20f, 0.22f, 0.28f, 1.0f);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.27f, 0.30f, 0.38f, 1.0f);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.16f, 0.18f, 0.23f, 1.0f);
-    c[ImGuiCol_NavHighlight] = ImVec4(1.0f, 1.0f, 1.0f, 0.85f);
+    const ImVec4 ink(0.165f, 0.118f, 0.047f, 1.0f), cream(1.0f, 0.98f, 0.925f, 0.85f);
+    c[ImGuiCol_Text] = ink;
+    c[ImGuiCol_TextDisabled] = ImVec4(ink.x, ink.y, ink.z, 0.62f);
+    c[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f); /* fond jaune + motif dessinés dessous */
+    c[ImGuiCol_ChildBg] = cream;
+    c[ImGuiCol_PopupBg] = ImVec4(1.0f, 0.97f, 0.89f, 1.0f);
+    c[ImGuiCol_FrameBg] = cream;
+    c[ImGuiCol_Button] = cream;
+    c[ImGuiCol_ButtonHovered] = ImVec4(1.0f, 1.0f, 1.0f, 0.95f);
+    c[ImGuiCol_ButtonActive] = ImVec4(1.0f, 0.95f, 0.80f, 1.0f);
+    c[ImGuiCol_Separator] = ImVec4(ink.x, ink.y, ink.z, 0.25f);
+    c[ImGuiCol_NavHighlight] = ink;
 }
 
-static void load_fonts(ImGuiIO& io, float* out_title_scale) {
+ImFont* solo::g_font_big = NULL;
+
+/* Fichiers de l'interface (police, motif) : dossier ui/ à côté de l'exe,
+ * ou assets/ui de l'APK. */
+static bool read_ui_file(const char* name, std::string* out) {
+#if defined(__ANDROID__)
+    const std::string path = std::string("ui/") + name;
+#else
+    char* base = SDL_GetBasePath();
+    const std::string path = std::string(base ? base : "") + "ui/" + name;
+    if (base) SDL_free(base);
+#endif
+    SDL_RWops* rw = SDL_RWFromFile(path.c_str(), "rb");
+    if (!rw) return false;
+    out->clear();
+    char buf[16384];
+    size_t n;
+    while ((n = SDL_RWread(rw, buf, 1, sizeof(buf))) > 0) out->append(buf, n);
+    SDL_RWclose(rw);
+    return !out->empty();
+}
+
+/* --- Fond : jaune #FFD33E et motif qui défile en diagonale, en boucle --- */
+namespace backdrop {
+constexpr float kMotifW = 58.0f;           /* largeur du motif (px logiques) */
+constexpr float kDx = 100.0f, kDy = 70.0f;  /* pas de la grille, rangées décalées */
+constexpr float kSpeed = 16.0f;            /* px logiques par seconde */
+const ImU32 kTint = IM_COL32(232, 170, 0, 140);
+
+static std::vector<uint8_t> g_src; /* masque RGBA d'origine */
+static int g_sw = 0, g_sh = 0;
+static bool g_tried = false;
+static SDL_Texture* g_tex = NULL;
+static float g_tex_scale = 0.0f;
+static int g_tw = 0, g_th = 0;
+
+static void destroy() {
+    if (g_tex) SDL_DestroyTexture(g_tex);
+    g_tex = NULL;
+    g_tex_scale = 0.0f;
+}
+
+/* texture du motif à la taille exacte à l'écran (rééchantillonnage 4x4) */
+static void build(SDL_Renderer* renderer, float scale) {
+    destroy();
+    g_tex_scale = scale;
+    if (!g_tried) {
+        g_tried = true;
+        std::string png;
+        int n = 0;
+        if (read_ui_file("motif.png", &png)) {
+            unsigned char* px = stbi_load_from_memory((const unsigned char*)png.data(), (int)png.size(), &g_sw, &g_sh, &n, 4);
+            if (px) {
+                g_src.assign(px, px + (size_t)g_sw * g_sh * 4);
+                stbi_image_free(px);
+            }
+        }
+    }
+    if (g_src.empty()) return;
+    g_tw = (int)(kMotifW * scale + 0.5f);
+    g_th = (int)((float)g_tw * g_sh / g_sw + 0.5f);
+    if (g_tw < 1 || g_th < 1) return;
+    std::vector<uint8_t> dst((size_t)g_tw * g_th * 4);
+    const float sx = (float)g_sw / g_tw, sy = (float)g_sh / g_th;
+    auto alpha_at = [&](float x, float y) {
+        x = x < 0 ? 0 : (x > g_sw - 1 ? g_sw - 1 : x);
+        y = y < 0 ? 0 : (y > g_sh - 1 ? g_sh - 1 : y);
+        const int x0 = (int)x, y0 = (int)y;
+        const int x1 = x0 + 1 < g_sw ? x0 + 1 : x0, y1 = y0 + 1 < g_sh ? y0 + 1 : y0;
+        const float fx = x - x0, fy = y - y0;
+        auto a = [&](int xx, int yy) { return (float)g_src[((size_t)yy * g_sw + xx) * 4 + 3]; };
+        return (a(x0, y0) * (1 - fx) + a(x1, y0) * fx) * (1 - fy) + (a(x0, y1) * (1 - fx) + a(x1, y1) * fx) * fy;
+    };
+    for (int y = 0; y < g_th; y++)
+        for (int x = 0; x < g_tw; x++) {
+            float acc = 0.0f;
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) acc += alpha_at((x + (i + 0.5f) / 4) * sx - 0.5f, (y + (j + 0.5f) / 4) * sy - 0.5f);
+            uint8_t* d = &dst[((size_t)y * g_tw + x) * 4];
+            d[0] = d[1] = d[2] = 255;
+            d[3] = (uint8_t)(acc / 16.0f + 0.5f);
+        }
+    g_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, g_tw, g_th);
+    if (!g_tex) return;
+    SDL_UpdateTexture(g_tex, NULL, dst.data(), g_tw * 4);
+    SDL_SetTextureBlendMode(g_tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(g_tex, SDL_ScaleModeLinear);
+}
+
+static void draw(SDL_Renderer* renderer, float scale, ImVec2 size, double t) {
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    dl->AddRectFilled(ImVec2(0, 0), size, IM_COL32(255, 211, 62, 255));
+    if (fabsf(scale - g_tex_scale) > 0.01f) build(renderer, scale);
+    if (!g_tex) return;
+    const float w = (float)g_tw / scale, h = (float)g_th / scale;
+    /* période : kDx en x, deux rangées en y -> boucle parfaite */
+    const float px = kDx, py = 2.0f * kDy;
+    const float ox = fmodf((float)fmod(t * kSpeed, (double)px), px);
+    const float oy = fmodf((float)fmod(t * kSpeed, (double)py), py);
+    const int rows = (int)(size.y / kDy) + 4, cols = (int)(size.x / kDx) + 4;
+    for (int r = 0; r < rows; r++) {
+        const float y = r * kDy + oy - py;
+        const float shift = (r & 1) ? kDx * 0.5f : 0.0f;
+        for (int c = 0; c < cols; c++) {
+            float x = c * kDx + shift + ox - px;
+            /* calé sur les pixels réels : motif net */
+            const float sx = roundf(x * scale) / scale, sy = roundf(y * scale) / scale;
+            dl->AddImage((ImTextureID)g_tex, ImVec2(sx, sy), ImVec2(sx + w, sy + h), ImVec2(0, 0), ImVec2(1, 1), kTint);
+            /* entre deux motifs : un point huit fois plus petit, couleur du motif */
+            dl->AddCircleFilled(ImVec2(x + w * 0.5f + kDx * 0.5f, y + h * 0.5f), kMotifW * 0.0625f, kTint, 16);
+        }
+    }
+}
+}  // namespace backdrop
+
+/* Polices rastérisées à `scale` x leur taille logique (pixels réels de l'écran),
+ * affichées à leur taille logique (ImFont::Scale) : texte net à toute échelle. */
+static void load_fonts(ImGuiIO& io, float scale, float* out_title_scale) {
     *out_title_scale = 1.6f;
+    solo::g_font_big = NULL;
     static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x2027, 0x2190, 0x21FF, 0x2640, 0x2642, 0};
-    const char* candidates[] = {
+    const char* regular[] = {
         "C:\\Windows\\Fonts\\segoeui.ttf",
         "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/system/fonts/Roboto-Regular.ttf",
     };
-    for (const char* path : candidates) {
+    const char* bold[] = {
+        "C:\\Windows\\Fonts\\segoeuisb.ttf",
+        "/system/fonts/Roboto-Medium.ttf",
+        "/system/fonts/GoogleSans-Medium.ttf",
+    };
+    auto exists = [](const char* p) {
         std::error_code ec;
-        if (fs::exists(path, ec)) {
-            if (io.Fonts->AddFontFromFileTTF(path, 20.0f, NULL, ranges)) return;
+        return fs::exists(p, ec);
+    };
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 2;
+    /* police du lanceur : Montserrat ExtraBold (SIL OFL), livrée dans ui/ */
+    {
+        std::string data;
+        if (read_ui_file("Montserrat-ExtraBold.ttf", &data)) {
+            ImFont* fonts[2] = {NULL, NULL};
+            const float px[2] = {solo::kFontPx, solo::kFontBigPx};
+            for (int i = 0; i < 2; i++) {
+                void* mem = ImGui::MemAlloc(data.size()); /* libéré par l'atlas */
+                memcpy(mem, data.data(), data.size());
+                fonts[i] = io.Fonts->AddFontFromMemoryTTF(mem, (int)data.size(), px[i] * scale, &cfg, ranges);
+                if (fonts[i]) fonts[i]->Scale = 1.0f / scale;
+            }
+            if (fonts[0] && fonts[1]) {
+                solo::g_font_big = fonts[1];
+                return;
+            }
+            io.Fonts->Clear();
         }
     }
-    io.Fonts->AddFontDefault();
-    *out_title_scale = 2.0f;
+    ImFont* body = NULL;
+    const char* body_path = NULL;
+    for (const char* path : regular) {
+        if (exists(path) && (body = io.Fonts->AddFontFromFileTTF(path, solo::kFontPx * scale, &cfg, ranges))) {
+            body_path = path;
+            break;
+        }
+    }
+    if (!body) {
+        io.Fonts->AddFontDefault();
+        *out_title_scale = 2.0f;
+        return;
+    }
+    body->Scale = 1.0f / scale;
+    const char* big_path = body_path;
+    for (const char* path : bold) {
+        if (exists(path)) {
+            big_path = path;
+            break;
+        }
+    }
+    solo::g_font_big = io.Fonts->AddFontFromFileTTF(big_path, solo::kFontBigPx * scale, &cfg, ranges);
+    if (solo::g_font_big) solo::g_font_big->Scale = 1.0f / scale;
+}
+
+/* Échelle de l'interface : pixels réels par pixel logique. */
+static float ui_scale(SDL_Window* window, SDL_Renderer* renderer) {
+#if defined(__ANDROID__)
+    (void)window;
+    int pw = 0, ph = 0;
+    SDL_GetRendererOutputSize(renderer, &pw, &ph);
+    return ph > 0 ? ph / 820.0f : 1.0f;
+#else
+    (void)renderer;
+    float ddpi = 0.0f;
+    const int idx = window ? SDL_GetWindowDisplayIndex(window) : 0;
+    if (SDL_GetDisplayDPI(idx < 0 ? 0 : idx, &ddpi, NULL, NULL) != 0 || ddpi <= 0.0f) return 1.0f;
+    const float s = ddpi / 96.0f;
+    return s < 1.0f ? 1.0f : s;
+#endif
 }
 
 /* ------------------------------------------------------------------------ */
@@ -656,7 +844,6 @@ static void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 c, float r, ImVec4 a
     const float w = r * 1.35f, h = r * 1.65f;
     const ImVec2 tl(c.x - w * 0.5f, c.y - h * 0.5f), br(c.x + w * 0.5f, c.y + h * 0.5f);
     dl->AddRectFilled(tl, br, IM_COL32(70, 74, 86, (int)(255 * alpha)), 6.0f, ImDrawFlags_RoundCornersBottom);
-    dl->AddRectFilled(ImVec2(br.x - w * 0.18f, tl.y), ImVec2(br.x, tl.y + h * 0.10f), IM_COL32(13, 15, 20, 255));
     dl->AddRectFilled(ImVec2(tl.x + w * 0.14f, tl.y + h * 0.18f), ImVec2(br.x - w * 0.14f, tl.y + h * 0.62f), col, 4.0f);
     for (int k = 0; k < 4; k++) {
         const float y = tl.y + h * (0.70f + 0.06f * k);
@@ -786,7 +973,19 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         out.kind = LauncherResult::UNAVAILABLE;
         return out;
     }
-    SDL_Window* window = SDL_CreateWindow("GB Solo Legacy", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1180, 900,
+    /* fenêtre à la taille logique 1180 x 900, en pixels réels (écran à 125 %...) */
+    int win_w = 1180, win_h = 900;
+    {
+        const float s0 = ui_scale(NULL, NULL);
+        win_w = (int)(win_w * s0);
+        win_h = (int)(win_h * s0);
+        SDL_Rect ub;
+        if (SDL_GetDisplayUsableBounds(0, &ub) == 0) {
+            if (win_w > ub.w * 9 / 10) win_w = ub.w * 9 / 10;
+            if (win_h > ub.h * 9 / 10) win_h = ub.h * 9 / 10;
+        }
+    }
+    SDL_Window* window = SDL_CreateWindow("GB Solo Legacy", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
                                           SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!window) {
         SDL_Quit();
@@ -807,7 +1006,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = NULL; /* navigation gérée par nous (clavier + manette) */
     float title_scale = 1.6f;
-    load_fonts(io, &title_scale);
+    float font_scale = ui_scale(window, renderer);
+    load_fonts(io, font_scale, &title_scale);
     apply_style();
     ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer2_Init(renderer);
@@ -1004,19 +1204,26 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             }
         }
 
-#if defined(__ANDROID__)
-        /* Téléphone : l'interface est conçue en pixels pour un écran de PC ; on la
-         * dessine sur une surface logique de 820 px de haut, agrandie à l'écran
-         * (SDL convertit aussi les touchers dans ces coordonnées). */
+        /* L'interface est conçue en pixels logiques (écran de PC à 100 %). On la
+         * dessine sur une surface logique agrandie par SDL à la résolution réelle
+         * (téléphone : 820 px logiques de haut ; PC : échelle d'affichage de
+         * Windows). Formes et texte sont tracés en pixels réels : rendu net.
+         * SDL convertit aussi souris et touchers dans ces coordonnées. */
+        const float scale = ui_scale(window, renderer);
         {
             int pw = 0, ph = 0;
             SDL_GetRendererOutputSize(renderer, &pw, &ph);
-            if (ph > 0) SDL_RenderSetLogicalSize(renderer, pw * 820 / ph, 820);
+            if (pw > 0 && ph > 0)
+                SDL_RenderSetLogicalSize(renderer, (int)(pw / scale + 0.5f), (int)(ph / scale + 0.5f));
         }
-#endif
+        if (fabsf(scale - font_scale) > 0.01f) { /* autre écran, rotation... */
+            font_scale = scale;
+            ImGui_ImplSDLRenderer2_DestroyFontsTexture();
+            io.Fonts->Clear();
+            load_fonts(io, font_scale, &title_scale);
+        }
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
-#if defined(__ANDROID__)
         {
             int lw = 0, lh = 0;
             SDL_RenderGetLogicalSize(renderer, &lw, &lh);
@@ -1024,9 +1231,19 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 io.DisplaySize = ImVec2((float)lw, (float)lh);
                 io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
             }
-        }
+#if !defined(__ANDROID__)
+            /* le backend lit aussi la position globale de la souris (pixels réels) */
+            if (SDL_GetMouseFocus() == window) {
+                int mx = 0, my = 0;
+                SDL_GetMouseState(&mx, &my);
+                float lx = 0.0f, ly = 0.0f;
+                SDL_RenderWindowToLogical(renderer, mx, my, &lx, &ly);
+                io.AddMousePosEvent(lx, ly);
+            }
 #endif
+        }
         ImGui::NewFrame();
+        backdrop::draw(renderer, scale, io.DisplaySize, ImGui::GetTime());
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->Pos);
         ImGui::SetNextWindowSize(vp->Size);
@@ -1116,7 +1333,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
 
             /* titre */
-            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.5f, ImVec2(wp.x + margin, wp.y + 30.0f), text,
+            dl->AddText(solo::font_for(ImGui::GetFontSize() * 1.5f), ImGui::GetFontSize() * 1.5f, ImVec2(wp.x + margin, wp.y + 30.0f), text,
                         "GB SOLO LEGACY");
 
             /* grille */
@@ -1151,7 +1368,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                         g_focus_col = c;
                         if (!launch) activate = true;
                     }
-                    dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, focus ? 14 : 5), 16.0f);
+                    dl->AddRectFilled(mn, mx, solo::card(focus ? 14 : 5), 16.0f);
                     if (focus) solo::draw_neon(dl, mn, mx, t.accent, 16.0f, k);
                     const IconKind ik = t.kind == Tile::EXCHANGE ? ICON_EXCHANGE : t.kind == Tile::OPTIONS ? ICON_OPTIONS
                                                                                                           : ICON_CARTRIDGE;
@@ -1167,7 +1384,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     const CardStatus* st = t.kind == Tile::GB ? &status[t.index] : t.kind == Tile::GBA ? &gba_status[t.index] : nullptr;
                     if ((st && st->badge_ready) || (t.kind == Tile::EXCHANGE && waiting > 0)) {
                         dl->AddCircleFilled(ImVec2(mx.x - 14.0f, mn.y + 14.0f), 6.0f,
-                                            st && st->badge_ready ? IM_COL32(240, 190, 60, 255) : IM_COL32(140, 210, 160, 255));
+                                            st && st->badge_ready ? solo::kWarn : solo::kGood);
                     }
                 }
                 y += th + row_gap;
@@ -1176,9 +1393,9 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             /* panneau de détail de la tuile sélectionnée */
             const Tile& sel = grid[g_focus_row][g_focus_col];
             const float py = wp.y + ws.y - 118.0f;
-            dl->AddLine(ImVec2(wp.x + margin, py - 14.0f), ImVec2(wp.x + ws.x - margin, py - 14.0f), IM_COL32(255, 255, 255, 18));
-            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.25f, ImVec2(wp.x + margin, py),
-                        ImGui::GetColorU32(sel.accent), sel.full.c_str());
+            dl->AddLine(ImVec2(wp.x + margin, py - 14.0f), ImVec2(wp.x + ws.x - margin, py - 14.0f), IM_COL32(42, 30, 12, 60));
+            dl->AddText(solo::font_for(ImGui::GetFontSize() * 1.25f), ImGui::GetFontSize() * 1.25f, ImVec2(wp.x + margin, py),
+                        solo::ink(sel.accent), sel.full.c_str());
             std::string l1 = sel.subtitle, l2;
             const CardStatus* st = sel.kind == Tile::GB ? &status[sel.index] : sel.kind == Tile::GBA ? &gba_status[sel.index] : nullptr;
             if (st) {
@@ -1192,7 +1409,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             dl->AddText(ImVec2(wp.x + margin, py + 32.0f), dim, l1.c_str());
             if (!l2.empty()) {
                 dl->AddText(ImVec2(wp.x + margin, py + 56.0f),
-                            st && st->badge_ready ? IM_COL32(240, 190, 60, 255) : IM_COL32(140, 210, 160, 255), l2.c_str());
+                            st && st->badge_ready ? solo::kWarn : solo::kGood, l2.c_str());
             }
             {   /* état de la sauvegarde en ligne, sous le titre */
                 const char* cl = nullptr;
@@ -1202,7 +1419,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 else if ((cst.state == solo::cloud::State::Idle || cst.state == solo::cloud::State::NotConfigured) &&
                          !cst.message.empty()) {
                     cl = cst.message.c_str();
-                    cc = cst.last_ok ? IM_COL32(140, 210, 160, 255) : IM_COL32(242, 140, 120, 255);
+                    cc = cst.last_ok ? solo::kGood : solo::kBad;
                 }
                 if (cl) dl->AddText(ImVec2(wp.x + margin, wp.y + 66.0f), cc, cl);
             }
@@ -1214,11 +1431,11 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             if (g_panel_open && (sel.kind == Tile::GB || sel.kind == Tile::GBA)) {
                 const float pw = 360.0f;
                 const ImVec2 pmn(wp.x + ws.x - margin - pw, wp.y + 92.0f), pmx(wp.x + ws.x - margin, py - 34.0f);
-                dl->AddRectFilled(pmn, pmx, IM_COL32(255, 255, 255, 8), 16.0f);
+                dl->AddRectFilled(pmn, pmx, solo::card(8), 16.0f);
                 dl->AddRect(pmn, pmx, ImGui::GetColorU32(solo::with_alpha(sel.accent, 0.45f)), 16.0f, 0, 1.5f);
                 float ly = pmn.y + 24.0f;
                 const float lx = pmn.x + 28.0f, rx = pmx.x - 28.0f;
-                dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.4f, ImVec2(lx, ly), ImGui::GetColorU32(sel.accent),
+                dl->AddText(solo::font_for(ImGui::GetFontSize() * 1.4f), ImGui::GetFontSize() * 1.4f, ImVec2(lx, ly), solo::ink(sel.accent),
                             sel.name.c_str());
                 ly += ImGui::GetFontSize() * 1.4f + 6.0f;
                 dl->AddText(ImVec2(lx, ly), dim, sel.subtitle);
@@ -1230,10 +1447,10 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     dl->AddText(ImVec2(rx - vs.x, ly), text, value.c_str());
                     ly += ImGui::GetFontSize() + 8.0f;
                     if (frac >= 0.0f) { /* barre de progression */
-                        dl->AddRectFilled(ImVec2(lx, ly), ImVec2(rx, ly + 5.0f), IM_COL32(255, 255, 255, 16), 3.0f);
+                        dl->AddRectFilled(ImVec2(lx, ly), ImVec2(rx, ly + 5.0f), solo::card(16), 3.0f);
                         if (frac > 0.0f)
                             dl->AddRectFilled(ImVec2(lx, ly), ImVec2(lx + (rx - lx) * (frac > 1.0f ? 1.0f : frac), ly + 5.0f),
-                                              ImGui::GetColorU32(sel.accent), 3.0f);
+                                              solo::ink(sel.accent), 3.0f);
                         ly += 5.0f;
                     }
                     ly += 22.0f;
@@ -1255,17 +1472,17 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 const char* label = gs.has_save ? "Continue" : "New game";
                 const ImVec2 ts = ImGui::CalcTextSize(label);
                 const ImVec2 bmn(lx, pmx.y - 28.0f - ts.y - 22.0f), bmx(rx, pmx.y - 28.0f);
-                dl->AddRectFilled(bmn, bmx, IM_COL32(255, 255, 255, 14), 12.0f);
+                dl->AddRectFilled(bmn, bmx, solo::card(14), 12.0f);
                 if (panel_focus == 0) solo::draw_neon(dl, bmn, bmx, sel.accent, 12.0f, k);
                 solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 11.0f, text, label);
                 if (!modal && ImGui::IsMouseHoveringRect(bmn, bmx) && ImGui::IsMouseClicked(0)) launch = true;
                 /* bouton Supprimer la sauvegarde, au-dessus */
                 if (g_panel_deletable) {
                     const ImVec2 dmn(lx, bmn.y - 14.0f - ts.y - 16.0f), dmx(rx, bmn.y - 14.0f);
-                    dl->AddRectFilled(dmn, dmx, IM_COL32(255, 255, 255, panel_focus == 1 ? 14 : 6), 10.0f);
+                    dl->AddRectFilled(dmn, dmx, solo::card(panel_focus == 1 ? 14 : 6), 10.0f);
                     if (panel_focus == 1) solo::draw_neon(dl, dmn, dmx, ImVec4(0.95f, 0.42f, 0.38f, 1.0f), 10.0f, k);
                     solo::text_centered(dl, dmn.x, dmx.x - dmn.x, dmn.y + 8.0f,
-                                        panel_focus == 1 ? IM_COL32(242, 120, 110, 255) : dim, "Delete save");
+                                        panel_focus == 1 ? solo::kBad : dim, "Delete save");
                     if (!modal && ImGui::IsMouseHoveringRect(dmn, dmx) && ImGui::IsMouseClicked(0)) ask_delete = true;
                 }
                 const char* back = g_panel_deletable ? "A  select     Up/Down  choose     B  back" : "A  play     B  back";
@@ -1294,8 +1511,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(0, 0, 0, 170));
                 const float bw = 640.0f, bh = 300.0f;
                 const ImVec2 mn(wp.x + (ws.x - bw) * 0.5f, wp.y + (ws.y - bh) * 0.5f), mx(mn.x + bw, mn.y + bh);
-                dl->AddRectFilled(mn, mx, IM_COL32(24, 27, 36, 255), 16.0f);
-                dl->AddRect(mn, mx, IM_COL32(110, 150, 230, 200), 16.0f, 0, 2.0f);
+                dl->AddRectFilled(mn, mx, IM_COL32(255, 247, 226, 255), 16.0f);
+                dl->AddRect(mn, mx, IM_COL32(42, 30, 12, 200), 16.0f, 0, 2.0f);
                 std::string title = c.file + " changed on both devices";
                 solo::text_centered(dl, mn.x, bw, mn.y + 28.0f, text, title.c_str(), 1.2f);
                 solo::text_centered(dl, mn.x, bw, mn.y + 70.0f, dim, "Which save do you want to keep? The other one is replaced.");
@@ -1304,7 +1521,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 for (int i = 0; i < 2; i++) {
                     const ImVec2 bmn(mn.x + 40.0f + i * (bw - 80.0f) * 0.5f + (i ? 10.0f : 0.0f), mn.y + 130.0f);
                     const ImVec2 bmx(bmn.x + (bw - 80.0f) * 0.5f - 10.0f, bmn.y + 110.0f);
-                    dl->AddRectFilled(bmn, bmx, IM_COL32(255, 255, 255, i == conflict_focus ? 22 : 8), 12.0f);
+                    dl->AddRectFilled(bmn, bmx, solo::card(i == conflict_focus ? 22 : 8), 12.0f);
                     if (i == conflict_focus) solo::draw_neon(dl, bmn, bmx, ImVec4(0.43f, 0.59f, 0.90f, 1.0f), 12.0f, k);
                     solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 26.0f, text, labels[i], 1.15f);
                     solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 64.0f, dim, dates[i].c_str());
@@ -1355,7 +1572,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         ImGui::End();
 
         ImGui::Render();
-        SDL_SetRenderDrawColor(renderer, 13, 15, 20, 255);
+        SDL_SetRenderDrawColor(renderer, 255, 211, 62, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData());
 
@@ -1376,6 +1593,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
     }
 
     if (pad) SDL_GameControllerClose(pad);
+    backdrop::destroy();
     ImGui_ImplSDLRenderer2_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
@@ -1417,6 +1635,10 @@ static bool play_trade_animation(int index, const solo::TradeAnimRequest& req, c
 }
 
 int main(int argc, char* argv[]) {
+#if defined(_WIN32)
+    /* Écran à 125 % / 150 % : sans ça Windows étire la fenêtre comme une image (flou). */
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+#endif
     int selected = -1;
     bool user_save_dir = false;
     bool open_exchange = false;

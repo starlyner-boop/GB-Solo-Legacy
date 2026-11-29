@@ -395,9 +395,9 @@ void OptionsScreen::draw_webdav(const NavInput& nav, float title_scale) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wpos = ImGui::GetWindowPos(), wsize = ImGui::GetWindowSize();
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    ImGui::SetWindowFontScale(title_scale);
+    title_begin(title_scale);
     ImGui::TextUnformatted("Cloud saves (WebDAV)");
-    ImGui::SetWindowFontScale(1.0f);
+    title_end();
     ImGui::TextDisabled("Nextcloud, ownCloud, Synology/QNAP NAS, Koofr, Yandex Disk...  \xC2\xB7  Ctrl+V: paste  \xC2\xB7  "
                         "Up/Down: field  \xC2\xB7  Esc/B: cancel");
     const float x0 = wpos.x + ImGui::GetStyle().WindowPadding.x;
@@ -411,7 +411,7 @@ void OptionsScreen::draw_webdav(const NavInput& nav, float title_scale) {
         dl->AddText(ImVec2(x0 + 4.0f, y), dim, labels[i]);
         y += ImGui::GetFontSize() + 8.0f;
         const ImVec2 mn(x0, y), mx(x0 + width, y + fh);
-        dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, form_row_ == i ? 14 : 7), 10.0f);
+        dl->AddRectFilled(mn, mx, solo::card(form_row_ == i ? 14 : 7), 10.0f);
         if (form_row_ == i) draw_neon(dl, mn, mx, ImVec4(0.55f, 0.62f, 0.78f, 1.0f), 10.0f, breath(ImGui::GetTime()) * 0.8f);
         std::string v = i == 0 ? form_cfg_.url : i == 1 ? form_cfg_.user : std::string(form_cfg_.password.size(), '*');
         if (form_row_ == i && blink && !waiting) v += "_";
@@ -433,7 +433,7 @@ void OptionsScreen::draw_webdav(const NavInput& nav, float title_scale) {
     for (int i = 0; i < 2; i++) {
         const ImVec2 mn(x0 + i * (bw + 20.0f), y), mx(mn.x + bw, y + fh);
         const bool focus = form_row_ == 3 + i;
-        dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, focus ? 16 : 7), 10.0f);
+        dl->AddRectFilled(mn, mx, solo::card(focus ? 16 : 7), 10.0f);
         if (focus) draw_neon(dl, mn, mx, ImVec4(0.30f, 0.62f, 0.96f, 1.0f), 10.0f, breath(ImGui::GetTime()));
         text_centered(dl, mn.x, bw, mn.y + 11.0f, text, bl[i]);
         if (!waiting && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
@@ -446,7 +446,7 @@ void OptionsScreen::draw_webdav(const NavInput& nav, float title_scale) {
     }
     y += fh + 22.0f;
     if (!cs.message.empty() && (form_wait_ || waiting || !cs.last_ok))
-        dl->AddText(ImVec2(x0 + 4.0f, y), cs.last_ok ? IM_COL32(140, 210, 160, 255) : IM_COL32(242, 140, 120, 255),
+        dl->AddText(ImVec2(x0 + 4.0f, y), cs.last_ok ? solo::kGood : solo::kBad,
                     cs.message.c_str());
     y += 40.0f;
     dl->AddText(ImVec2(x0 + 4.0f, y), dim,
@@ -526,9 +526,9 @@ void OptionsScreen::draw_picker(Settings& s, const NavInput& nav, float title_sc
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wpos = ImGui::GetWindowPos(), wsize = ImGui::GetWindowSize();
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    ImGui::SetWindowFontScale(title_scale);
+    title_begin(title_scale);
     ImGui::TextUnformatted("Shader");
-    ImGui::SetWindowFontScale(1.0f);
+    title_end();
     ImGui::TextDisabled("%d RetroArch presets  \xC2\xB7  Up/Down: move  \xC2\xB7  Left/Right: page  \xC2\xB7  Enter/A: choose  \xC2\xB7  Esc/B: back",
                         n - 1);
     const float row_h = ImGui::GetTextLineHeight() + 12.0f;
@@ -552,13 +552,13 @@ void OptionsScreen::draw_picker(Settings& s, const NavInput& nav, float title_sc
             choose = true;
         }
         if (i == pick_) {
-            dl->AddRectFilled(rmin, rmax, IM_COL32(255, 255, 255, 10), 8.0f);
+            dl->AddRectFilled(rmin, rmax, solo::card(10), 8.0f);
             draw_neon(dl, rmin, rmax, ImVec4(0.55f, 0.62f, 0.78f, 1.0f), 8.0f, breath(ImGui::GetTime()) * 0.8f);
         }
         const bool current = rel == s.shader;
         std::string label = shader::display_name(rel);
         if (current) label += "   (current)";
-        dl->AddText(ImVec2(x0 + 24.0f, y + 6.0f), current ? IM_COL32(140, 210, 160, 255) : (i == pick_ ? text : dim),
+        dl->AddText(ImVec2(x0 + 24.0f, y + 6.0f), current ? solo::kGood : (i == pick_ ? text : dim),
                     label.c_str());
     }
     dl->PopClipRect();
@@ -642,9 +642,9 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
     const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImVec4 accent(0.55f, 0.62f, 0.78f, 1.0f);
 
-    ImGui::SetWindowFontScale(title_scale);
+    title_begin(title_scale);
     ImGui::TextUnformatted("Options");
-    ImGui::SetWindowFontScale(1.0f);
+    title_end();
     ImGui::TextDisabled(capture_ >= 0 ? "Press a key or a controller button... (Esc to cancel)"
                                       : "Up/Down: move  ·  Left/Right: change  ·  Enter/A: rebind  ·  Esc/B: back");
 
@@ -677,7 +677,7 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             tap_x = ImGui::GetIO().MousePos.x;
         }
         if (r == row_) {
-            dl->AddRectFilled(rmin, rmax, IM_COL32(255, 255, 255, 10), 8.0f);
+            dl->AddRectFilled(rmin, rmax, solo::card(10), 8.0f);
             draw_neon(dl, rmin, rmax, accent, 8.0f, breath(ImGui::GetTime()) * 0.8f);
         }
         const float ty = y + 7.0f;
@@ -727,7 +727,7 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
         } else {
             label = "Back";
         }
-        dl->AddText(ImVec2(col_label, ty), r == row_ ? text : IM_COL32(200, 204, 214, 255), label.c_str());
+        dl->AddText(ImVec2(col_label, ty), r == row_ ? text : IM_COL32(70, 52, 20, 255), label.c_str());
         if (!v1.empty()) dl->AddText(ImVec2(col_key, ty), text, v1.c_str());
         if (!v2.empty()) dl->AddText(ImVec2(col_pad, ty), text, v2.c_str());
     }

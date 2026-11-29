@@ -279,6 +279,7 @@ if [[ -d "$OLD_SAVES" ]] && ! ls "$DIST/saves"/*.sav >/dev/null 2>&1; then
     echo "   sauvegardes copiées depuis dist/PokemonSolo/saves"
 fi
 cp "$BUILD/GBSoloLegacy.exe" "$DIST/" 2>/dev/null || cp "$BUILD/GBSoloLegacy" "$DIST/"
+mkdir -p "$DIST/ui" && cp "$ROOT/assets/launcher/"* "$DIST/ui/"   # police Montserrat (OFL) et motif du fond
 if [[ -n "${CMAKE_PREFIX_PATH:-}" && -f "$CMAKE_PREFIX_PATH/bin/SDL2.dll" ]]; then
     cp "$CMAKE_PREFIX_PATH/bin/SDL2.dll" "$DIST/"
 fi

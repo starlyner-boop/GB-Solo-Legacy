@@ -53,16 +53,23 @@ CMD
         cp "$GBA_SRC/$id.gba" "$ASSETS/$id.gba"
     done
 fi
-# --- Shaders RetroArch : dans les assets, avec la liste des presets ---------------
+# --- Interface : police Montserrat (OFL) et motif du fond -------------------------
+rm -rf "$ROOT/android/app/src/main/assets/ui"
+mkdir -p "$ROOT/android/app/src/main/assets/ui"
+cp "$ROOT/assets/launcher/"* "$ROOT/android/app/src/main/assets/ui/"
+# --- Shaders RetroArch : seulement les presets de la liste du lanceur ------------
+# (kCurated dans src/launcher/shader.cpp) et les fichiers dont ils dépendent.
 SH_SRC="$ROOT/dist/GBSoloLegacy/shaders"
 SH_DST="$ROOT/android/app/src/main/assets/shaders"
 rm -rf "$SH_DST"
 if [[ -d "$SH_SRC" ]]; then
     echo "Shaders RetroArch"
     mkdir -p "$SH_DST"
-    (cd "$SH_SRC" && find . -type f \( -name '*.glslp' -o -name '*.glsl' -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.bmp' -o -iname '*.tga' \) \
-        -exec cp --parents {} "$SH_DST/" \;)
-    (cd "$SH_DST" && find . -name '*.glslp' | sed 's|^\./||' | sort > index.txt)
+    mapfile -t presets < <(grep -o '{"[a-z0-9_-]*/[a-z0-9_-]*\.glslp"' "$ROOT/src/launcher/shader.cpp" | tr -d '{"')
+    bash "$ROOT/scripts/shader_deps.sh" "$SH_SRC" "${presets[@]}" | while IFS= read -r f; do
+        (cd "$SH_SRC" && cp --parents "$f" "$SH_DST/")
+    done
+    echo "   ${#presets[@]} presets, $(find "$SH_DST" -type f | wc -l) fichiers"
 fi
 gradle -p "$ROOT/android" --no-daemon :app:assembleRelease
 mkdir -p "$ROOT/dist"

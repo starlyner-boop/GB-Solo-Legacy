@@ -205,9 +205,9 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
 
     /* --- dessin --- */
     const float k = breath(ImGui::GetTime());
-    ImGui::SetWindowFontScale(title_scale);
+    title_begin(title_scale);
     ImGui::TextUnformatted("Exchange Room");
-    ImGui::SetWindowFontScale(1.0f);
+    title_end();
     ImGui::TextDisabled("Leave a Pok\xC3\xA9mon with a trade receptionist, then pick two of them here.");
     ImGui::Spacing();
     ImGui::Spacing();
@@ -231,8 +231,8 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
         const int col = g - (row == 2 ? GAME_RUBY : row == 1 ? GAME_GOLD : 0);
         const ImVec2 min(origin.x + col * (card_w + spacing), origin.y + row * (card_h + spacing_y));
         const ImVec2 max(min.x + card_w, min.y + card_h);
-        dl->AddRectFilled(min, max, IM_COL32(255, 255, 255, selected ? 16 : 7), 12.0f);
-        if (selected) dl->AddRect(min, max, ImGui::GetColorU32(gi.accent), 12.0f, 0, 2.5f);
+        dl->AddRectFilled(min, max, solo::card(selected ? 16 : 7), 12.0f);
+        if (selected) dl->AddRect(min, max, solo::ink(gi.accent), 12.0f, 0, 2.5f);
         if (focus_ == g) draw_neon(dl, min, max, gi.accent, 12.0f, k);
         if (ImGui::IsMouseHoveringRect(min, max) && ImGui::IsMouseClicked(0)) { /* tap / clic */
             focus_ = g;
@@ -244,7 +244,7 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
             text_centered(dl, min.x, card_w, y, col, t.c_str(), scale);
             y += ImGui::GetFontSize() * scale + 8.0f;
         };
-        line(game_display_name(g), ImGui::GetColorU32(gi.accent), 1.1f);
+        line(game_display_name(g), solo::ink(gi.accent), 1.1f);
         y += 6.0f;
         if (!gi.available) {
             line("Not installed", dim_col, 1.0f);
@@ -253,12 +253,12 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
             line("Lv. " + std::to_string(r.mon.level()) + "  \xC2\xB7  " + (game_gen(g) == 3 ? decode3(r.trainer, 8) : decode(r.trainer, NAME_LENGTH)), dim_col, 1.0f);
             y = max.y - 34.0f;
             line(selected ? "Selected" : "Ready to trade",
-                 selected ? ImGui::GetColorU32(gi.accent) : IM_COL32(140, 210, 160, 255), 1.0f);
+                 selected ? solo::ink(gi.accent) : solo::kGood, 1.0f);
         } else if (r.state == REC_TRADED) {
             line(mon_title(gi, g, r.recv), text_col, 1.2f);
             line(std::string("from ") + (r.recv_from >= 0 ? game_display_name(r.recv_from) : "?"), dim_col, 1.0f);
             y = max.y - 34.0f;
-            line("Collect it in game", IM_COL32(240, 200, 90, 255), 1.0f);
+            line("Collect it in game", solo::kWarn, 1.0f);
         } else {
             y = min.y + card_h * 0.45f;
             line("Empty", dim_col, 1.0f);
@@ -271,14 +271,14 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
     ImU32 info_col = dim_col;
     if (!block.empty()) {
         info = block;
-        info_col = IM_COL32(242, 115, 115, 255);
+        info_col = solo::kBad;
     } else if (a >= 0 && b >= 0) {
         info = mon_title(games[a], a, g_store.rec[a].mon) + "   \xE2\x86\x94   " + mon_title(games[b], b, g_store.rec[b].mon);
         info_col = text_col;
         if (confirming_) info += "      This trade is final.";
     } else if (!message_.empty()) {
         info = message_;
-        info_col = message_ok_ ? IM_COL32(140, 216, 158, 255) : IM_COL32(242, 115, 115, 255);
+        info_col = message_ok_ ? solo::kGood : solo::kBad;
     } else {
         info = "Select two Pok\xC3\xA9mon to trade.";
     }
@@ -291,7 +291,7 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
         const ImVec2 ts = ImGui::CalcTextSize(label);
         const ImVec2 bmin(x, y), bmax(x + ts.x + 48.0f, y + ts.y + 18.0f);
         const ImVec4 col = buttons[i] == 0 ? ImVec4(0.30f, 0.78f, 0.62f, 1.0f) : ImVec4(0.60f, 0.64f, 0.74f, 1.0f);
-        dl->AddRectFilled(bmin, bmax, IM_COL32(255, 255, 255, 10), 10.0f);
+        dl->AddRectFilled(bmin, bmax, solo::card(10), 10.0f);
         if (focus_ == GAME_COUNT + (int)i) draw_neon(dl, bmin, bmax, col, 10.0f, k);
         if (ImGui::IsMouseHoveringRect(bmin, bmax) && ImGui::IsMouseClicked(0)) {
             focus_ = GAME_COUNT + (int)i;

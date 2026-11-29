@@ -80,13 +80,14 @@ folder and **trading between your own save files**:
   e-mail, and an app password (Preferences > Password > App passwords).
 
 ### RetroArch shaders
-- Options > *Shader* lists the 600+ GLSL presets of
-  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders) (CRT,
-  handheld LCD, xBR, ScaleFX...), downloaded by the build, for every game on PC
-  and Android.
+- Options > *Shader* offers 14 of the most popular GLSL presets of
+  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders), for every
+  game on PC and Android: CRT (zfast, Easymode, Geom, Lottes, Guest, Royale),
+  Game Boy / GBC / GBA LCD screens, sharp pixels, xBRZ and ScaleFX.
 - Multi-pass presets, LUT textures, parameters and frame history are supported.
-  Add your own `.glslp` presets to `dist\GBSoloLegacy\shaders`. Cg and Slang
-  presets are not supported.
+  On PC the whole pack is downloaded by the build: put any preset (your own or
+  from the pack) in `dist\GBSoloLegacy\shaders\custom` to add it to the list.
+  Cg and Slang presets are not supported.
 
 ### Controls
 | Action | Keyboard | Xbox controller |
@@ -184,6 +185,9 @@ Useful options: `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
   pokecrystal disassemblies and symbol files.
 - [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders), downloaded
   at build time (each shader keeps its own license).
+- [Montserrat](https://github.com/JulietaUla/Montserrat) by Julieta Ulanovsky
+  and contributors, the launcher font (SIL Open Font License 1.1,
+  `assets/launcher/OFL.txt`).
 - [SDL2](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui),
   [stb_image](https://github.com/nothings/stb).
 - Pokémon is a trademark of Nintendo, Creatures Inc. and GAME FREAK inc. Game

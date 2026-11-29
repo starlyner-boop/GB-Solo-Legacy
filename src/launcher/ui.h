@@ -33,26 +33,55 @@ inline float breath(double t) {
 
 inline ImVec4 with_alpha(ImVec4 c, float a) { return ImVec4(c.x, c.y, c.z, a); }
 
-/* Halo néon autour d'un rectangle, à la couleur donnée, intensité `k`. */
-inline void draw_neon(ImDrawList* dl, ImVec2 min, ImVec2 max, ImVec4 color, float rounding, float k) {
-    const int layers = 12;
-    for (int i = layers; i >= 1; i--) {
-        const float grow = (float)i * 2.2f;
-        const float f = 1.0f - (float)i / (float)(layers + 1);
-        const float a = k * 0.55f * f * f;
-        dl->AddRect(ImVec2(min.x - grow, min.y - grow), ImVec2(max.x + grow, max.y + grow),
-                    ImGui::GetColorU32(with_alpha(color, a)), rounding + grow, 0, 2.4f);
+/* Thème clair : fond jaune #FFD33E, encre brun foncé, cartes crème. */
+constexpr ImU32 kInk = IM_COL32(42, 30, 12, 255);
+constexpr ImU32 kGood = IM_COL32(20, 115, 55, 255);
+constexpr ImU32 kWarn = IM_COL32(165, 80, 0, 255);
+constexpr ImU32 kBad = IM_COL32(185, 40, 30, 255);
+/* carte crème ; `a` = ancienne intensité (5 = repos ... 22 = sélection) */
+inline ImU32 card(int a) {
+    int v = 70 + a * 7;
+    if (v > 235) v = 235;
+    return IM_COL32(255, 250, 236, v);
+}
+/* couleur d'accent assombrie, lisible sur le jaune */
+inline ImU32 ink(ImVec4 c) { return ImGui::GetColorU32(ImVec4(c.x * 0.55f, c.y * 0.55f, c.z * 0.55f, c.w)); }
+
+/* Polices rastérisées à la résolution réelle de l'écran : une police normale
+ * (20 px logiques) et une grande pour les titres (32 px logiques). Le texte
+ * agrandi prend la grande police pour rester net. */
+extern ImFont* g_font_big;
+constexpr float kFontPx = 18.0f, kFontBigPx = 32.0f;
+
+inline ImFont* font_for(float size) {
+    return (g_font_big && size > ImGui::GetFontSize() * 1.05f) ? g_font_big : ImGui::GetFont();
+}
+
+/* Titre d'écran (taille title_scale x police normale). */
+inline void title_begin(float title_scale) {
+    if (g_font_big) {
+        ImGui::PushFont(g_font_big);
+        ImGui::SetWindowFontScale(title_scale * kFontPx / kFontBigPx);
+    } else {
+        ImGui::SetWindowFontScale(title_scale);
     }
-    /* tube central, plus blanc quand il est à fond */
-    const ImVec4 core(color.x + (1.0f - color.x) * 0.35f * k, color.y + (1.0f - color.y) * 0.35f * k,
-                      color.z + (1.0f - color.z) * 0.35f * k, 0.45f + 0.55f * k);
-    dl->AddRect(min, max, ImGui::GetColorU32(core), rounding, 0, 2.0f);
+}
+inline void title_end() {
+    ImGui::SetWindowFontScale(1.0f);
+    if (g_font_big) ImGui::PopFont();
+}
+
+/* Sélection : simple contour foncé (pas de halo). */
+inline void draw_neon(ImDrawList* dl, ImVec2 min, ImVec2 max, ImVec4 color, float rounding, float k) {
+    (void)color;
+    (void)k;
+    dl->AddRect(ImVec2(min.x - 4.0f, min.y - 4.0f), ImVec2(max.x + 4.0f, max.y + 4.0f), kInk, rounding + 4.0f, 0, 3.0f);
 }
 
 /* Texte centré horizontalement dans [x0, x0 + w]. */
 inline void text_centered(ImDrawList* dl, float x0, float w, float y, ImU32 col, const char* s, float scale = 1.0f) {
-    ImFont* font = ImGui::GetFont();
     const float size = ImGui::GetFontSize() * scale;
+    ImFont* font = font_for(size);
     const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s);
     dl->AddText(font, size, ImVec2(x0 + (w - ts.x) * 0.5f, y), col, s);
 }

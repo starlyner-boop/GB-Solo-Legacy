@@ -41,7 +41,7 @@ if [[ "${1:-}" == "--accept-licenses" ]]; then
     SHORT="$(cygpath -d "$AT")"
     export JAVA_HOME="$(cygpath -d "$AT/jdk")"
     SM="$SHORT\\sdk\\cmdline-tools\\latest\\bin\\sdkmanager.bat"
-    yes | cmd //c "$SM" --sdk_root="$SHORT\\sdk" --licenses >/dev/null
+    { yes || true; } | cmd //c "$SM" --sdk_root="$SHORT\\sdk" --licenses >/dev/null
     cmd //c "$SM" --sdk_root="$SHORT\\sdk" "platform-tools" "platforms;android-34" \
         "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
     rm -rf _dl

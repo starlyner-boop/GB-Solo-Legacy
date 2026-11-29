@@ -84,13 +84,14 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   Koofr et un mot de passe d'application (Préférences > Password > App passwords).
 
 ### Shaders RetroArch
-- Options > *Shader* liste les 600+ presets GLSL de
-  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders) (CRT, écrans
-  LCD de consoles portables, xBR, ScaleFX...), téléchargés par le build, pour
-  tous les jeux, sur PC et Android.
+- Options > *Shader* propose 14 des presets GLSL les plus appréciés de
+  [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders), pour tous
+  les jeux, sur PC et Android : CRT (zfast, Easymode, Geom, Lottes, Guest,
+  Royale), écrans LCD Game Boy / GBC / GBA, pixels nets, xBRZ et ScaleFX.
 - Presets multi-passes, textures LUT, paramètres et images précédentes pris en
-  charge. Ajoute tes propres presets `.glslp` dans `dist/GBSoloLegacy/shaders`.
-  Les formats Cg et Slang ne sont pas pris en charge.
+  charge. Sur PC, le build télécharge tout le pack : place un preset (le tien
+  ou un autre du pack) dans `dist\GBSoloLegacy\shaders\custom` pour l'ajouter
+  à la liste. Les formats Cg et Slang ne sont pas pris en charge.
 
 ### Commandes
 | Action | Clavier | Manette Xbox |
@@ -190,6 +191,9 @@ Options utiles : `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
   pokegold et pokecrystal.
 - [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders),
   téléchargés au build (chaque shader garde sa licence).
+- [Montserrat](https://github.com/JulietaUla/Montserrat) de Julieta Ulanovsky
+  et ses contributeurs, police du lanceur (SIL Open Font License 1.1,
+  `assets/launcher/OFL.txt`).
 - [SDL2](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui),
   [stb_image](https://github.com/nothings/stb).
 - Pokémon est une marque de Nintendo, Creatures Inc. et GAME FREAK inc. Les noms
