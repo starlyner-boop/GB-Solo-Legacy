@@ -80,6 +80,7 @@ impl BlockTable {
 /// Une image du jeu : blocs natifs quand ils existent, interpréteur sinon,
 /// interruptions aux frontières de blocs (même séquence que gba-recomp).
 fn run_frame(m: &mut Machine, table: &BlockTable, max_steps: u64) {
+    solo_trade::frame(m);
     m.bus.frame_ready = false;
     let mptr = m as *mut Machine as *mut c_void;
     let mut steps = 0u64;

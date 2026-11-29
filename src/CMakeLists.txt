@@ -86,6 +86,7 @@ target_sources(GBSoloLegacy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_store.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_npc2.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_shiny.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_convert.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen3.cpp
 )

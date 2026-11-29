@@ -32,6 +32,7 @@ struct Settings {
     int key[ACT_COUNT];        /* SDL_Scancode, -1 = aucune */
     PadBind pad[ACT_COUNT];
     std::string shader;        /* preset RetroArch (relatif à shaders/), "" = aucun */
+    int shiny = 0;             /* taux de chromatiques (index de kShinyRate), 0 = jeu d'origine */
 };
 
 void settings_defaults(Settings* s);

@@ -73,7 +73,12 @@ int TypedConfirm::draw(const NavInput& nav) {
     const ImU32 danger = solo::kBad;
     dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(0, 0, 0, 180));
     const float bw = ws.x < 720.0f ? ws.x - 40.0f : 680.0f, bh = 360.0f;
+#if defined(__ANDROID__)
+    /* le clavier à l'écran couvre le bas : fenêtre en haut, centrée */
+    const ImVec2 mn(wp.x + (ws.x - bw) * 0.5f, wp.y + 12.0f), mx(mn.x + bw, mn.y + bh);
+#else
     const ImVec2 mn(wp.x + (ws.x - bw) * 0.5f, wp.y + (ws.y - bh) * 0.5f), mx(mn.x + bw, mn.y + bh);
+#endif
     dl->AddRectFilled(mn, mx, IM_COL32(255, 247, 226, 255), 16.0f);
     dl->AddRect(mn, mx, IM_COL32(185, 40, 30, 220), 16.0f, 0, 2.0f);
     text_centered(dl, mn.x, bw, mn.y + 26.0f, danger, title_.c_str(), 1.25f);

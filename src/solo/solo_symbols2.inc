@@ -48,6 +48,15 @@ uint16_t wGameTimeHours;
 uint16_t wGameTimeMinutes;
 uint16_t wJohtoBadges;
 uint16_t wKantoBadges;
+uint16_t wBattleMode;
+uint16_t wBattleType;
+uint16_t wLinkMode;
+uint16_t wEnemyMonSpecies;
+uint16_t wEnemyMonDVs;
+uint16_t wEnemyMonLevel;
+uint16_t wEnemyMonHP;
+uint16_t wEnemyMonMaxHP;
+uint16_t wBaseStats;
 #else
     /* gold (pokegold.sym) */
     {
@@ -99,6 +108,15 @@ uint16_t wKantoBadges;
         .wGameTimeMinutes = 0xd1ed,
         .wJohtoBadges = 0xd57c,
         .wKantoBadges = 0xd57d,
+        .wBattleMode = 0xd116,
+        .wBattleType = 0xd119,
+        .wLinkMode = 0xd042,
+        .wEnemyMonSpecies = 0xd0ef,
+        .wEnemyMonDVs = 0xd0f5,
+        .wEnemyMonLevel = 0xd0fc,
+        .wEnemyMonHP = 0xd0ff,
+        .wEnemyMonMaxHP = 0xd101,
+        .wBaseStats = 0xd121,
     },
     /* silver (pokesilver.sym) */
     {
@@ -150,6 +168,15 @@ uint16_t wKantoBadges;
         .wGameTimeMinutes = 0xd1ed,
         .wJohtoBadges = 0xd57c,
         .wKantoBadges = 0xd57d,
+        .wBattleMode = 0xd116,
+        .wBattleType = 0xd119,
+        .wLinkMode = 0xd042,
+        .wEnemyMonSpecies = 0xd0ef,
+        .wEnemyMonDVs = 0xd0f5,
+        .wEnemyMonLevel = 0xd0fc,
+        .wEnemyMonHP = 0xd0ff,
+        .wEnemyMonMaxHP = 0xd101,
+        .wBaseStats = 0xd121,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -201,5 +228,14 @@ uint16_t wKantoBadges;
         .wGameTimeMinutes = 0xd4c6,
         .wJohtoBadges = 0xd857,
         .wKantoBadges = 0xd858,
+        .wBattleMode = 0xd22d,
+        .wBattleType = 0xd230,
+        .wLinkMode = 0xc2dc,
+        .wEnemyMonSpecies = 0xd206,
+        .wEnemyMonDVs = 0xd20c,
+        .wEnemyMonLevel = 0xd213,
+        .wEnemyMonHP = 0xd216,
+        .wEnemyMonMaxHP = 0xd218,
+        .wBaseStats = 0xd237,
     },
 #endif

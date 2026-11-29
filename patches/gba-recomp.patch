@@ -1,5 +1,5 @@
 diff --git a/crates/recomp/src/main.rs b/crates/recomp/src/main.rs
-index 9b511e5..1a71b86 100644
+index 9b511e5..ca343f3 100644
 --- a/crates/recomp/src/main.rs
 +++ b/crates/recomp/src/main.rs
 @@ -11,6 +11,7 @@ use recomp_core::{analyze, build_library, labels, Compiler, FileLabels, LabelSou
@@ -96,7 +96,15 @@ index 9b511e5..1a71b86 100644
                      match frame {
                          [m] => *m = T::from_sample((l + r) * 0.5),
                          [fl, fr, rest @ ..] => {
-@@ -2278,6 +2313,9 @@ fn run_frame_native(
+@@ -2229,6 +2264,7 @@ fn run_frame_native(
+     max_steps: u64,
+ ) -> (u64, u64) {
+     use gba_core::capi::RT_API;
++    crate::solo_trade::frame(m);
+     m.bus.frame_ready = false;
+     let mut native = 0u64;
+     let mut fallback = 0u64;
+@@ -2278,6 +2314,9 @@ fn run_frame_native(
                  m.bus.rdrv_frame_hook(key);
              }
          }
@@ -343,10 +351,10 @@ index 32db16d..768be7a 100644
          suppress: 0,
 diff --git a/crates/recomp/src/solo_trade.rs b/crates/recomp/src/solo_trade.rs
 new file mode 100644
-index 0000000..c0e138d
+index 0000000..14108f5
 --- /dev/null
 +++ b/crates/recomp/src/solo_trade.rs
-@@ -0,0 +1,680 @@
+@@ -0,0 +1,815 @@
 +//! GB Solo Legacy — Exchange Room receptionist for the Gen 3 games.
 +//!
 +//! At boot the cable-club attendant's script is redirected (in memory only,
@@ -384,6 +392,11 @@ index 0000000..c0e138d
 +    save_block2: u32, // address of the block (RS) ...
 +    save_block2_is_ptr: bool, // ... or of a pointer to it (E, FRLG)
 +    frlg: bool,
++    // shiny rate: byte of gMain holding the inBattle bit (bit 1),
++    // gBattleTypeFlags, gEnemyParty
++    main_in_battle: u32,
++    battle_flags: u32,
++    enemy_party: u32,
 +}
 +
 +// Addresses from the pret decompilation symbol files (symbols branch).
@@ -394,6 +407,7 @@ index 0000000..c0e138d
 +        natdex_fn: 0x0809_d42c, dex_flag_fn: 0x080c_0664, species_to_national: 0x0831_dc82,
 +        party: 0x0202_44ec, party_count: 0x0202_44e9, var_8004: 0x0203_75e0, var_result: 0x0203_75f0,
 +        str_var1: 0x0202_1cc4, save_block2: 0x0300_5d90, save_block2_is_ptr: true, frlg: false,
++        main_in_battle: 0x0300_22c0 + 0x439, battle_flags: 0x0202_2fec, enemy_party: 0x0202_4744,
 +    },
 +    GameAddrs { // Ruby (U) rev 2
 +        code: b"AXVE", version: 2,
@@ -401,6 +415,7 @@ index 0000000..c0e138d
 +        natdex_fn: 0x0806_914c, dex_flag_fn: 0x0809_0db0, species_to_national: 0x081f_c52e,
 +        party: 0x0300_4360, party_count: 0x0300_4350, var_8004: 0x0202_e8cc, var_result: 0x0202_e8dc,
 +        str_var1: 0x0202_31cc, save_block2: 0x0202_4ea4, save_block2_is_ptr: false, frlg: false,
++        main_in_battle: 0x0300_1770 + 0x43d, battle_flags: 0x0202_39f8, enemy_party: 0x0300_45c0,
 +    },
 +    GameAddrs { // Sapphire (U) rev 0
 +        code: b"AXPE", version: 0,
@@ -408,6 +423,7 @@ index 0000000..c0e138d
 +        natdex_fn: 0x0806_9130, dex_flag_fn: 0x0809_0d90, species_to_national: 0x081f_c4a6,
 +        party: 0x0300_4360, party_count: 0x0300_4350, var_8004: 0x0202_e8cc, var_result: 0x0202_e8dc,
 +        str_var1: 0x0202_31cc, save_block2: 0x0202_4ea4, save_block2_is_ptr: false, frlg: false,
++        main_in_battle: 0x0300_1770 + 0x43d, battle_flags: 0x0202_39f8, enemy_party: 0x0300_45c0,
 +    },
 +    GameAddrs { // FireRed (U) 1.0
 +        code: b"BPRE", version: 0,
@@ -415,6 +431,7 @@ index 0000000..c0e138d
 +        natdex_fn: 0x0806_e25c, dex_flag_fn: 0x0808_8e74, species_to_national: 0x0825_1fee,
 +        party: 0x0202_4284, party_count: 0x0202_4029, var_8004: 0x0203_70c0, var_result: 0x0203_70d0,
 +        str_var1: 0x0202_1cd0, save_block2: 0x0300_500c, save_block2_is_ptr: true, frlg: true,
++        main_in_battle: 0x0300_30f0 + 0x439, battle_flags: 0x0202_2b4c, enemy_party: 0x0202_402c,
 +    },
 +    GameAddrs { // LeafGreen (U) 1.0
 +        code: b"BPGE", version: 0,
@@ -422,6 +439,7 @@ index 0000000..c0e138d
 +        natdex_fn: 0x0806_e25c, dex_flag_fn: 0x0808_8e48, species_to_national: 0x0825_1fca,
 +        party: 0x0202_4284, party_count: 0x0202_4029, var_8004: 0x0203_70c0, var_result: 0x0203_70d0,
 +        str_var1: 0x0202_1cd0, save_block2: 0x0300_500c, save_block2_is_ptr: true, frlg: true,
++        main_in_battle: 0x0300_30f0 + 0x439, battle_flags: 0x0202_2b4c, enemy_party: 0x0202_402c,
 +    },
 +];
 +
@@ -452,6 +470,10 @@ index 0000000..c0e138d
 +    /// save is cancelled).
 +    deposit: Option<([u8; 100], u32)>,
 +    natdex_lr: u32,
++    /// Shiny rate (GBSOLO_SHINY_RATE): 1 wild Pokémon in N, 0 = the game's own.
++    shiny_rate: u32,
++    in_battle: bool,
++    rng: u32,
 +}
 +
 +static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -498,6 +520,13 @@ index 0000000..c0e138d
 +        store_path: std::path::Path::new(&dir).join("exchange.dat"),
 +        deposit: None,
 +        natdex_lr: 0,
++        shiny_rate: std::env::var("GBSOLO_SHINY_RATE").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
++        in_battle: false,
++        rng: std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .map(|d| d.subsec_nanos() ^ d.as_secs() as u32)
++            .unwrap_or(1)
++            | 1,
 +    });
 +    ACTIVE_BASE.store(BASE, Ordering::Relaxed);
 +    eprintln!("[SOLO] Exchange desk installed");
@@ -548,6 +577,120 @@ index 0000000..c0e138d
 +    m.cpu.regs[15] = target & !1;
 +    m.cpu.set_thumb(target & 1 != 0);
 +    true
++}
++
++// ---------------------------------------------------------------- shiny rate
++
++/// Called once per frame. When a battle starts (gMain.inBattle goes up) and
++/// it is a plain wild battle, the wild Pokémon becomes shiny once in
++/// `shiny_rate` battles: its personality is replaced by a shiny one that keeps
++/// the same nature, gender and ability (same low byte, same value mod 25),
++/// and its encrypted data is re-ordered / re-encrypted for the new value.
++/// Excluded: trainers, link, first battle, Wally / old man tutorials,
++/// roamers, the e-Reader, and in FireRed / LeafGreen the ghost and Pokédude.
++pub fn frame(m: &mut Machine) {
++    if ACTIVE_BASE.load(Ordering::Relaxed) == 0 {
++        return;
++    }
++    let mut guard = STATE.lock().unwrap();
++    let Some(st) = guard.as_mut() else { return };
++    if st.shiny_rate == 0 {
++        return;
++    }
++    let in_battle = read8(m, st.game.main_in_battle) & 0x02 != 0;
++    let started = in_battle && !st.in_battle;
++    st.in_battle = in_battle;
++    if !started {
++        return;
++    }
++    let mut excluded: u32 = 0x0002 | 0x0008 | 0x0010 | 0x0200 | 0x0400 | 0x0800;
++    if st.game.frlg {
++        excluded |= 0x8000 | 0x1_0000; // ghost, Pokédude
++    }
++    if read32(m, st.game.battle_flags) & excluded != 0 {
++        return;
++    }
++    let mon = read_bytes(m, st.game.enemy_party, 100);
++    let species = species_of(&mon);
++    if species == 0 || is_egg(&mon) || mon[19] & 0x01 != 0 {
++        return; // empty slot or bad egg
++    }
++    let pid = u32::from_le_bytes(mon[0..4].try_into().unwrap());
++    let otid = u32::from_le_bytes(mon[4..8].try_into().unwrap());
++    let tsv = (otid >> 16) ^ (otid & 0xFFFF);
++    if tsv ^ (pid >> 16) ^ (pid & 0xFFFF) < 8 {
++        return; // already shiny
++    }
++    if next_rand(st) % st.shiny_rate != 0 {
++        return;
++    }
++    let unown = |p: u32| {
++        (((p >> 24) & 3) << 6 | ((p >> 16) & 3) << 4 | ((p >> 8) & 3) << 2 | (p & 3)) % 28
++    };
++    // candidates: same low byte (gender, ability), same nature; Unown keeps
++    // its letter
++    let mut found = Vec::new();
++    for hi8 in 0..256u32 {
++        let lo = (hi8 << 8) | (pid & 0xFF);
++        for x in 0..8u32 {
++            let hi = tsv ^ lo ^ x;
++            let p = (hi << 16) | lo;
++            if p % 25 == pid % 25 && (species != 201 || unown(p) == unown(pid)) {
++                found.push(p);
++            }
++        }
++    }
++    if found.is_empty() {
++        return;
++    }
++    let new_pid = found[(next_rand(st) as usize) % found.len()];
++    let out = repersonalize(&mon, new_pid);
++    write_bytes(m, st.game.enemy_party, &out);
++}
++
++fn next_rand(st: &mut State) -> u32 {
++    let mut x = st.rng;
++    x ^= x << 13;
++    x ^= x >> 17;
++    x ^= x << 5;
++    st.rng = x;
++    x
++}
++
++/// Same Pokémon with another personality: the four 12-byte substructures are
++/// decrypted, put in the order of the new personality and re-encrypted
++/// (the checksum covers the decrypted data, so it does not change).
++fn repersonalize(mon: &[u8], new_pid: u32) -> Vec<u8> {
++    const ORDER: [[u8; 4]; 24] = [
++        [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 3, 1, 2], [0, 2, 3, 1], [0, 3, 2, 1],
++        [1, 0, 2, 3], [1, 0, 3, 2], [2, 0, 1, 3], [3, 0, 1, 2], [2, 0, 3, 1], [3, 0, 2, 1],
++        [1, 2, 0, 3], [1, 3, 0, 2], [2, 1, 0, 3], [3, 1, 0, 2], [2, 3, 0, 1], [3, 2, 0, 1],
++        [1, 2, 3, 0], [1, 3, 2, 0], [2, 1, 3, 0], [3, 1, 2, 0], [2, 3, 1, 0], [3, 2, 1, 0],
++    ];
++    let pid = u32::from_le_bytes(mon[0..4].try_into().unwrap());
++    let otid = u32::from_le_bytes(mon[4..8].try_into().unwrap());
++    let crypt = |d: &mut [u8], key: u32| {
++        for c in d.chunks_mut(4) {
++            let w = u32::from_le_bytes(c[..4].try_into().unwrap()) ^ key;
++            c.copy_from_slice(&w.to_le_bytes());
++        }
++    };
++    let mut data = mon[32..80].to_vec();
++    crypt(&mut data, pid ^ otid);
++    // substructures by type (growth, attacks, EVs, misc)
++    let mut sub = [[0u8; 12]; 4];
++    for (pos, &kind) in ORDER[(pid % 24) as usize].iter().enumerate() {
++        sub[kind as usize].copy_from_slice(&data[pos * 12..pos * 12 + 12]);
++    }
++    let mut out_data = vec![0u8; 48];
++    for (pos, &kind) in ORDER[(new_pid % 24) as usize].iter().enumerate() {
++        out_data[pos * 12..pos * 12 + 12].copy_from_slice(&sub[kind as usize]);
++    }
++    crypt(&mut out_data, new_pid ^ otid);
++    let mut out = mon.to_vec();
++    out[0..4].copy_from_slice(&new_pid.to_le_bytes());
++    out[32..80].copy_from_slice(&out_data);
++    out
 +}
 +
 +// ---------------------------------------------------------------- memory

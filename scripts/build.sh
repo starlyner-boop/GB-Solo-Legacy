@@ -152,6 +152,8 @@ for id in red blue yellow gold silver crystal; do
         }
         # Marina (Mew en cadeau, 100 Pokémon capturés) et appel de la mère : 1re génération
         extra=""
+        # Taux de chromatiques (Options du lanceur) : 2e génération
+        [[ "$id" == gold || "$id" == silver || "$id" == crystal ]] && extra=", { \"function\": \"$(fid LoadEnemyMon)\", \"post\": \"solo_${id}_enemy_loaded\", \"entry_contract\": \"return-stack\" }"
         [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }"
         cat > "$pkg/manifest.json" <<EOF
 {

@@ -20,6 +20,12 @@ GB_NATIVE_HOOK(solo_@ID@_map_loaded) {
 
 GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game);
 
+GBNativeStatus solo_enemy_loaded(GBNativeCall* call, int game);
+
+GB_NATIVE_HOOK(solo_@ID@_enemy_loaded) {
+    return solo_enemy_loaded(call, @GAME@);
+}
+
 GB_NATIVE_REPLACEMENT(solo_@ID@_overworld) {
     return solo_overworld(call, @GAME@);
 }

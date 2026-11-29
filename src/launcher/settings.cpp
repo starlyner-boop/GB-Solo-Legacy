@@ -41,6 +41,10 @@ const char* kGbaButton[ACT_COUNT] = {
 const char* kWindowLabel[WIN_COUNT] = {"Small", "Medium", "Large", "Huge", "Fullscreen"};
 const int kGbScale[WIN_COUNT] = {3, 4, 5, 6, 5};
 const int kGbaScale[WIN_COUNT] = {2, 3, 4, 5, 4};
+/* Pokémon sauvages chromatiques : 1 sur N (0 = taux du jeu, 1/8192) */
+constexpr int SHINY_COUNT = 6;
+const int kShinyRate[SHINY_COUNT] = {0, 4096, 1024, 512, 100, 50};
+const char* kShinyLabel[SHINY_COUNT] = {"Original (1/8192)", "1/4096", "1/1024", "1/512", "1/100", "1/50"};
 
 fs::path settings_path() { return fs::path(save_dir()) / "settings.ini"; }
 
@@ -255,6 +259,7 @@ void settings_load(Settings* s) {
         if (k == "shader") s->shader = v;
         else if (k == "volume") s->volume = n < 0 ? 0 : n > 100 ? 100 : n;
         else if (k == "window") s->window = (n >= 0 && n < WIN_COUNT) ? n : WIN_LARGE;
+        else if (k == "shiny") s->shiny = (n >= 0 && n < SHINY_COUNT) ? n : 0;
         for (int a = 0; a < ACT_COUNT; a++) {
             const std::string id = kActionId[a];
             if (k == "key." + id) s->key[a] = n;
@@ -273,6 +278,7 @@ bool settings_save(const Settings& s) {
     out << "volume=" << s.volume << "\n";
     out << "window=" << s.window << "\n";
     out << "shader=" << s.shader << "\n";
+    out << "shiny=" << s.shiny << "\n";
     for (int a = 0; a < ACT_COUNT; a++) {
         out << "key." << kActionId[a] << "=" << s.key[a] << "\n";
         out << "pad." << kActionId[a] << "=" << s.pad[a].button << "\n";
@@ -289,6 +295,7 @@ void settings_apply(const Settings& s, bool gba) {
     set_env("GBSOLO_VOLUME", std::to_string(s.volume));
     set_env("GBSOLO_WINDOW_SCALE", std::to_string(gba ? kGbaScale[s.window] : kGbScale[s.window]));
     set_env("GBSOLO_FULLSCREEN", s.window == WIN_FULLSCREEN ? "1" : "0");
+    set_env("GBSOLO_SHINY_RATE", std::to_string(kShinyRate[s.shiny < 0 || s.shiny >= SHINY_COUNT ? 0 : s.shiny]));
     /* shaders : SDL dessine avec OpenGL (OpenGL ES sur Android) */
     shader::select(s.shader);
 #if !defined(__ANDROID__)
@@ -315,10 +322,11 @@ namespace {
 constexpr int ROW_VOLUME = 0;
 constexpr int ROW_WINDOW = 1;
 constexpr int ROW_SHADER = 2;      /* shader RetroArch */
-constexpr int ROW_CLOUD = 3;       /* sauvegarde en ligne : connexion / synchroniser */
-constexpr int ROW_CLOUD_OUT = 4;   /* se déconnecter */
-constexpr int ROW_DELETE_ALL = 5;  /* supprimer toutes les sauvegardes */
-constexpr int ROW_FIRST_ACTION = 6;
+constexpr int ROW_SHINY = 3;       /* taux de chromatiques */
+constexpr int ROW_CLOUD = 4;       /* sauvegarde en ligne : connexion / synchroniser */
+constexpr int ROW_CLOUD_OUT = 5;   /* se déconnecter */
+constexpr int ROW_DELETE_ALL = 6;  /* supprimer toutes les sauvegardes */
+constexpr int ROW_FIRST_ACTION = 7;
 
 bool cloud_online(const cloud::Status& cs) {
     return cs.state == cloud::State::Idle || cs.state == cloud::State::Syncing || cs.state == cloud::State::Conflict;
@@ -613,6 +621,9 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             s.window = (s.window + (nav.right ? 1 : WIN_COUNT - 1)) % WIN_COUNT;
         }
         if (row_ == ROW_SHADER && (nav.left || nav.right)) cycle_shader(s, nav.right ? 1 : -1);
+        if (row_ == ROW_SHINY && (nav.left || nav.right)) {
+            s.shiny = (s.shiny + (nav.right ? 1 : SHINY_COUNT - 1)) % SHINY_COUNT;
+        }
         if (row_ == ROW_CLOUD && nav.right && cs.state == cloud::State::Idle) { /* modifier le serveur */
             form_ = true;
             cloud_action(cloud::Status());
@@ -696,6 +707,10 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
                 v1 = "<  " + shader::display_name(s.shader) + "  >";
                 v2 = "Enter: browse all " + std::to_string(presets_.size());
             }
+        } else if (r == ROW_SHINY) {
+            label = "Shiny rate";
+            v1 = std::string("<  ") + kShinyLabel[s.shiny] + "  >";
+            v2 = "Wild Pok\xC3\xA9mon, Gen 2 and 3";
         } else if (r == ROW_DELETE_ALL) {
             label = "Delete all saves";
             v1 = !notice_.empty() ? notice_ : cloud_online(cs) ? "This device + cloud server" : "This device";
@@ -738,13 +753,15 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             open_picker(s);
         } else if (tapped == ROW_DELETE_ALL) {
             open_delete_all(cs);
-        } else if (tapped == ROW_VOLUME || tapped == ROW_WINDOW) {
+        } else if (tapped == ROW_VOLUME || tapped == ROW_WINDOW || tapped == ROW_SHINY) {
             /* moitié gauche de la valeur : diminuer, moitié droite : augmenter */
             const bool up = tap_x >= col_key + 70.0f;
             if (tapped == ROW_VOLUME) {
                 s.volume += up ? 10 : -10;
                 if (s.volume < 0) s.volume = 0;
                 if (s.volume > 100) s.volume = 100;
+            } else if (tapped == ROW_SHINY) {
+                s.shiny = (s.shiny + (up ? 1 : SHINY_COUNT - 1)) % SHINY_COUNT;
             } else {
                 s.window = (s.window + (up ? 1 : WIN_COUNT - 1)) % WIN_COUNT;
             }

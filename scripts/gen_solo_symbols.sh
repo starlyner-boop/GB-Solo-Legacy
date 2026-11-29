@@ -39,7 +39,9 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wOTTrademonSpecies wOTTrademonSenderName wOTTrademonOTName
        wOTTrademonDVs wOTTrademonID
        sGameData sGameDataEnd sChecksum sPlayerData sPokemonData
-       wGameTimeHours wGameTimeMinutes wJohtoBadges wKantoBadges)
+       wGameTimeHours wGameTimeMinutes wJohtoBadges wKantoBadges
+       wBattleMode wBattleType wLinkMode wEnemyMonSpecies wEnemyMonDVs wEnemyMonLevel
+       wEnemyMonHP wEnemyMonMaxHP wBaseStats)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym
