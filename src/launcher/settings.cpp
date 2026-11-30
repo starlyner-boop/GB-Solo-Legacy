@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "cloud.h"
+#include "solo_dexsync.h"
 
 #include <SDL.h>
 #include <stdio.h>
@@ -310,7 +311,7 @@ void delete_all_saves() {
         if (!e.is_regular_file(ec)) continue;
         const std::string n = e.path().filename().string();
         const std::string ext = e.path().extension().string();
-        if (n == "exchange.dat" || ext == ".sav" || ext == ".rtc" || ext.rfind(".state", 0) == 0) victims.push_back(e.path());
+        if (n == "exchange.dat" || ext == ".sav" || ext == ".rtc" || ext == ".boxes" || ext.rfind(".state", 0) == 0) victims.push_back(e.path());
     }
     for (const fs::path& p : victims) fs::remove(p, ec);
     cloud::forget({}, true);
@@ -325,8 +326,9 @@ constexpr int ROW_SHADER = 2;      /* shader RetroArch */
 constexpr int ROW_SHINY = 3;       /* taux de chromatiques */
 constexpr int ROW_CLOUD = 4;       /* sauvegarde en ligne : connexion / synchroniser */
 constexpr int ROW_CLOUD_OUT = 5;   /* se déconnecter */
-constexpr int ROW_DELETE_ALL = 6;  /* supprimer toutes les sauvegardes */
-constexpr int ROW_FIRST_ACTION = 7;
+constexpr int ROW_DEXSYNC = 6;     /* synchroniser les Pokédex */
+constexpr int ROW_DELETE_ALL = 7;  /* supprimer toutes les sauvegardes */
+constexpr int ROW_FIRST_ACTION = 8;
 
 bool cloud_online(const cloud::Status& cs) {
     return cs.state == cloud::State::Idle || cs.state == cloud::State::Syncing || cs.state == cloud::State::Conflict;
@@ -486,6 +488,7 @@ void OptionsScreen::debug_open(const std::string& what) {
     settings_load(&s);
     if (what == "shaders") open_picker(s);
     if (what == "delete-all") open_delete_all(cloud::status());
+    if (what == "dex-sync") open_dex_sync();
     if (what == "webdav") cloud_action(cloud::status());
 }
 
@@ -499,12 +502,32 @@ void OptionsScreen::open_picker(const Settings& s) {
 }
 
 void OptionsScreen::open_delete_all(const cloud::Status& cs) {
+    confirm_what_ = CONFIRM_DELETE;
     confirm_.open("Delete ALL saves?",
                   cloud_online(cs) ? "Every game save and the Exchange Room will be erased\n"
                                      "on this device AND on your cloud server.\nThis cannot be undone."
                                    : "Every game save and the Exchange Room will be erased\n"
                                      "from this device. This cannot be undone.",
                   "DELETE ALL");
+}
+
+void OptionsScreen::open_dex_sync() {
+    const DexSyncResult r = dex_sync(false);
+    if (r.saves < 2) {
+        notice_dex_ = "Needs at least 2 saves";
+        return;
+    }
+    if (r.changed == 0) {
+        notice_dex_ = "Already in sync";
+        return;
+    }
+    confirm_what_ = CONFIRM_DEX;
+    confirm_.open("Sync all Pok\xC3\xA9" "dex?",
+                  std::string("Every Pok\xC3\xA9mon caught or seen in one of your ") + std::to_string(r.saves) +
+                      " saves will be\nmarked as caught or seen in all the others (each game up to\n"
+                      "its own Pok\xC3\xA9" "dex: 151, 251 or 386). " + std::to_string(r.changed) +
+                      " saves will change.\nThis cannot be undone.",
+                  "SYNC");
 }
 
 void OptionsScreen::cycle_shader(Settings& s, int dir) {
@@ -597,7 +620,13 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
     }
     if (confirm_.active()) {
         const int r = confirm_.draw(nav);
-        if (r == 1) {
+        if (r == 1 && confirm_what_ == CONFIRM_DEX) {
+            const DexSyncResult d = dex_sync(true);
+            saves_changed_ = true;
+            notice_dex_ = !d.error.empty() ? d.error
+                                           : std::to_string(d.changed) + " saves updated (" + std::to_string(d.caught) +
+                                                 " caught, " + std::to_string(d.seen) + " seen)";
+        } else if (r == 1) {
             const bool online = cloud::signed_in();
             delete_all_saves();
             saves_changed_ = true;
@@ -631,6 +660,7 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
         if (nav.accept) {
             if (row_ == ROW_SHADER) open_picker(s);
             else if (row_ == ROW_DELETE_ALL) open_delete_all(cs);
+            else if (row_ == ROW_DEXSYNC) open_dex_sync();
             else if (row_ == ROW_CLOUD) cloud_action(cs);
             else if (row_ == ROW_CLOUD_OUT) cloud::disconnect();
             else if (row_ >= ROW_FIRST_ACTION && row_ < ROW_RESET) capture_ = row_ - ROW_FIRST_ACTION;
@@ -711,6 +741,9 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             label = "Shiny rate";
             v1 = std::string("<  ") + kShinyLabel[s.shiny] + "  >";
             v2 = "Wild Pok\xC3\xA9mon, Gen 2 and 3";
+        } else if (r == ROW_DEXSYNC) {
+            label = "Sync Pok\xC3\xA9" "dex";
+            v1 = !notice_dex_.empty() ? notice_dex_ : "Share caught / seen between all saves";
         } else if (r == ROW_DELETE_ALL) {
             label = "Delete all saves";
             v1 = !notice_.empty() ? notice_ : cloud_online(cs) ? "This device + cloud server" : "This device";
@@ -753,6 +786,8 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             open_picker(s);
         } else if (tapped == ROW_DELETE_ALL) {
             open_delete_all(cs);
+        } else if (tapped == ROW_DEXSYNC) {
+            open_dex_sync();
         } else if (tapped == ROW_VOLUME || tapped == ROW_WINDOW || tapped == ROW_SHINY) {
             /* moitié gauche de la valeur : diminuer, moitié droite : augmenter */
             const bool up = tap_x >= col_key + 70.0f;

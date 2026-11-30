@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/src/solo/solo_symbols.inc"
 
 # Fonctions / données en ROM (banque + adresse)
-FAR=(CableClubNPC PlayIntro InternalClockTradeAnim PokedexOrder MonsterNames BaseStats)
+FAR=(CableClubNPC PlayIntro InternalClockTradeAnim PokedexOrder MonsterNames BaseStats ChangeBox)
 # Routines de la banque 0 et variables WRAM/HRAM (adresse seule)
 NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       GBPalWhiteOutWithDelay3 RestoreScreenTilesAndReloadTilePatterns LoadGBPal
@@ -25,11 +25,15 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       wDoNotWaitForButtonPressAfterDisplayingText
       hTileAnimations wPlayTimeHours wPlayTimeMinutes wObtainedBadges
       wCurMap wNumSprites wMapSpriteData wMapSpriteExtraData wSpriteStateData1 wSpriteStateData2
-      wCurMapTextPtr wEventFlags GivePokemon wStatusFlags4 DisplayTextID wJoyIgnore wStatusFlags5 wCurOpponent)
+      wCurMapTextPtr wEventFlags GivePokemon wStatusFlags4 DisplayTextID wJoyIgnore wStatusFlags5 wCurOpponent
+      HandleMenuInput UpdateSprites wTileMap wTopMenuItemY wTopMenuItemX wMaxMenuItem
+      wMenuWatchedKeys wLastMenuItem wMenuWatchMovingOutOfBounds hAutoBGTransferEnabled hUILayoutFlags
+      wNumSigns wSignTextIDs wPlayerStarter)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
-      RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames)
+      RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames
+      MomPhoneLectureScript ElmPhoneCallerScript)
 NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons
        wPartyCount wPartySpecies wPartyMons wPartyMonOTs wPartyMonNicknames
@@ -41,7 +45,9 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        sGameData sGameDataEnd sChecksum sPlayerData sPokemonData
        wGameTimeHours wGameTimeMinutes wJohtoBadges wKantoBadges
        wBattleMode wBattleType wLinkMode wEnemyMonSpecies wEnemyMonDVs wEnemyMonLevel
-       wEnemyMonHP wEnemyMonMaxHP wBaseStats)
+       wEnemyMonHP wEnemyMonMaxHP wBaseStats
+       wCurMapObjectEventCount wMap1Object wMapGroup wMapNumber wEventFlags
+       wCallerContact wSpecialPhoneCallID)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym

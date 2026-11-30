@@ -17,10 +17,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Dossier du jeu : dist/GBSoloLegacy, ou celui choisi dans l'installeur
+# (GBSOLO_DIST). Les sauvegardes sont dans <dossier>/saves.
+DIST="${GBSOLO_DIST:-$ROOT/dist/GBSoloLegacy}"
 KEEP=0
 for arg in "$@"; do
     case "$arg" in
-        --clean) rm -rf build dist/GBSoloLegacy/GBSoloLegacy.exe ;;
+        --clean) rm -rf build "$DIST/GBSoloLegacy.exe" ;;
         --keep) KEEP=1 ;;
     esac
 done
@@ -163,9 +166,12 @@ for id in red blue yellow gold silver crystal; do
         }
         # Marina (Mew en cadeau, 100 Pokémon capturés) et appel de la mère : 1re génération
         extra=""
-        # Taux de chromatiques (Options du lanceur) : 2e génération
-        [[ "$id" == gold || "$id" == silver || "$id" == crystal ]] && extra=", { \"function\": \"$(fid LoadEnemyMon)\", \"post\": \"solo_${id}_enemy_loaded\", \"entry_contract\": \"return-stack\" }"
-        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }"
+        # 2e génération : taux de chromatiques (Options du lanceur), Celebi après la Ligue
+        # et 2e/3e starters (PNJ ajoutés après ReadObjectEvents, scripts rétablis après
+        # RefreshMapSprites, appels de la mère / du Prof. Orme après CheckSpecialPhoneCall)
+        [[ "$id" == gold || "$id" == silver || "$id" == crystal ]] && extra=", { \"function\": \"$(fid LoadEnemyMon)\", \"post\": \"solo_${id}_enemy_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReadObjectEvents)\", \"post\": \"solo_${id}_objects_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid RefreshMapSprites)\", \"post\": \"solo_${id}_objects_kept\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CheckSpecialPhoneCall)\", \"post\": \"solo_${id}_phone_check\", \"entry_contract\": \"return-stack\" }"
+        # 1re génération : Marina, appel de la mère, 7 boîtes de PC en plus (ChangeBox)
+        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ChangeBox)\", \"replace\": \"solo_${id}_change_box\", \"entry_contract\": \"return-stack\" }"
         cat > "$pkg/manifest.json" <<EOF
 {
   "schema": "gbrecomp.native-patch",
@@ -179,6 +185,11 @@ for id in red blue yellow gold silver crystal; do
   ]
 }
 EOF
+        # ChangeBox n'est atteint que par farcall : on le déclare comme point d'entrée
+        if [[ "$id" == red || "$id" == blue || "$id" == yellow ]]; then
+            v=$(grep -E "^[0-9a-f]{2}:[0-9a-f]{4} ChangeBox\$" "$sym" | head -1 | cut -d' ' -f1)
+            args+=(--add-entry-point "0x${v%%:*}:${v##*:}")
+        fi
         args+=(--native-patch "$pkg/manifest.json" --symbols "$sym")
         stamp_src+=" $(sha1sum "$pkg/manifest.json" "$pkg/${id}_patch.c" "$sym" | cut -d' ' -f1)"
     fi
@@ -239,7 +250,7 @@ declare -A GBA_VERIFIED=(
     [41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc]=firered
     [574fa542ffebb14be69902d1d36f1ec0a4afd71e]=leafgreen
 )
-GBA_DIST="$ROOT/dist/GBSoloLegacy/gba"
+GBA_DIST="$DIST/gba"
 GBA_ROMS=()
 shopt -s nullglob nocaseglob
 for rom in "$ROOT"/Roms/*.gba; do
@@ -275,13 +286,13 @@ else
     export CARGO_TARGET_DIR="$ROOT/build/cargo"
     export CARGO_ENCODED_RUSTFLAGS="$(printf -- '-L\x1fnative=%s' "$(cygpath -w "$ROOT/toolchain/gcc-compat" 2>/dev/null || echo "$ROOT/toolchain/gcc-compat")")"
     (cd "$GBAR" && cargo build --release -p recomp --quiet)
-    mkdir -p "$GBA_DIST" "$ROOT/dist/GBSoloLegacy/saves"
+    mkdir -p "$GBA_DIST" "$DIST/saves"
     cp "$CARGO_TARGET_DIR/release/recomp.exe" "$GBA_DIST/" 2>/dev/null || cp "$CARGO_TARGET_DIR/release/recomp" "$GBA_DIST/"
     export GBA_RECOMP_CACHE="$GBA_DIST/cache"
     for entry in "${GBA_ROMS[@]}"; do
         id="${entry%%=*}"; rom="${entry#*=}"
         # La sauvegarde se crée à côté de la ROM : on la place dans saves/.
-        dst="$ROOT/dist/GBSoloLegacy/saves/$id.gba"
+        dst="$DIST/saves/$id.gba"
         cmp -s "$rom" "$dst" 2>/dev/null || cp "$rom" "$dst"
         printf "   %-9s ... " "$id"
         t0=$SECONDS
@@ -294,7 +305,6 @@ else
 fi
 
 # --- Distribution locale ----------------------------------------------------
-DIST="$ROOT/dist/GBSoloLegacy"
 mkdir -p "$DIST/saves"
 # Ancien nom du projet : on COPIE les sauvegardes (jamais de déplacement).
 OLD_SAVES="$ROOT/dist/PokemonSolo/saves"

@@ -39,6 +39,10 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 - **Supprimer une sauvegarde** : dans le panneau du jeu, *Delete save*, puis
   recopier le nom du jeu. **Options > Delete all saves** efface toutes les
   sauvegardes (recopier `DELETE ALL`).
+- **Synchroniser les Pokédex** : Options > *Sync Pokédex* partage les Pokémon
+  capturés et vus entre toutes tes sauvegardes existantes (chaque jeu jusqu'à
+  son propre Pokédex : 151, 251 ou 386). C'est irréversible : il faut recopier
+  `SYNC` pour confirmer.
 
 ### Échanges entre sauvegardes
 1. **Déposer** : parle au réceptionniste d'échange et choisis un Pokémon de ton
@@ -69,6 +73,27 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 - **Marina** apparaît dans ta maison quand tu as capturé 100 Pokémon et t'offre
   un **Mew** (dresseur de distribution « GF »). Ta mère t'appelle pour te
   prévenir.
+
+- **19 boîtes de PC** au lieu de 12 : dans le PC, *Changer de boîte* affiche
+  deux pages (Gauche / Droite). Les boîtes 13 à 19 sont rangées dans
+  `saves/<jeu>.boxes` (synchronisé en ligne et supprimé avec la sauvegarde,
+  comme le `.sav`).
+
+### Bonus dans Or / Argent / Cristal
+- Une fois la **Ligue Pokémon** battue, ta mère t'appelle : un visiteur de la
+  forêt de Jade t'attend à la maison. Le **gardien du sanctuaire** t'y offre un
+  **Celebi** (niveau 30).
+
+### 2e et 3e starter (tous les jeux)
+- Après le **2e badge**, l'assistant du professeur t'appelle et t'attend devant
+  le Centre Pokémon de la ville de la 2e arène ; après le **5e badge**, devant
+  celui de la ville de la 5e arène. Il te propose les starters que tu n'as pas
+  encore (niveau 5), un par un.
+- Rouge / Bleu / Jaune : Azuria et Parmanie. Or / Argent / Cristal : Écorcia et
+  Irisia (le Prof. Orme appelle sur le Pokégear). Rubis / Saphir / Émeraude :
+  Myokara et Clémenti-Ville (message sur le PokéNav). Rouge Feu / Vert
+  Feuille : Azuria et Parmanie. En Gen 3, l'assistant apparaît après ton
+  premier pas sur la carte.
 
 ### Sauvegarde en ligne (WebDAV)
 - Synchronise tes sauvegardes entre PC et téléphone avec **ton propre serveur
@@ -134,9 +159,17 @@ connexion internet au premier build, et [Rust](https://rustup.rs) pour les jeux
 GBA (ignorés si Rust est absent).
 
 1. Mets tes ROMs (.gb, .gbc, .gba) dans un dossier `Roms`.
-2. Double-clique sur **`Install.cmd`** : l'installeur compile la version
-   **Windows**, l'**APK Android**, ou les deux, et affiche le suivi de la
-   compilation (étape en cours, barre de progression, temps écoulé, journal).
+2. Double-clique sur **`Install.cmd`**. Choisis le **dossier d'installation**
+   (le jeu et tes sauvegardes y vont ; par défaut `Documents\GB Solo Legacy`),
+   puis compile la version **Windows**, l'**APK Android**, ou les deux.
+   L'installeur affiche le suivi de la compilation (étape en cours, barre de
+   progression, temps écoulé, journal).
+3. **Mises à jour** : extrais la nouvelle version où tu veux, mets tes ROMs dans
+   son dossier `Roms` et relance `Install.cmd` avec le même dossier
+   d'installation. Avec *Keep the build cache* coché (~5 Go dans
+   `%LOCALAPPDATA%\GBSoloLegacy\cache`), seul ce qui a changé est recompilé :
+   quelques minutes au lieu de 10 à 20. *Clear cache* libère la place quand tu
+   veux.
 
 Ou depuis PowerShell :
 
@@ -153,10 +186,12 @@ cd GB-Solo-Legacy
   tourne à fond). Android ajoute un JDK, le SDK/NDK Android et Gradle portables
   (~2 Go, une seule fois) et demande d'accepter les
   [conditions du SDK Android](https://developer.android.com/studio/terms).
-- **Espace disque** : jusqu'à ~5 Go pendant le build, nettoyés à la fin
-  (`.\build.ps1 -Keep` garde les fichiers intermédiaires).
-- Résultat : `dist\GBSoloLegacy\GBSoloLegacy.exe` et `dist\GBSoloLegacy.apk`.
-  Les sauvegardes sont dans `dist\GBSoloLegacy\saves\`.
+- **Espace disque** : jusqu'à ~5 Go pendant le build, nettoyés à la fin sauf
+  si tu gardes le cache de compilation (`.\build.ps1 -Keep` garde les fichiers
+  intermédiaires).
+- Résultat avec l'installeur : `GBSoloLegacy.exe` et `GBSoloLegacy.apk` dans ton
+  dossier d'installation, sauvegardes dans son dossier `saves\`. Avec
+  `build.ps1` : `dist\GBSoloLegacy\GBSoloLegacy.exe` et `dist\GBSoloLegacy.apk`.
 
 Options utiles : `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
 `GBSoloLegacy.exe --exchange`, `.\build.ps1 -Clean`.

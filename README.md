@@ -38,6 +38,9 @@ folder and **trading between your own save files**:
   trainer name and ID, and trade notifications ("Trade ready: PIDGEY is waiting!").
 - **Delete a save**: in a game's panel, *Delete save*, then type the game's name
   to confirm. **Options > Delete all saves** erases every save (type `DELETE ALL`).
+- **Sync Pokédex**: Options > *Sync Pokédex* shares what you caught and saw
+  between all your existing saves (each game up to its own Pokédex: 151, 251 or
+  386). It cannot be undone, so you type `SYNC` to confirm.
 
 ### Trading between your saves
 1. **Deposit**: talk to the trade receptionist and pick a Pokémon from your
@@ -67,6 +70,25 @@ folder and **trading between your own save files**:
 - **Marina** appears in your house once you have caught 100 Pokémon and gives
   you a **Mew** (original distribution trainer "GF"). Your mother calls you to
   let you know.
+
+- **19 PC boxes** instead of 12: in the PC, *Change box* shows two pages
+  (Left / Right). Boxes 13-19 are kept in `saves/<game>.boxes` (synced to the
+  cloud and deleted with the save, like the `.sav`).
+
+### Extras in Gold / Silver / Crystal
+- Once you have beaten the **Pokémon League**, your mother calls: a visitor
+  from Ilex Forest is waiting at home. The **Shrine keeper** gives you a
+  **Celebi** (level 30) in your house.
+
+### Second and third starter (all games)
+- After the **2nd badge**, the professor's aide calls you and waits by the
+  Pokémon Center of the 2nd gym's town; after the **5th badge**, by the one of
+  the 5th gym's town. He offers the starters you don't have yet (level 5), one
+  at a time.
+- Red / Blue / Yellow: Cerulean and Fuchsia. Gold / Silver / Crystal: Azalea and
+  Cianwood (Prof. Elm calls on the Pokégear). Ruby / Sapphire / Emerald:
+  Dewford and Petalburg (message on the PokéNav). FireRed / LeafGreen: Cerulean
+  and Fuchsia. In Gen 3 the aide appears after your first step on the map.
 
 ### Cloud saves (WebDAV)
 - Sync your saves between PC and phone with **your own WebDAV server**:
@@ -130,9 +152,15 @@ internet connection for the first build, and [Rust](https://rustup.rs) for the
 GBA games (they are skipped if Rust is missing).
 
 1. Put your ROMs (.gb, .gbc, .gba) in a folder named `Roms`.
-2. Double-click **`Install.cmd`**. The installer builds the **Windows**
-   version, the **Android** APK, or both, and shows the progress of the
-   compilation (current step, progress bar, elapsed time, log).
+2. Double-click **`Install.cmd`**. Choose the **install folder** (the game and
+   your saves go there; by default `Documents\GB Solo Legacy`), then build the
+   **Windows** version, the **Android** APK, or both. The installer shows the
+   progress of the compilation (current step, progress bar, elapsed time, log).
+3. **Updates**: extract the new version anywhere, put your ROMs in its `Roms`
+   folder and run `Install.cmd` again with the same install folder. With
+   *Keep the build cache* checked (about 5 GB in
+   `%LOCALAPPDATA%\GBSoloLegacy\cache`), only what changed is recompiled: a
+   few minutes instead of 10-20. *Clear cache* frees the space at any time.
 
 Or from PowerShell:
 
@@ -149,10 +177,11 @@ cd GB-Solo-Legacy
   100%). Android adds a portable JDK, Android SDK/NDK and Gradle (about 2 GB,
   once) and requires accepting the
   [Android SDK license terms](https://developer.android.com/studio/terms).
-- **Disk space**: up to about 5 GB during the build, cleaned at the end
-  (`.\build.ps1 -Keep` keeps the intermediate files).
-- Output: `dist\GBSoloLegacy\GBSoloLegacy.exe` and `dist\GBSoloLegacy.apk`.
-  Saves are in `dist\GBSoloLegacy\saves\`.
+- **Disk space**: up to about 5 GB during the build, cleaned at the end unless
+  you keep the build cache (`.\build.ps1 -Keep` keeps the intermediate files).
+- Output with the installer: `GBSoloLegacy.exe` and `GBSoloLegacy.apk` in your
+  install folder, saves in its `saves\` folder. With `build.ps1`:
+  `dist\GBSoloLegacy\GBSoloLegacy.exe` and `dist\GBSoloLegacy.apk`.
 
 Useful options: `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
 `GBSoloLegacy.exe --exchange`, `.\build.ps1 -Clean`.

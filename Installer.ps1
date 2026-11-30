@@ -14,6 +14,15 @@ public static class GbSoloLineSink {
 "@
 
 $root = $PSScriptRoot
+# Réglages de l'installeur et cache de compilation (hors du dossier du jeu)
+$cfgDir = Join-Path $env:LOCALAPPDATA "GBSoloLegacy"
+$cfgFile = Join-Path $cfgDir "installer.ini"
+$workDir = Join-Path $cfgDir "cache\workspace"
+$cfg = @{ dir = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "GB Solo Legacy"); cache = "1" }
+if (Test-Path $cfgFile) {
+    foreach ($l in Get-Content $cfgFile -Encoding UTF8) { if ($l -match '^(\w+)=(.*)$') { $cfg[$Matches[1]] = $Matches[2] } }
+}
+$script:installDir = $cfg.dir
 $bash = Join-Path ${env:ProgramFiles} "Git\bin\bash.exe"
 if (-not (Test-Path $bash)) { $bash = (Get-Command bash -ErrorAction SilentlyContinue).Source }
 
@@ -26,7 +35,7 @@ $accent = [System.Drawing.Color]::FromArgb(90, 150, 240)
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "GB Solo Legacy - Installer"
-$form.Size = New-Object System.Drawing.Size(760, 640)
+$form.Size = New-Object System.Drawing.Size(760, 740)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = $bg
 $form.ForeColor = $fg
@@ -59,48 +68,87 @@ function Add-Check($text, $x, $y, $w, $checked) {
 Add-Label "GB SOLO LEGACY" 24 16 400 34 18 $fg $true | Out-Null
 Add-Label "Builds the games from your own ROMs (Roms folder). Nothing is installed system-wide." 26 52 700 22 9.5 $dim | Out-Null
 
-$cbWin = Add-Check "Windows  (dist\GBSoloLegacy\GBSoloLegacy.exe)" 26 88 460 $true
-$cbAnd = Add-Check "Android  (dist\GBSoloLegacy.apk, arm64 phones)" 26 116 460 $false
-$cbLic = Add-Check "I accept the Android SDK license terms (required for Android)" 50 144 520 $false
+Add-Label "Install folder (the game and your saves go here)" 26 84 500 20 9.5 $fg $true | Out-Null
+$dirBox = New-Object System.Windows.Forms.TextBox
+$dirBox.Location = New-Object System.Drawing.Point(26, 108)
+$dirBox.Size = New-Object System.Drawing.Size(560, 24)
+$dirBox.BackColor = $panel
+$dirBox.ForeColor = $fg
+$dirBox.Text = $cfg.dir
+$form.Controls.Add($dirBox)
+$browse = New-Object System.Windows.Forms.Button
+$browse.Text = "Browse..."
+$browse.Location = New-Object System.Drawing.Point(598, 106)
+$browse.Size = New-Object System.Drawing.Size(120, 28)
+$browse.FlatStyle = "Flat"
+$browse.Add_Click({
+    $d = New-Object System.Windows.Forms.FolderBrowserDialog
+    $d.Description = "Choose where to install GB Solo Legacy"
+    if (Test-Path $dirBox.Text) { $d.SelectedPath = $dirBox.Text }
+    if ($d.ShowDialog() -eq "OK") {
+        $dirBox.Text = if ((Split-Path $d.SelectedPath -Leaf) -eq "GB Solo Legacy") { $d.SelectedPath } else { Join-Path $d.SelectedPath "GB Solo Legacy" }
+    }
+})
+$form.Controls.Add($browse)
+
+$cbWin = Add-Check "Windows  (GBSoloLegacy.exe in the install folder)" 26 146 460 $true
+$cbAnd = Add-Check "Android  (GBSoloLegacy.apk in the install folder, arm64 phones)" 26 174 520 $false
+$cbLic = Add-Check "I accept the Android SDK license terms (required for Android)" 50 202 520 $false
 $cbLic.Enabled = $false
 $lnk = New-Object System.Windows.Forms.LinkLabel
 $lnk.Text = "Read the terms"
-$lnk.Location = New-Object System.Drawing.Point(572, 148)
+$lnk.Location = New-Object System.Drawing.Point(572, 206)
 $lnk.Size = New-Object System.Drawing.Size(150, 20)
 $lnk.LinkColor = $accent
 $lnk.Add_LinkClicked({ Start-Process "https://developer.android.com/studio/terms" })
 $form.Controls.Add($lnk)
-$cbKeep = Add-Check "Keep intermediate build files (faster rebuilds, several GB)" 26 176 520 $false
+$cbKeep = Add-Check "Keep the build cache to speed up the next update" 26 236 440 ($cfg.cache -eq "1")
+$clear = New-Object System.Windows.Forms.LinkLabel
+$clear.Text = "Clear cache"
+$clear.Location = New-Object System.Drawing.Point(572, 240)
+$clear.Size = New-Object System.Drawing.Size(150, 20)
+$clear.LinkColor = $accent
+$clear.Add_LinkClicked({
+    if ($script:proc) { return }
+    if (-not (Test-Path $workDir)) {
+        [System.Windows.Forms.MessageBox]::Show("The build cache is already empty.", "GB Solo Legacy") | Out-Null
+        return
+    }
+    $r = [System.Windows.Forms.MessageBox]::Show("Delete the build cache?`n$workDir`n`nYour game and saves are not affected; the next build will take 10-20 minutes again.", "GB Solo Legacy", "YesNo", "Question")
+    if ($r -eq "Yes") { Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue }
+})
+$form.Controls.Add($clear)
+Add-Label "Keeps the compiler and the compiled files (about 5 GB) in $workDir. The next version then only recompiles what changed: a few minutes instead of 10-20. Unchecked, they are deleted at the end of the build." 50 262 670 52 8.5 $dim | Out-Null
 $cbWin.Enabled = $false # le jeu PC est toujours compilé (base de l'APK)
 
-$info = Add-Label "" 26 208 700 40 9 $dim
+$info = Add-Label "" 26 318 700 40 9 $dim
 $cbAnd.Add_CheckedChanged({
     $cbLic.Enabled = $cbAnd.Checked
     $info.Text = if ($cbAnd.Checked) {
         "Android also downloads a portable JDK, Android SDK/NDK and Gradle (~2 GB, once) and needs Rust for the GBA games. Expect 30-60 minutes the first time."
-    } else { "Windows build: 10-20 minutes, up to ~5 GB of temporary disk space (cleaned at the end)." }
+    } else { "Windows build: 10-20 minutes the first time, up to ~5 GB of disk space." }
 })
-$info.Text = "Windows build: 10-20 minutes, up to ~5 GB of temporary disk space (cleaned at the end)."
+$info.Text = "Windows build: 10-20 minutes the first time, up to ~5 GB of disk space."
 
-$phase = Add-Label "Ready." 26 256 700 24 11 $fg $true
-$step = Add-Label "" 26 282 700 22 9.5 $dim
+$phase = Add-Label "Ready." 26 362 700 24 11 $fg $true
+$step = Add-Label "" 26 388 700 22 9.5 $dim
 
 $bar = New-Object System.Windows.Forms.ProgressBar
-$bar.Location = New-Object System.Drawing.Point(26, 310)
+$bar.Location = New-Object System.Drawing.Point(26, 416)
 $bar.Size = New-Object System.Drawing.Size(692, 18)
 $bar.Minimum = 0
 $bar.Maximum = 1000
 $form.Controls.Add($bar)
-$pct = Add-Label "" 26 332 340 20 9 $dim
-$clock = Add-Label "" 520 332 198 20 9 $dim
+$pct = Add-Label "" 26 438 340 20 9 $dim
+$clock = Add-Label "" 520 438 198 20 9 $dim
 $clock.TextAlign = "TopRight"
 
 $log = New-Object System.Windows.Forms.TextBox
 $log.Multiline = $true
 $log.ScrollBars = "Vertical"
 $log.ReadOnly = $true
-$log.Location = New-Object System.Drawing.Point(26, 358)
-$log.Size = New-Object System.Drawing.Size(692, 180)
+$log.Location = New-Object System.Drawing.Point(26, 464)
+$log.Size = New-Object System.Drawing.Size(692, 170)
 $log.BackColor = $panel
 $log.ForeColor = $fg
 $log.BorderStyle = "None"
@@ -109,7 +157,7 @@ $form.Controls.Add($log)
 
 $btn = New-Object System.Windows.Forms.Button
 $btn.Text = "Install"
-$btn.Location = New-Object System.Drawing.Point(598, 552)
+$btn.Location = New-Object System.Drawing.Point(598, 648)
 $btn.Size = New-Object System.Drawing.Size(120, 34)
 $btn.FlatStyle = "Flat"
 $btn.BackColor = $accent
@@ -117,11 +165,11 @@ $btn.ForeColor = [System.Drawing.Color]::White
 $form.Controls.Add($btn)
 $open = New-Object System.Windows.Forms.Button
 $open.Text = "Open folder"
-$open.Location = New-Object System.Drawing.Point(466, 552)
+$open.Location = New-Object System.Drawing.Point(466, 648)
 $open.Size = New-Object System.Drawing.Size(120, 34)
 $open.FlatStyle = "Flat"
 $open.Visible = $false
-$open.Add_Click({ Start-Process (Join-Path $root "dist") })
+$open.Add_Click({ Start-Process $script:installDir })
 $form.Controls.Add($open)
 
 # --- progression ---------------------------------------------------------------
@@ -237,9 +285,33 @@ $btn.Add_Click({
         $r = [System.Windows.Forms.MessageBox]::Show("Rust (https://rustup.rs) is not installed: the GBA games will be skipped. Continue anyway?", "GB Solo Legacy", "YesNo", "Warning")
         if ($r -ne "Yes") { return }
     }
+    $dir = $dirBox.Text.Trim()
+    if (-not $dir -or -not [System.IO.Path]::IsPathRooted($dir)) {
+        [System.Windows.Forms.MessageBox]::Show("Choose an install folder (full path).", "GB Solo Legacy") | Out-Null
+        return
+    }
+    if ($dir.Contains("'") -or $dir.Contains('"')) {
+        [System.Windows.Forms.MessageBox]::Show("The install folder path cannot contain quotes.", "GB Solo Legacy") | Out-Null
+        return
+    }
+    try { New-Item -ItemType Directory -Force -Path (Join-Path $dir "saves") -ErrorAction Stop | Out-Null } catch {
+        [System.Windows.Forms.MessageBox]::Show("Cannot create the install folder:`n$dir", "GB Solo Legacy") | Out-Null
+        return
+    }
+    $script:installDir = $dir
+    New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
+    Set-Content -Path $cfgFile -Encoding UTF8 -Value @("dir=$dir", "cache=$(if ($cbKeep.Checked) { '1' } else { '0' })")
+    # Sauvegardes d'une installation précédente (dist\ du dossier des sources) : copiées, jamais déplacées
+    $oldSaves = Join-Path $root "dist\GBSoloLegacy\saves"
+    $newSaves = Join-Path $dir "saves"
+    if ((Test-Path $oldSaves) -and -not (Get-ChildItem $newSaves -Filter *.sav -ErrorAction SilentlyContinue) -and
+        ((Resolve-Path $oldSaves).Path -ne (Resolve-Path $newSaves).Path)) {
+        Copy-Item -Path (Join-Path $oldSaves "*") -Destination $newSaves -Recurse -ErrorAction SilentlyContinue
+    }
+    $unix = { param($p) "'" + ($p -replace '\\', '/') + "'" }
     $opts = @("--windows")
     if ($cbAnd.Checked) { $opts += "--android"; $opts += "--accept-android-licenses" }
-    if ($cbKeep.Checked) { $opts += "--keep" }
+    $opts += "--dist"; $opts += (& $unix $dir)
     $script:ranges = if ($cbAnd.Checked) {
         @{ "windows" = @(0, 60); "android-setup" = @(60, 75); "android" = @(75, 100) }
     } else { @{ "windows" = @(0, 100) } }
@@ -250,8 +322,16 @@ $btn.Add_Click({
     $bar.Value = 0
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $bash
-    $script_ = (Join-Path $root "scripts/install.sh") -replace '\\', '/'
-    $psi.Arguments = "-c `"bash '$script_' $($opts -join ' ') < /dev/null 2>&1`""
+    if ($cbKeep.Checked) {
+        # cache : les sources sont recopiées (fichiers modifiés seulement) dans un
+        # espace de compilation fixe, compilé sans nettoyage à la fin
+        $stage = & $unix (Join-Path $root "scripts/stage.sh")
+        $install = & $unix (Join-Path $workDir "scripts/install.sh")
+        $cmd = "echo 'Preparing the build cache...'; bash $stage $(& $unix $root) $(& $unix $workDir) && bash $install $($opts -join ' ') --keep"
+    } else {
+        $cmd = "bash $(& $unix (Join-Path $root 'scripts/install.sh')) $($opts -join ' ')"
+    }
+    $psi.Arguments = "-c `"($cmd) < /dev/null 2>&1`""
     $psi.WorkingDirectory = $root
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true

@@ -25,8 +25,9 @@ echo "sdk.dir=$(win "$ANDROID_HOME")" > "$ROOT/android/local.properties"
 JNI="$ROOT/android/app/src/main/jniLibs/arm64-v8a"
 ASSETS="$ROOT/android/app/src/main/assets/gba"
 rm -rf "$JNI" "$ASSETS"
-GBA_SRC="$ROOT/dist/GBSoloLegacy/saves"
-RECOMP="$ROOT/dist/GBSoloLegacy/gba/recomp.exe"
+DIST="${GBSOLO_DIST:-$ROOT/dist/GBSoloLegacy}"
+GBA_SRC="$DIST/saves"
+RECOMP="$DIST/gba/recomp.exe"
 GBA_IDS=()
 for id in ruby sapphire emerald firered leafgreen; do [[ -f "$GBA_SRC/$id.gba" ]] && GBA_IDS+=("$id"); done
 if [[ ${#GBA_IDS[@]} -gt 0 && -x "$RECOMP" ]]; then
@@ -59,7 +60,7 @@ mkdir -p "$ROOT/android/app/src/main/assets/ui"
 cp "$ROOT/assets/launcher/"* "$ROOT/android/app/src/main/assets/ui/"
 # --- Shaders RetroArch : seulement les presets de la liste du lanceur ------------
 # (kCurated dans src/launcher/shader.cpp) et les fichiers dont ils dépendent.
-SH_SRC="$ROOT/dist/GBSoloLegacy/shaders"
+SH_SRC="$DIST/shaders"
 SH_DST="$ROOT/android/app/src/main/assets/shaders"
 rm -rf "$SH_DST"
 if [[ -d "$SH_SRC" ]]; then
@@ -72,6 +73,7 @@ if [[ -d "$SH_SRC" ]]; then
     echo "   ${#presets[@]} presets, $(find "$SH_DST" -type f | wc -l) fichiers"
 fi
 gradle -p "$ROOT/android" --no-daemon :app:assembleRelease
-mkdir -p "$ROOT/dist"
-cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$ROOT/dist/GBSoloLegacy.apk"
-echo "APK : dist/GBSoloLegacy.apk"
+APK="${GBSOLO_APK:-$ROOT/dist/GBSoloLegacy.apk}"
+mkdir -p "$(dirname "$APK")"
+cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$APK"
+echo "APK : $APK"

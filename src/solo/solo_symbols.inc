@@ -6,6 +6,7 @@ SoloFar InternalClockTradeAnim;
 SoloFar PokedexOrder;
 SoloFar MonsterNames;
 SoloFar BaseStats;
+SoloFar ChangeBox;
 uint16_t Bankswitch;
 uint16_t PrintText;
 uint16_t DisplayPartyMenu;
@@ -78,6 +79,20 @@ uint16_t DisplayTextID;
 uint16_t wJoyIgnore;
 uint16_t wStatusFlags5;
 uint16_t wCurOpponent;
+uint16_t HandleMenuInput;
+uint16_t UpdateSprites;
+uint16_t wTileMap;
+uint16_t wTopMenuItemY;
+uint16_t wTopMenuItemX;
+uint16_t wMaxMenuItem;
+uint16_t wMenuWatchedKeys;
+uint16_t wLastMenuItem;
+uint16_t wMenuWatchMovingOutOfBounds;
+uint16_t hAutoBGTransferEnabled;
+uint16_t hUILayoutFlags;
+uint16_t wNumSigns;
+uint16_t wSignTextIDs;
+uint16_t wPlayerStarter;
 #else
     /* red (pokered.sym) */
     {
@@ -87,6 +102,7 @@ uint16_t wCurOpponent;
         .PokedexOrder = {0x10, 0x5024},
         .MonsterNames = {0x07, 0x421e},
         .BaseStats = {0x0e, 0x43de},
+        .ChangeBox = {0x1c, 0x78a1},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -159,6 +175,20 @@ uint16_t wCurOpponent;
         .wJoyIgnore = 0xcd6b,
         .wStatusFlags5 = 0xd730,
         .wCurOpponent = 0xd059,
+        .HandleMenuInput = 0x3abe,
+        .UpdateSprites = 0x2429,
+        .wTileMap = 0xc3a0,
+        .wTopMenuItemY = 0xcc24,
+        .wTopMenuItemX = 0xcc25,
+        .wMaxMenuItem = 0xcc28,
+        .wMenuWatchedKeys = 0xcc29,
+        .wLastMenuItem = 0xcc2a,
+        .wMenuWatchMovingOutOfBounds = 0xcc37,
+        .hAutoBGTransferEnabled = 0xffba,
+        .hUILayoutFlags = 0xfff6,
+        .wNumSigns = 0xd4b0,
+        .wSignTextIDs = 0xd4d1,
+        .wPlayerStarter = 0xd717,
     },
     /* blue (pokeblue.sym) */
     {
@@ -168,6 +198,7 @@ uint16_t wCurOpponent;
         .PokedexOrder = {0x10, 0x5024},
         .MonsterNames = {0x07, 0x421e},
         .BaseStats = {0x0e, 0x43de},
+        .ChangeBox = {0x1c, 0x78a1},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -240,6 +271,20 @@ uint16_t wCurOpponent;
         .wJoyIgnore = 0xcd6b,
         .wStatusFlags5 = 0xd730,
         .wCurOpponent = 0xd059,
+        .HandleMenuInput = 0x3abe,
+        .UpdateSprites = 0x2429,
+        .wTileMap = 0xc3a0,
+        .wTopMenuItemY = 0xcc24,
+        .wTopMenuItemX = 0xcc25,
+        .wMaxMenuItem = 0xcc28,
+        .wMenuWatchedKeys = 0xcc29,
+        .wLastMenuItem = 0xcc2a,
+        .wMenuWatchMovingOutOfBounds = 0xcc37,
+        .hAutoBGTransferEnabled = 0xffba,
+        .hUILayoutFlags = 0xfff6,
+        .wNumSigns = 0xd4b0,
+        .wSignTextIDs = 0xd4d1,
+        .wPlayerStarter = 0xd717,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -249,6 +294,7 @@ uint16_t wCurOpponent;
         .PokedexOrder = {0x10, 0x50b1},
         .MonsterNames = {0x3a, 0x4000},
         .BaseStats = {0x0e, 0x43de},
+        .ChangeBox = {0x1c, 0x7bea},
         .Bankswitch = 0x3e84,
         .PrintText = 0x3c36,
         .DisplayPartyMenu = 0x11c8,
@@ -321,5 +367,19 @@ uint16_t wCurOpponent;
         .wJoyIgnore = 0xcd6b,
         .wStatusFlags5 = 0xd72f,
         .wCurOpponent = 0xd058,
+        .HandleMenuInput = 0x3aab,
+        .UpdateSprites = 0x231c,
+        .wTileMap = 0xc3a0,
+        .wTopMenuItemY = 0xcc24,
+        .wTopMenuItemX = 0xcc25,
+        .wMaxMenuItem = 0xcc28,
+        .wMenuWatchedKeys = 0xcc29,
+        .wLastMenuItem = 0xcc2a,
+        .wMenuWatchMovingOutOfBounds = 0xcc37,
+        .hAutoBGTransferEnabled = 0xffba,
+        .hUILayoutFlags = 0xfffa,
+        .wNumSigns = 0xd4af,
+        .wSignTextIDs = 0xd4d0,
+        .wPlayerStarter = 0xd716,
     },
 #endif

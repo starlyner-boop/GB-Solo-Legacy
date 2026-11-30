@@ -351,10 +351,10 @@ index 32db16d..768be7a 100644
          suppress: 0,
 diff --git a/crates/recomp/src/solo_trade.rs b/crates/recomp/src/solo_trade.rs
 new file mode 100644
-index 0000000..14108f5
+index 0000000..642224c
 --- /dev/null
 +++ b/crates/recomp/src/solo_trade.rs
-@@ -0,0 +1,815 @@
+@@ -0,0 +1,1138 @@
 +//! GB Solo Legacy — Exchange Room receptionist for the Gen 3 games.
 +//!
 +//! At boot the cable-club attendant's script is redirected (in memory only,
@@ -397,6 +397,28 @@ index 0000000..14108f5
 +    main_in_battle: u32,
 +    battle_flags: u32,
 +    enemy_party: u32,
++    // 2nd / 3rd starter (badges 2 and 5): SaveBlock1 (address, or pointer to
++    // it), gMapHeader, offsets in SaveBlock1, first badge flag, VAR_STARTER_MON,
++    // 6 unused flags (given 2 / given 3 / call 2 / call 3 / choice lo / hi),
++    // an unused var (pending "call"), the two towns (group, num, x, y),
++    // the aide's graphics, the starters (VAR_STARTER_MON order) and their
++    // national dex numbers, and the word used for the "call".
++    sb1: u32,
++    sb1_is_ptr: bool,
++    map_header: u32,
++    flags_off: u32,
++    vars_off: u32,
++    templates_off: u32,
++    badge0: u16,
++    starter_var: u16,
++    aide_flag0: u16,
++    aide_var: u16,
++    aide_maps: [(u8, u8, i16, i16, &'static str); 2],
++    aide_gfx: u8,
++    starters: [u16; 3],
++    starters_nat: [u16; 3],
++    starter_names: [&'static str; 3],
++    prof: &'static str,
 +}
 +
 +// Addresses from the pret decompilation symbol files (symbols branch).
@@ -408,6 +430,12 @@ index 0000000..14108f5
 +        party: 0x0202_44ec, party_count: 0x0202_44e9, var_8004: 0x0203_75e0, var_result: 0x0203_75f0,
 +        str_var1: 0x0202_1cc4, save_block2: 0x0300_5d90, save_block2_is_ptr: true, frlg: false,
 +        main_in_battle: 0x0300_22c0 + 0x439, battle_flags: 0x0202_2fec, enemy_party: 0x0202_4744,
++        sb1: 0x0300_5d8c, sb1_is_ptr: true, map_header: 0x0203_7318,
++        flags_off: 0x1270, vars_off: 0x139c, templates_off: 0x0c70, badge0: 0x867, starter_var: 0x4023,
++        aide_flag0: 0x21, aide_var: 0x404E,
++        aide_maps: [(0, 11, 3, 11, "DEWFORD TOWN"), (0, 0, 21, 17, "PETALBURG CITY")],
++        aide_gfx: 46, starters: [277, 280, 283], starters_nat: [252, 255, 258],
++        starter_names: ["TREECKO", "TORCHIC", "MUDKIP"], prof: "PROF. BIRCH",
 +    },
 +    GameAddrs { // Ruby (U) rev 2
 +        code: b"AXVE", version: 2,
@@ -416,6 +444,12 @@ index 0000000..14108f5
 +        party: 0x0300_4360, party_count: 0x0300_4350, var_8004: 0x0202_e8cc, var_result: 0x0202_e8dc,
 +        str_var1: 0x0202_31cc, save_block2: 0x0202_4ea4, save_block2_is_ptr: false, frlg: false,
 +        main_in_battle: 0x0300_1770 + 0x43d, battle_flags: 0x0202_39f8, enemy_party: 0x0300_45c0,
++        sb1: 0x0202_5734, sb1_is_ptr: false, map_header: 0x0202_e828,
++        flags_off: 0x1220, vars_off: 0x1340, templates_off: 0x0c20, badge0: 0x807, starter_var: 0x4023,
++        aide_flag0: 0x21, aide_var: 0x404E,
++        aide_maps: [(0, 11, 3, 11, "DEWFORD TOWN"), (0, 0, 21, 17, "PETALBURG CITY")],
++        aide_gfx: 46, starters: [277, 280, 283], starters_nat: [252, 255, 258],
++        starter_names: ["TREECKO", "TORCHIC", "MUDKIP"], prof: "PROF. BIRCH",
 +    },
 +    GameAddrs { // Sapphire (U) rev 0
 +        code: b"AXPE", version: 0,
@@ -424,6 +458,12 @@ index 0000000..14108f5
 +        party: 0x0300_4360, party_count: 0x0300_4350, var_8004: 0x0202_e8cc, var_result: 0x0202_e8dc,
 +        str_var1: 0x0202_31cc, save_block2: 0x0202_4ea4, save_block2_is_ptr: false, frlg: false,
 +        main_in_battle: 0x0300_1770 + 0x43d, battle_flags: 0x0202_39f8, enemy_party: 0x0300_45c0,
++        sb1: 0x0202_5734, sb1_is_ptr: false, map_header: 0x0202_e828,
++        flags_off: 0x1220, vars_off: 0x1340, templates_off: 0x0c20, badge0: 0x807, starter_var: 0x4023,
++        aide_flag0: 0x21, aide_var: 0x404E,
++        aide_maps: [(0, 11, 3, 11, "DEWFORD TOWN"), (0, 0, 21, 17, "PETALBURG CITY")],
++        aide_gfx: 46, starters: [277, 280, 283], starters_nat: [252, 255, 258],
++        starter_names: ["TREECKO", "TORCHIC", "MUDKIP"], prof: "PROF. BIRCH",
 +    },
 +    GameAddrs { // FireRed (U) 1.0
 +        code: b"BPRE", version: 0,
@@ -432,6 +472,12 @@ index 0000000..14108f5
 +        party: 0x0202_4284, party_count: 0x0202_4029, var_8004: 0x0203_70c0, var_result: 0x0203_70d0,
 +        str_var1: 0x0202_1cd0, save_block2: 0x0300_500c, save_block2_is_ptr: true, frlg: true,
 +        main_in_battle: 0x0300_30f0 + 0x439, battle_flags: 0x0202_2b4c, enemy_party: 0x0202_402c,
++        sb1: 0x0300_5008, sb1_is_ptr: true, map_header: 0x0203_6dfc,
++        flags_off: 0x0ee0, vars_off: 0x1000, templates_off: 0x08e0, badge0: 0x820, starter_var: 0x4031,
++        aide_flag0: 0x2aa, aide_var: 0x40ab,
++        aide_maps: [(3, 3, 23, 20, "CERULEAN CITY"), (3, 7, 26, 32, "FUCHSIA CITY")],
++        aide_gfx: 55, starters: [1, 7, 4], starters_nat: [1, 7, 4],
++        starter_names: ["BULBASAUR", "SQUIRTLE", "CHARMANDER"], prof: "PROF. OAK",
 +    },
 +    GameAddrs { // LeafGreen (U) 1.0
 +        code: b"BPGE", version: 0,
@@ -440,6 +486,12 @@ index 0000000..14108f5
 +        party: 0x0202_4284, party_count: 0x0202_4029, var_8004: 0x0203_70c0, var_result: 0x0203_70d0,
 +        str_var1: 0x0202_1cd0, save_block2: 0x0300_500c, save_block2_is_ptr: true, frlg: true,
 +        main_in_battle: 0x0300_30f0 + 0x439, battle_flags: 0x0202_2b4c, enemy_party: 0x0202_402c,
++        sb1: 0x0300_5008, sb1_is_ptr: true, map_header: 0x0203_6dfc,
++        flags_off: 0x0ee0, vars_off: 0x1000, templates_off: 0x08e0, badge0: 0x820, starter_var: 0x4031,
++        aide_flag0: 0x2aa, aide_var: 0x40ab,
++        aide_maps: [(3, 3, 23, 20, "CERULEAN CITY"), (3, 7, 26, 32, "FUCHSIA CITY")],
++        aide_gfx: 55, starters: [1, 7, 4], starters_nat: [1, 7, 4],
++        starter_names: ["BULBASAUR", "SQUIRTLE", "CHARMANDER"], prof: "PROF. OAK",
 +    },
 +];
 +
@@ -579,6 +631,274 @@ index 0000000..14108f5
 +    true
 +}
 +
++// ------------------------------------------------------- 2nd and 3rd starters
++//
++// After the 2nd badge, the professor's aide "calls" (a message shown by an
++// ON_FRAME map script we add to the current map) and waits by the POKéMON
++// CENTER of the 2nd gym's town; after the 5th badge, of the 5th gym's town.
++// He offers the starters the player doesn't have, at level 5, one by one.
++//
++// The game copies the map's object templates into SaveBlock1 and spawns
++// them from there, counting them with gMapHeader.events->objectEventCount.
++// On the right map we point gMapHeader.events at a copy (in the free ROM
++// area) with one more template, and write that template into SaveBlock1:
++// the aide appears with the next camera move. Both are rebuilt by the game
++// on every map load, so we check every frame.
++
++const ST_BASE: u32 = BASE + 0x1000;
++const ST_EVENTS: u32 = ST_BASE; // MapEvents copy (16 bytes)
++const ST_TEMPLATES: u32 = ST_BASE + 0x10; // up to 64 templates of 24 bytes
++const ST_MAPSCRIPTS: u32 = ST_BASE + 0x620; // map script list copy
++const ST_FRAMETABLE: u32 = ST_BASE + 0x660; // ON_FRAME table copy
++const ST_SCRIPT: u32 = ST_BASE + 0x700; // aide script and texts
++const ST_CALL: u32 = ST_BASE + 0xD00; // "call" script and text
++const TEMPLATE: u32 = 24;
++const MOVEMENT_FACE_DOWN: u8 = 8;
++const AIDE_LEVEL: u8 = 5;
++const VAR_8004: u16 = 0x8004;
++
++fn sb1(m: &mut Machine, g: &GameAddrs) -> u32 {
++    if g.sb1_is_ptr { read32(m, g.sb1) } else { g.sb1 }
++}
++fn flag(m: &mut Machine, g: &GameAddrs, f: u16) -> bool {
++    let a = sb1(m, g) + g.flags_off + (f as u32 >> 3);
++    read8(m, a) & (1 << (f & 7)) != 0
++}
++fn var(m: &mut Machine, g: &GameAddrs, v: u16) -> u16 {
++    let a = sb1(m, g) + g.vars_off + (v as u32 - 0x4000) * 2;
++    read16(m, a)
++}
++fn set_var(m: &mut Machine, g: &GameAddrs, v: u16, x: u16) {
++    let a = sb1(m, g) + g.vars_off + (v as u32 - 0x4000) * 2;
++    write16(m, a, x);
++}
++fn badges(m: &mut Machine, g: &GameAddrs) -> u32 {
++    (0..8).filter(|&i| flag(m, g, g.badge0 + i)).count() as u32
++}
++// aide flags: 0 given (badge 2), 1 given (badge 5), 2 / 3 call done, 4-5 choice at badge 2
++fn aide_flag(g: &GameAddrs, n: u16) -> u16 {
++    g.aide_flag0 + n
++}
++fn stage_open(m: &mut Machine, g: &GameAddrs, stage: usize) -> bool {
++    let need = if stage == 0 { 2 } else { 5 };
++    if badges(m, g) < need || flag(m, g, aide_flag(g, stage as u16)) {
++        return false;
++    }
++    stage == 0 || flag(m, g, aide_flag(g, 0)) // the 3rd after the 2nd
++}
++fn candidates(m: &mut Machine, g: &GameAddrs, stage: usize) -> Vec<usize> {
++    let own = var(m, g, g.starter_var) as usize;
++    let chosen = if stage == 1 {
++        (flag(m, g, aide_flag(g, 4)) as usize) | ((flag(m, g, aide_flag(g, 5)) as usize) << 1)
++    } else {
++        0
++    };
++    (0..3).filter(|&i| i != own && chosen != i + 1).collect()
++}
++fn on_map(m: &mut Machine, g: &GameAddrs, stage: usize) -> bool {
++    let b = sb1(m, g);
++    let (grp, num, ..) = g.aide_maps[stage];
++    read8(m, b + 4) == grp && read8(m, b + 5) == num
++}
++
++fn starters(m: &mut Machine, st: &mut State) {
++    let g = st.game;
++    if sb1(m, g) < 0x0200_0000 {
++        return; // no save loaded yet
++    }
++    let events = read32(m, g.map_header + 4);
++    for stage in 0..2 {
++        if !stage_open(m, g, stage) {
++            continue;
++        }
++        let cands = candidates(m, g, stage);
++        if cands.is_empty() {
++            continue;
++        }
++        if on_map(m, g, stage) {
++            if events != ST_EVENTS && events >= 0x0800_0000 {
++                place_aide(m, g, stage, &cands, events);
++            }
++            return;
++        }
++        if !flag(m, g, aide_flag(g, 2 + stage as u16)) {
++            let scripts = read32(m, g.map_header + 8);
++            if scripts != ST_MAPSCRIPTS && scripts >= 0x0800_0000 {
++                add_call(m, g, stage, scripts);
++            }
++            return;
++        }
++    }
++}
++
++fn rom_write(m: &mut Machine, a: u32, d: &[u8]) {
++    let off = (a - 0x0800_0000) as usize;
++    m.bus.rom[off..off + d.len()].copy_from_slice(d);
++}
++
++fn place_aide(m: &mut Machine, g: &GameAddrs, stage: usize, cands: &[usize], events: u32) {
++    let ev = read_bytes(m, events, 20);
++    let count = ev[0] as u32;
++    if count >= 60 {
++        return;
++    }
++    let objs = u32::from_le_bytes([ev[4], ev[5], ev[6], ev[7]]);
++    let mut table = if count > 0 { read_bytes(m, objs, (count * TEMPLATE) as usize) } else { Vec::new() };
++    let local_id = (0..count).map(|i| table[(i * TEMPLATE) as usize]).max().unwrap_or(0) + 1;
++    let (_, _, x, y, _) = g.aide_maps[stage];
++    let mut t = vec![0u8; TEMPLATE as usize];
++    t[0] = local_id;
++    t[1] = g.aide_gfx;
++    t[4..6].copy_from_slice(&x.to_le_bytes());
++    t[6..8].copy_from_slice(&y.to_le_bytes());
++    t[8] = 3; // elevation
++    t[9] = MOVEMENT_FACE_DOWN;
++    t[16..20].copy_from_slice(&ST_SCRIPT.to_le_bytes());
++    t[20..22].copy_from_slice(&aide_flag(g, stage as u16).to_le_bytes()); // hidden once given
++    let script = aide_script(g, stage, cands, local_id);
++    if script.len() > (ST_CALL - ST_SCRIPT) as usize {
++        return;
++    }
++    rom_write(m, ST_SCRIPT, &script);
++    table.extend_from_slice(&t);
++    rom_write(m, ST_TEMPLATES, &table);
++    let mut new_ev = ev[..20].to_vec();
++    new_ev[0] = (count + 1) as u8;
++    new_ev[4..8].copy_from_slice(&ST_TEMPLATES.to_le_bytes());
++    rom_write(m, ST_EVENTS, &new_ev);
++    let b = sb1(m, g);
++    write_bytes(m, b + g.templates_off + count * TEMPLATE, &t);
++    let hdr = g.map_header + 4;
++    write_bytes(m, hdr, &ST_EVENTS.to_le_bytes());
++    eprintln!("[SOLO] Starter: the aide waits in {}", g.aide_maps[stage].4);
++}
++
++fn aide_script(g: &GameAddrs, stage: usize, cands: &[usize], local_id: u8) -> Vec<u8> {
++    let mut a = Asm { code: Vec::new(), labels: Default::default(), fixups: Vec::new(), base: ST_SCRIPT };
++    const NEXT: [&str; 3] = ["next0", "next1", "next2"];
++    const OFFER: [&str; 3] = ["t_offer0", "t_offer1", "t_offer2"];
++    a.b(&[0x6A, 0x5A]); // lock, faceplayer
++    a.message("t_intro").b(&[0x6D]);
++    for (k, &c) in cands.iter().enumerate() {
++        a.message(OFFER[k]).b(&[0x6E, 20, 8]); // yesnobox
++        a.compare(VAR_RESULT, 0).goto_if(EQ, NEXT[k]);
++        a.b(&[0x79]).h(g.starters[c]).b(&[AIDE_LEVEL]).h(0).w(0).w(0).b(&[0]); // givemon
++        a.compare(VAR_RESULT, 2).goto_if(EQ, "full");
++        a.setvar(VAR_8004, g.starters_nat[c]).hookcall(H_DEX_SEEN).hookcall(H_DEX_CAUGHT);
++        a.b(&[0x29]).h(aide_flag(g, stage as u16)); // setflag given
++        a.b(&[0x29]).h(aide_flag(g, 2 + stage as u16)); // no more call
++        if stage == 0 {
++            if (c + 1) & 1 != 0 {
++                a.b(&[0x29]).h(aide_flag(g, 4));
++            }
++            if (c + 1) & 2 != 0 {
++                a.b(&[0x29]).h(aide_flag(g, 5));
++            }
++        }
++        a.message("t_bye").b(&[0x6D, 0x68]);
++        a.b(&[0x53]).h(local_id as u16); // removeobject
++        a.b(&[0x6C, 0x02]); // release, end
++        a.label(NEXT[k]);
++    }
++    a.message("t_later").goto("end");
++    a.label("full").message("t_full");
++    a.label("end").b(&[0x6D, 0x68, 0x6C, 0x02]);
++    let intro = format!(
++        "Hi, {{PLAYER}}!\nI'm {}'s AIDE.\x0cThe PROF. saw your BADGES.\nHe wants you to raise one more\x0cstarter POKéMON!",
++        g.prof
++    );
++    let mut texts: Vec<(&'static str, String)> = vec![("t_intro", intro)];
++    for (k, &c) in cands.iter().enumerate() {
++        texts.push((OFFER[k], format!("Would you like {}?", g.starter_names[c])));
++    }
++    texts.push(("t_bye", "{PLAYER} received the POKéMON!\x0cTake good care of it!".to_string()));
++    texts.push(("t_later", "Come back if you change\nyour mind!".to_string()));
++    texts.push(("t_full", "Your party and PC are full!\nMake some room and come back.".to_string()));
++    for (l, t) in &texts {
++        a.label(l);
++        let bytes = enc(t);
++        a.b(&bytes);
++    }
++    for (pos, l) in std::mem::take(&mut a.fixups) {
++        let addr = a.labels[l];
++        a.code[pos..pos + 4].copy_from_slice(&addr.to_le_bytes());
++    }
++    a.code
++}
++
++/// Adds an ON_FRAME entry (aide var == 1) to the current map's scripts; the
++/// game runs it as soon as the player can move.
++fn add_call(m: &mut Machine, g: &GameAddrs, stage: usize, scripts: u32) {
++    // original list: [type u8][ptr u32]... 0
++    let mut list = Vec::new();
++    let mut frame_table = 0u32;
++    let mut p = scripts;
++    for _ in 0..8 {
++        let t = read8(m, p);
++        if t == 0 {
++            break;
++        }
++        let ptr = read32(m, p + 1);
++        if t == 2 {
++            frame_table = ptr;
++        } else {
++            list.push((t, ptr));
++        }
++        p += 5;
++    }
++    // our ON_FRAME table first, then the map's own entries
++    let mut table = Vec::new();
++    table.extend_from_slice(&g.aide_var.to_le_bytes());
++    table.extend_from_slice(&1u16.to_le_bytes());
++    table.extend_from_slice(&ST_CALL.to_le_bytes());
++    if frame_table != 0 {
++        for _ in 0..12 {
++            let v = read16(m, frame_table);
++            if v == 0 {
++                break;
++            }
++            table.extend_from_slice(&read_bytes(m, frame_table, 8));
++            frame_table += 8;
++        }
++    }
++    table.extend_from_slice(&0u16.to_le_bytes());
++    let mut new_list = vec![2u8];
++    new_list.extend_from_slice(&ST_FRAMETABLE.to_le_bytes());
++    for (t, ptr) in list {
++        new_list.push(t);
++        new_list.extend_from_slice(&ptr.to_le_bytes());
++    }
++    new_list.push(0);
++    // the "call"
++    let mut a = Asm { code: Vec::new(), labels: Default::default(), fixups: Vec::new(), base: ST_CALL };
++    a.b(&[0x69]); // lockall
++    a.message("t_call").b(&[0x6D, 0x68]);
++    a.setvar(g.aide_var, 0);
++    a.b(&[0x29]).h(aide_flag(g, 2 + stage as u16));
++    a.b(&[0x6B, 0x02]); // releaseall, end
++    let device = if g.frlg { "...Ring! Ring!\x0cIt's a call from" } else { "Bzzt! A message on the POKéNAV\nfrom" };
++    let text = format!(
++        "{} {}!\x0c{}: {{PLAYER}}!\n{} BADGES already? Great!\x0cMy AIDE has a gift for you.\nHe's waiting by the POKéMON\x0cCENTER in {}!",
++        device,
++        g.prof,
++        g.prof,
++        if stage == 0 { "Two" } else { "Five" },
++        g.aide_maps[stage].4
++    );
++    a.label("t_call");
++    let bytes = enc(&text);
++    a.b(&bytes);
++    for (pos, l) in std::mem::take(&mut a.fixups) {
++        let addr = a.labels[l];
++        a.code[pos..pos + 4].copy_from_slice(&addr.to_le_bytes());
++    }
++    rom_write(m, ST_CALL, &a.code);
++    rom_write(m, ST_FRAMETABLE, &table);
++    rom_write(m, ST_MAPSCRIPTS, &new_list);
++    set_var(m, g, g.aide_var, 1);
++    write_bytes(m, g.map_header + 8, &ST_MAPSCRIPTS.to_le_bytes());
++}
++
 +// ---------------------------------------------------------------- shiny rate
 +
 +/// Called once per frame. When a battle starts (gMain.inBattle goes up) and
@@ -594,10 +914,13 @@ index 0000000..14108f5
 +    }
 +    let mut guard = STATE.lock().unwrap();
 +    let Some(st) = guard.as_mut() else { return };
++    let in_battle = read8(m, st.game.main_in_battle) & 0x02 != 0;
++    if !in_battle {
++        starters(m, st);
++    }
 +    if st.shiny_rate == 0 {
 +        return;
 +    }
-+    let in_battle = read8(m, st.game.main_in_battle) & 0x02 != 0;
 +    let started = in_battle && !st.in_battle;
 +    st.in_battle = in_battle;
 +    if !started {

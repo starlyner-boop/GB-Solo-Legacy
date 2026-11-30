@@ -501,9 +501,11 @@ constexpr uint8_t PHONE_TEXT_ID = 0x40;
 constexpr uint16_t PHONE_ROUTINE = 0x140; /* fin de la zone de texte (textes < 0xE0) */
 constexpr uint16_t PHONE_PTR = 0x158;     /* pointeur de texte, puis octet de script */
 
+enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3 };
 struct Phone {
     bool pending = false;     /* message programmé, pas encore affiché */
     uint16_t saved_text_ptr = 0;
+    PhoneKind kind = CALL_MOM;
 };
 Phone g_phone;
 
@@ -518,12 +520,22 @@ void set_event(GBContext* ctx, const Symbols& s, int ev) {
 /* Au début d'un tour de la boucle du monde (JoypadOverworld) : si le palier
  * vient d'être atteint, on fait afficher le message par DisplayTextID au
  * retour de la fonction, comme une conversation normale. */
+bool starter_call_due(GBContext* ctx, const Symbols& s, int stage);
+
 void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
-    if (g_phone.pending || in_reds_house(ctx, s)) return;
-    if (event_set(ctx, s, PHONE_EVENT) || marina_given(ctx, s)) return;
+    if (g_phone.pending) return;
     if (gb_read8(ctx, s.wJoyIgnore) || gb_read8(ctx, s.wCurOpponent)) return;
     if (gb_read8(ctx, s.wStatusFlags5) & 0x80) return; /* déplacement scripté */
-    if (owned_count(ctx, s) < 100) return;
+    if (starter_call_due(ctx, s, 2)) {
+        g_phone.kind = CALL_STARTER2;
+    } else if (starter_call_due(ctx, s, 3)) {
+        g_phone.kind = CALL_STARTER3;
+    } else if (!in_reds_house(ctx, s) && !event_set(ctx, s, PHONE_EVENT) && !marina_given(ctx, s) &&
+               owned_count(ctx, s) >= 100) {
+        g_phone.kind = CALL_MOM;
+    } else {
+        return;
+    }
     const uint16_t ptr = (uint16_t)(ram.loop + PHONE_PTR);
     gb_write16(ctx, ptr, (uint16_t)(ptr + 2));
     gb_write8(ctx, (uint16_t)(ptr + 2), 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
@@ -542,9 +554,15 @@ void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
     g_phone.pending = true;
 }
 
+void starter_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int stage);
+
 void phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
     gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
     g_phone.pending = false;
+    if (g_phone.kind != CALL_MOM) {
+        starter_phone_show(ses, ctx, s, g_phone.kind == CALL_STARTER2 ? 2 : 3);
+        return;
+    }
     set_event(ctx, s, PHONE_EVENT);
     uint8_t player[NAME_LENGTH];
     read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
@@ -565,6 +583,221 @@ void phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
                      .cont("soon, OK?")
                      .para("...Click!")
                      .done());
+}
+
+/* --- Assistant du Prof. Chen : 2e et 3e starters (badges 2 et 5) -------------- */
+/* Après le 2e badge (Ondine), l'assistant appelle puis attend devant le Centre
+ * Pokémon d'Azuria ; après le 5e (Koga), devant celui de Parmanie. Il propose
+ * les starters que le joueur n'a pas encore (niveau 5), un par un.
+ * Drapeaux inutilisés des événements de Bourg Palette : 16/17 starter donné
+ * (badge 2 / badge 5), 18/19 appel reçu, 22-23 et 27-28 : starter choisi
+ * (1 Bulbizarre, 2 Salamèche, 3 Carapuce ; 0 aucun). */
+constexpr int EV_GIVEN2 = 16, EV_GIVEN3 = 17, EV_CALL2 = 18, EV_CALL3 = 19;
+constexpr int EV_CHOICE2 = 22, EV_CHOICE3 = 27;
+constexpr uint8_t MAP_CERULEAN = 0x03, MAP_FUCHSIA = 0x07;
+constexpr uint8_t SPRITE_COOLTRAINER_M = 0x07; /* dans les sprites chargés des deux villes */
+constexpr uint8_t STARTER_LEVEL = 5;
+constexpr uint8_t kStarters[3] = {0x99 /* Bulbizarre */, 0xB0 /* Salamèche */, 0xB1 /* Carapuce */};
+constexpr uint16_t AIDE_TABLE = 0x100; /* table de textes de la ville (textes < 0xA0 pendant l'échange) */
+
+int stage_badge(int stage) { return stage == 2 ? 1 : 4; } /* bit de wObtainedBadges */
+uint8_t stage_map(int stage) { return stage == 2 ? MAP_CERULEAN : MAP_FUCHSIA; }
+int given_event(int stage) { return stage == 2 ? EV_GIVEN2 : EV_GIVEN3; }
+
+int read_choice(GBContext* ctx, const Symbols& s, int stage) {
+    const int ev = stage == 2 ? EV_CHOICE2 : EV_CHOICE3;
+    return (event_set(ctx, s, ev) ? 1 : 0) | (event_set(ctx, s, ev + 1) ? 2 : 0);
+}
+void write_choice(GBContext* ctx, const Symbols& s, int stage, int choice) {
+    const int ev = stage == 2 ? EV_CHOICE2 : EV_CHOICE3;
+    if (choice & 1) set_event(ctx, s, ev);
+    if (choice & 2) set_event(ctx, s, ev + 1);
+}
+
+bool stage_open(GBContext* ctx, const Symbols& s, int stage) {
+    return (gb_read8(ctx, s.wObtainedBadges) >> stage_badge(stage)) & 1 && !event_set(ctx, s, given_event(stage));
+}
+
+/* Starters proposés : les trois, sans celui du joueur ni celui déjà offert. */
+std::vector<uint8_t> starter_candidates(GBContext* ctx, const Symbols& s, int stage) {
+    const uint8_t own = gb_read8(ctx, s.wPlayerStarter); /* Pikachu dans Jaune */
+    const int other = read_choice(ctx, s, stage == 2 ? 3 : 2);
+    std::vector<uint8_t> out;
+    for (int i = 0; i < 3; i++)
+        if (kStarters[i] != own && other != i + 1) out.push_back(kStarters[i]);
+    return out;
+}
+
+bool starter_call_due(GBContext* ctx, const Symbols& s, int stage) {
+    return stage_open(ctx, s, stage) && !event_set(ctx, s, stage == 2 ? EV_CALL2 : EV_CALL3) &&
+           gb_read8(ctx, s.wCurMap) != stage_map(stage) && !starter_candidates(ctx, s, stage).empty();
+}
+
+int aide_stage_here(GBContext* ctx, const Symbols& s) {
+    for (int stage = 2; stage <= 3; stage++)
+        if (gb_read8(ctx, s.wCurMap) == stage_map(stage) && stage_open(ctx, s, stage) &&
+            !starter_candidates(ctx, s, stage).empty())
+            return stage;
+    return 0;
+}
+
+void starter_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int stage) {
+    set_event(ctx, s, stage == 2 ? EV_CALL2 : EV_CALL3);
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    g_npc.first_step = true;
+    ses.step_end(TextBuilder()
+                     .text("...Ring! Ring!")
+                     .para("It's PROF.OAK's")
+                     .line("AIDE!")
+                     .para("AIDE: Hi, ")
+                     .name(player)
+                     .text("!")
+                     .line(stage == 2 ? "Two BADGES now!" : "Five BADGES now!")
+                     .para("I have a gift")
+                     .line("for you. Meet me")
+                     .cont("by the #MON")
+                     .cont(stage == 2 ? "CENTER in CERULEAN" : "CENTER in FUCHSIA")
+                     .cont("CITY!")
+                     .para("...Click!")
+                     .done());
+}
+
+/* Après LoadMapHeader : l'assistant devant le Centre Pokémon. */
+void aide_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+    const int stage = aide_stage_here(ctx, s);
+    if (!stage) return;
+    const uint8_t x = 18, y = stage == 2 ? 18 : 28; /* à gauche de la sortie du Centre */
+    const uint8_t n = gb_read8(ctx, s.wNumSprites);
+    int idx = 0;
+    for (uint8_t i = 1; i <= n; i++) /* déjà là (retour de combat) ? */
+        if (gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16)) == SPRITE_COOLTRAINER_M &&
+            gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4)) == y + 4 &&
+            gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5)) == x + 4)
+            idx = i;
+    /* numéro de texte libre : après ceux des PNJ et des panneaux de la ville */
+    uint8_t text_id = 0;
+    for (uint8_t i = 1; i <= n; i++) {
+        if ((int)i == idx) continue;
+        const uint8_t t = gb_read8(ctx, (uint16_t)(s.wMapSpriteData + (i - 1) * 2 + 1));
+        if (t > text_id) text_id = t;
+    }
+    for (uint8_t i = 0; i < gb_read8(ctx, s.wNumSigns); i++) {
+        const uint8_t t = gb_read8(ctx, (uint16_t)(s.wSignTextIDs + i));
+        if (t > text_id) text_id = t;
+    }
+    text_id++;
+    if (text_id > 30) return; /* table + script avant le message de la mère (+0x140) */
+    if (!idx) {
+        if (n >= 15) return;
+        idx = n + 1;
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), SPRITE_COOLTRAINER_M);
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(y + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(x + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 6), 0xFF); /* STAY */
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), 0xD0);   /* face vers le bas */
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2), 0);
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
+        gb_write8(ctx, s.wNumSprites, (uint8_t)idx);
+    }
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), text_id);
+    /* table de textes : celle de la ville + l'assistant (script Cable Club -> notre patch) */
+    const uint16_t table = (uint16_t)(ram.loop + AIDE_TABLE);
+    uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
+    if (orig == table) return; /* déjà redirigée (retour de combat : table intacte ?) */
+    for (int i = 0; i < 2 * (text_id - 1); i++)
+        gb_write8(ctx, (uint16_t)(table + i), gb_read8(ctx, (uint16_t)(orig + i)));
+    const uint16_t script = (uint16_t)(table + 2 * text_id);
+    gb_write16(ctx, (uint16_t)(table + 2 * (text_id - 1)), script);
+    gb_write8(ctx, script, 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+    gb_write16(ctx, s.wCurMapTextPtr, table);
+    fprintf(stderr, "[SOLO] Starter : l'assistant attend (badge %d)\n", stage == 2 ? 2 : 5);
+}
+
+enum AidePhase { AI_IDLE, AI_INTRO, AI_OFFER, AI_GIVING };
+struct Aide {
+    AidePhase phase = AI_IDLE;
+    int stage = 0;
+    size_t offer = 0;      /* candidat proposé */
+    uint8_t party_before = 0, box_before = 0;
+} g_aide;
+
+std::vector<uint8_t> aide_offer_text(GBContext* ctx, int game, uint8_t species) {
+    return TextBuilder()
+        .text("Would you like")
+        .line(species_name(game, ctx->rom, ctx->rom_size, species) + "?")
+        .done();
+}
+
+void aide_begin(Session& ses, GBContext* ctx, const Symbols& s, int stage) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    g_npc.first_step = true;
+    g_aide = Aide();
+    g_aide.stage = stage;
+    g_aide.phase = AI_INTRO;
+    ses.step_text(TextBuilder()
+                      .text("Hi, ")
+                      .name(player)
+                      .text("!")
+                      .para("PROF.OAK saw your")
+                      .line("BADGES. He wants")
+                      .cont("you to raise")
+                      .cont("another starter!")
+                      .prompt());
+}
+
+void aide_resume(Session& ses, GBContext* ctx, int game, const Symbols& s) {
+    const std::vector<uint8_t> cands = starter_candidates(ctx, s, g_aide.stage);
+    const uint8_t res = ses.result();
+    switch (g_aide.phase) {
+        case AI_INTRO:
+            g_aide.phase = AI_OFFER;
+            g_aide.offer = 0;
+            if (cands.empty()) break;
+            ses.step_yes_no(aide_offer_text(ctx, game, cands[0]));
+            return;
+        case AI_OFFER: {
+            if (g_aide.offer >= cands.size()) break;
+            if (res != 0) { /* non : le suivant */
+                if (++g_aide.offer < cands.size()) {
+                    ses.step_yes_no(aide_offer_text(ctx, game, cands[g_aide.offer]));
+                    return;
+                }
+                g_aide.phase = AI_IDLE;
+                ses.step_end(TextBuilder().text("Come back if you").line("change your mind!").done());
+                return;
+            }
+            g_aide.party_before = gb_read8(ctx, s.wPartyCount);
+            g_aide.box_before = gb_read8(ctx, s.wBoxDataStart);
+            if (g_aide.party_before >= PARTY_LENGTH && g_aide.box_before >= MONS_PER_BOX) {
+                g_aide.phase = AI_IDLE;
+                ses.step_end(TextBuilder().text("Your party and PC").line("BOX are full!").para("Make room, then").line("come back.").done());
+                return;
+            }
+            g_aide.phase = AI_GIVING;
+            ses.step_give(cands[g_aide.offer], STARTER_LEVEL);
+            return;
+        }
+        case AI_GIVING: {
+            const bool got = gb_read8(ctx, s.wPartyCount) > g_aide.party_before || gb_read8(ctx, s.wBoxDataStart) > g_aide.box_before;
+            g_aide.phase = AI_IDLE;
+            if (got && g_aide.offer < cands.size()) {
+                const uint8_t sp = cands[g_aide.offer];
+                for (int i = 0; i < 3; i++)
+                    if (kStarters[i] == sp) write_choice(ctx, s, g_aide.stage, i + 1);
+                set_event(ctx, s, given_event(g_aide.stage));
+                set_event(ctx, s, g_aide.stage == 2 ? EV_CALL2 : EV_CALL3);
+                ses.step_end(TextBuilder().text("Take good care").line("of it!").done());
+            } else {
+                ses.step_end(t_come_again());
+            }
+            return;
+        }
+        default: break;
+    }
+    g_aide.phase = AI_IDLE;
+    ses.step_end(t_come_again());
 }
 
 /* --- Étapes ------------------------------------------------------------- */
@@ -832,6 +1065,21 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
         gb_tick(ctx, 24);
         return GB_NATIVE_REPLACE_HANDLED;
     }
+    if (game_gen(game) == 1 && (aide_stage_here(ctx, symbols(game)) || g_aide.phase != AI_IDLE) &&
+        !in_reds_house(ctx, symbols(game))) {
+        /* assistant du Prof. Chen : même mécanique, autre dialogue */
+        if (caller_ret == ses.ram().loop_ret) {
+            aide_resume(ses, ctx, game, symbols(game));
+            gb_ret(ctx);
+        } else {
+            ses.install_loop();
+            aide_begin(ses, ctx, symbols(game), aide_stage_here(ctx, symbols(game)));
+            gb_ret(ctx);
+            gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
+        }
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
     if (game_gen(game) == 1 && in_reds_house(ctx, symbols(game))) {
         /* Marina : même mécanique que le réceptionniste, autre dialogue */
         if (caller_ret == ses.ram().loop_ret) {
@@ -913,6 +1161,7 @@ extern "C" GBNativeStatus solo_map_loaded(GBNativeCall* call, int game) {
     const Symbols& s = symbols(game);
     g_phone.pending = false; /* nouvelle carte : table de textes d'origine rechargée */
     marina_inject(ctx, s, layout(s));
+    aide_inject(ctx, s, layout(s));
     return GB_NATIVE_STATUS_OK;
 }
 

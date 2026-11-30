@@ -3,6 +3,7 @@
 # Utilisé par l'installeur graphique (Install.cmd) et par build.ps1 -Target.
 #
 #   scripts/install.sh [--windows] [--android] [--accept-android-licenses] [--keep] [--clean]
+#                      [--dist <dossier du jeu>]
 #
 # Les lignes « [[phase <nom>]] » et « [[done]] » servent au suivi de
 # progression de l'installeur.
@@ -11,15 +12,23 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 WIN=0 AND=0 LIC=0 KEEP=0 CLEAN=0
-for arg in "$@"; do
-    case "$arg" in
+while [[ $# -gt 0 ]]; do
+    case "$1" in
         --windows) WIN=1 ;;
         --android) AND=1 ;;
         --accept-android-licenses) LIC=1 ;;
         --keep) KEEP=1 ;;
         --clean) CLEAN=1 ;;
+        --dist) # dossier du jeu choisi dans l'installeur (sauvegardes dans <dossier>/saves)
+            shift
+            d="$1"
+            command -v cygpath >/dev/null && d="$(cygpath -u "$d")"
+            export GBSOLO_DIST="$d" GBSOLO_APK="$d/GBSoloLegacy.apk"
+            ;;
     esac
+    shift
 done
+DIST_SHOWN="${GBSOLO_DIST:-dist/GBSoloLegacy}"
 [[ $WIN -eq 1 || $AND -eq 1 ]] || WIN=1
 export GBSOLO_PROGRESS_LINES=1 # une ligne par palier de progression (pas de \r)
 START=$SECONDS
@@ -62,6 +71,6 @@ fi
 
 echo ""
 echo "Installation terminée en $(( (SECONDS - START) / 60 )) min $(( (SECONDS - START) % 60 )) s."
-[[ $WIN -eq 1 || $AND -eq 1 ]] && echo "Windows : dist/GBSoloLegacy/GBSoloLegacy.exe"
-[[ $AND -eq 1 ]] && echo "Android : dist/GBSoloLegacy.apk"
+[[ $WIN -eq 1 || $AND -eq 1 ]] && echo "Windows : $DIST_SHOWN/GBSoloLegacy.exe"
+[[ $AND -eq 1 ]] && echo "Android : ${GBSOLO_APK:-dist/GBSoloLegacy.apk}"
 echo "[[done]]"

@@ -373,7 +373,7 @@ static std::vector<fs::path> game_save_files(int game) {
         if (!e.is_regular_file(ec)) continue;
         const std::string n = e.path().filename().string();
         const std::string ext = e.path().extension().string();
-        if (n.rfind(prefix, 0) == 0 && (ext == ".sav" || ext == ".rtc" || ext.rfind(".state", 0) == 0)) out.push_back(e.path());
+        if (n.rfind(prefix, 0) == 0 && (ext == ".sav" || ext == ".rtc" || ext == ".boxes" || ext.rfind(".state", 0) == 0)) out.push_back(e.path());
     }
     return out;
 }
@@ -381,7 +381,7 @@ static std::vector<fs::path> game_save_files(int game) {
 /* Supprime la sauvegarde d'un jeu (ici et en ligne) et sa fiche d'échange. */
 static void delete_game_save(int game) {
     const std::string id = solo::game_id(game);
-    std::vector<std::string> names = {id + ".sav", id + ".rtc"};
+    std::vector<std::string> names = {id + ".sav", id + ".rtc", id + ".boxes"};
     std::error_code ec;
     for (const fs::path& f : game_save_files(game)) {
         fs::remove(f, ec);

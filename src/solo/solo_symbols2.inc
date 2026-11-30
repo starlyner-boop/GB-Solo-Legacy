@@ -9,6 +9,8 @@ SoloFar SaveWithText;
 SoloFar BaseData;
 SoloFar TimeCapsule_CatchRateItems;
 SoloFar PokemonNames;
+SoloFar MomPhoneLectureScript;
+SoloFar ElmPhoneCallerScript;
 uint16_t PrintText;
 uint16_t YesNoBox;
 uint16_t WaitButton;
@@ -57,6 +59,13 @@ uint16_t wEnemyMonLevel;
 uint16_t wEnemyMonHP;
 uint16_t wEnemyMonMaxHP;
 uint16_t wBaseStats;
+uint16_t wCurMapObjectEventCount;
+uint16_t wMap1Object;
+uint16_t wMapGroup;
+uint16_t wMapNumber;
+uint16_t wEventFlags;
+uint16_t wCallerContact;
+uint16_t wSpecialPhoneCallID;
 #else
     /* gold (pokegold.sym) */
     {
@@ -69,6 +78,8 @@ uint16_t wBaseStats;
         .BaseData = {0x14, 0x5b0b},
         .TimeCapsule_CatchRateItems = {0x0a, 0x46d6},
         .PokemonNames = {0x6c, 0x4b74},
+        .MomPhoneLectureScript = {0x41, 0x4124},
+        .ElmPhoneCallerScript = {0x41, 0x41e1},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -117,6 +128,13 @@ uint16_t wBaseStats;
         .wEnemyMonHP = 0xd0ff,
         .wEnemyMonMaxHP = 0xd101,
         .wBaseStats = 0xd121,
+        .wCurMapObjectEventCount = 0xd94e,
+        .wMap1Object = 0xd455,
+        .wMapGroup = 0xda00,
+        .wMapNumber = 0xda01,
+        .wEventFlags = 0xd7b7,
+        .wCallerContact = 0xcf2a,
+        .wSpecialPhoneCallID = 0xd97b,
     },
     /* silver (pokesilver.sym) */
     {
@@ -129,6 +147,8 @@ uint16_t wBaseStats;
         .BaseData = {0x14, 0x5b0b},
         .TimeCapsule_CatchRateItems = {0x0a, 0x46d6},
         .PokemonNames = {0x6c, 0x4b74},
+        .MomPhoneLectureScript = {0x41, 0x4124},
+        .ElmPhoneCallerScript = {0x41, 0x41e1},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -177,6 +197,13 @@ uint16_t wBaseStats;
         .wEnemyMonHP = 0xd0ff,
         .wEnemyMonMaxHP = 0xd101,
         .wBaseStats = 0xd121,
+        .wCurMapObjectEventCount = 0xd94e,
+        .wMap1Object = 0xd455,
+        .wMapGroup = 0xda00,
+        .wMapNumber = 0xda01,
+        .wEventFlags = 0xd7b7,
+        .wCallerContact = 0xcf2a,
+        .wSpecialPhoneCallID = 0xd97b,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -189,6 +216,8 @@ uint16_t wBaseStats;
         .BaseData = {0x14, 0x5424},
         .TimeCapsule_CatchRateItems = {0x0a, 0x4785},
         .PokemonNames = {0x14, 0x7384},
+        .MomPhoneLectureScript = {0x2f, 0x4fb1},
+        .ElmPhoneCallerScript = {0x2f, 0x5081},
         .PrintText = 0x1057,
         .YesNoBox = 0x1dcf,
         .WaitButton = 0x0a46,
@@ -237,5 +266,12 @@ uint16_t wBaseStats;
         .wEnemyMonHP = 0xd216,
         .wEnemyMonMaxHP = 0xd218,
         .wBaseStats = 0xd237,
+        .wCurMapObjectEventCount = 0xdc04,
+        .wMap1Object = 0xd72e,
+        .wMapGroup = 0xdcb5,
+        .wMapNumber = 0xdcb6,
+        .wEventFlags = 0xda72,
+        .wCallerContact = 0xd03f,
+        .wSpecialPhoneCallID = 0xdc31,
     },
 #endif

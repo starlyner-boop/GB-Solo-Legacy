@@ -73,6 +73,9 @@ private:
     void cycle_shader(Settings& s, int dir);
     void open_picker(const Settings& s);
     void open_delete_all(const cloud::Status& cs);
+    void open_dex_sync();
+    enum { CONFIRM_DELETE, CONFIRM_DEX } confirm_what_ = CONFIRM_DELETE;
+    std::string notice_dex_;
     TypedConfirm confirm_;
     bool saves_changed_ = false;
     std::string notice_;

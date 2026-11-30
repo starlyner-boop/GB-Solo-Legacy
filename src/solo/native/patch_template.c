@@ -29,3 +29,25 @@ GB_NATIVE_HOOK(solo_@ID@_enemy_loaded) {
 GB_NATIVE_REPLACEMENT(solo_@ID@_overworld) {
     return solo_overworld(call, @GAME@);
 }
+
+GBNativeReplaceResult solo_change_box(GBNativeCall* call, int game);
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_change_box) {
+    return solo_change_box(call, @GAME@);
+}
+
+GBNativeStatus solo_objects_loaded(GBNativeCall* call, int game);
+GBNativeStatus solo_phone_check(GBNativeCall* call, int game);
+GBNativeStatus solo_objects_kept(GBNativeCall* call, int game);
+
+GB_NATIVE_HOOK(solo_@ID@_objects_kept) {
+    return solo_objects_kept(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_objects_loaded) {
+    return solo_objects_loaded(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_phone_check) {
+    return solo_phone_check(call, @GAME@);
+}

@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include <chrono>
+#include <atomic>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
@@ -44,6 +45,13 @@ bool g_tomb_all = false;
 
 bool g_playing = false;    /* une partie est en cours : envoi seulement */
 bool g_first_done = false; /* première synchro de la session terminée */
+
+/* Limite de requêtes : un jeu réécrit son .sav très souvent ; la surveillance
+ * espace les synchros automatiques, et attend plus longtemps quand le serveur
+ * répond 429 (trop de requêtes). */
+constexpr int kAutoSyncGapSec = 60;   /* entre deux synchros automatiques */
+constexpr int kRateLimitWaitSec = 300; /* après un 429 */
+std::atomic<bool> g_rate_limited{false};
 
 std::string state_path() { return (fs::path(g_dir) / "cloud.ini").string(); }
 std::string pending_path() { return (fs::path(g_dir) / "cloud_delete.ini").string(); }
@@ -114,7 +122,7 @@ bool synced_name(const std::string& n) {
         const size_t l = strlen(suf);
         return n.size() > l && n.compare(n.size() - l, l, suf) == 0;
     };
-    return n == "exchange.dat" || ends(".sav") || ends(".rtc");
+    return n == "exchange.dat" || ends(".sav") || ends(".rtc") || ends(".boxes"); /* .boxes : boîtes de PC en plus */
 }
 
 time_t local_mtime(const fs::path& p) {
@@ -242,6 +250,10 @@ std::string http_error(const HttpResponse& r, const char* what) {
     if (r.status == 403) return "access refused by the server";
     if (r.status == 404 || r.status == 409) return "WebDAV address not found";
     if (r.status == 507) return "server storage is full";
+    if (r.status == 429 || r.status == 503) {
+        g_rate_limited = true;
+        return "the server is limiting requests, try again in a few minutes";
+    }
     return std::string(what) + " error " + std::to_string(r.status);
 }
 
@@ -512,16 +524,21 @@ std::string files_signature() {
 }
 
 void watch_thread() {
+    using clock = std::chrono::steady_clock;
     std::string last = files_signature();
+    clock::time_point next_auto = clock::now();
     for (;;) {
         {
             std::unique_lock<std::mutex> lk(g_mu);
             if (g_cv.wait_for(lk, std::chrono::seconds(3), [] { return g_watch_stop; })) return;
             if (g_status.state != State::Idle || !g_first_done) continue;
         }
+        if (g_rate_limited.exchange(false)) next_auto = clock::now() + std::chrono::seconds(kRateLimitWaitSec);
+        if (clock::now() < next_auto) continue; /* le changement reste en attente */
         const std::string now = files_signature();
         if (now == last) continue;
         last = now;
+        next_auto = clock::now() + std::chrono::seconds(kAutoSyncGapSec);
         start_sync(); /* envoie ce qui a changé (sauvegarde en jeu, échange...) */
     }
 }
