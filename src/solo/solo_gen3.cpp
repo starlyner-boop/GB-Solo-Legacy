@@ -277,6 +277,86 @@ bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint
     return true;
 }
 
+/* --- Sprites de face et talents ------------------------------------------- */
+namespace {
+struct PicAddrs {
+    uint32_t front, pal, shiny, abilities;
+};
+const PicAddrs kPics[5] = {
+    {0x081e836c, 0x081ea5cc, 0x081eb38c, 0x081fa260}, /* Rubis rév. 2 */
+    {0x081e82e4, 0x081ea544, 0x081eb304, 0x081fa1d8}, /* Saphir */
+    {0x0830a18c, 0x08303678, 0x08304438, 0x0831b6db}, /* Émeraude */
+    {0x082350ac, 0x0823730c, 0x082380cc, 0x0824fc40}, /* Rouge Feu 1.0 */
+    {0x08235088, 0x082372e8, 0x082380a8, 0x0824fc1c}, /* Vert Feuille 1.0 */
+};
+
+/* Décompression LZ77 (BIOS GBA, type 0x10). */
+bool lz77(const uint8_t* rom, size_t size, uint32_t addr, std::vector<uint8_t>* out) {
+    if (addr < 0x08000000u) return false;
+    size_t p = addr - 0x08000000u;
+    if (p + 4 > size || rom[p] != 0x10) return false;
+    const size_t len = rom[p + 1] | (rom[p + 2] << 8) | (rom[p + 3] << 16);
+    if (len == 0 || len > 0x10000) return false;
+    p += 4;
+    out->clear();
+    while (out->size() < len) {
+        if (p >= size) return false;
+        const uint8_t flags = rom[p++];
+        for (int bit = 7; bit >= 0 && out->size() < len; bit--) {
+            if (flags & (1 << bit)) {
+                if (p + 2 > size) return false;
+                const int n = (rom[p] >> 4) + 3, disp = (((rom[p] & 15) << 8) | rom[p + 1]) + 1;
+                p += 2;
+                if ((size_t)disp > out->size()) return false;
+                for (int k = 0; k < n && out->size() < len; k++) out->push_back((*out)[out->size() - disp]);
+            } else {
+                if (p >= size) return false;
+                out->push_back(rom[p++]);
+            }
+        }
+    }
+    return true;
+}
+}  // namespace
+
+bool gen3_front_sprite(int game, const uint8_t* rom, size_t size, uint16_t species, bool shiny, uint8_t rgba[64 * 64 * 4]) {
+    if (game < GAME_RUBY || game >= GAME_COUNT || !gen3_rom(game, rom, size) || species == 0 || species >= 440) return false;
+    const PicAddrs& a = kPics[game - GAME_RUBY];
+    auto rd = [&](uint32_t addr) -> uint32_t {
+        const size_t off = addr - 0x08000000u;
+        return addr >= 0x08000000u && off + 4 <= size ? Mon3::rd32(rom + off) : 0;
+    };
+    std::vector<uint8_t> img, pal;
+    if (!lz77(rom, size, rd(a.front + species * 8u), &img) || img.size() < 0x800) return false;
+    if (!lz77(rom, size, rd((shiny ? a.shiny : a.pal) + species * 8u), &pal) || pal.size() < 32) return false;
+    for (int ty = 0; ty < 8; ty++)
+        for (int tx = 0; tx < 8; tx++)
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++) {
+                    const uint8_t b = img[(ty * 8 + tx) * 32 + y * 4 + x / 2];
+                    const int c = (x & 1) ? b >> 4 : b & 15;
+                    const uint16_t col = Mon3::rd16(pal.data() + c * 2);
+                    uint8_t* px = rgba + ((ty * 8 + y) * 64 + tx * 8 + x) * 4;
+                    px[0] = (uint8_t)((col & 31) * 255 / 31);
+                    px[1] = (uint8_t)(((col >> 5) & 31) * 255 / 31);
+                    px[2] = (uint8_t)(((col >> 10) & 31) * 255 / 31);
+                    px[3] = c == 0 ? 0 : 255;
+                }
+    return true;
+}
+
+std::string gen3_ability_name(int game, const uint8_t* rom, size_t size, uint16_t species, int ability_bit) {
+    const Gen3Rom* r = game >= GAME_RUBY && game < GAME_COUNT ? gen3_rom(game, rom, size) : nullptr;
+    if (!r) return "";
+    const uint8_t* b = species3_base(rom, *r, species);
+    if (!b) return "";
+    int ab = b[22 + (ability_bit & 1)];
+    if (ab == 0) ab = b[22];
+    const size_t off = kPics[game - GAME_RUBY].abilities - 0x08000000u + (size_t)ab * 13;
+    if (ab == 0 || off + 13 > size) return "";
+    return decode3(rom + off, 13);
+}
+
 /* --- Sauvegardes -------------------------------------------------------- */
 
 bool read_sav3(const std::string& path, Sav3* out) {

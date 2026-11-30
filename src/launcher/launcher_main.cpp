@@ -71,6 +71,7 @@ bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const 
 
 #include "exchange_room.h"
 #include "legacy_home.h"
+#include "solo_dexsync.h"
 #include "platform_sdl.h"
 #include "imgui.h"
 #include "backends/imgui_impl_sdl2.h"
@@ -171,13 +172,44 @@ extern "C" void gb_dispatch_call(GBContext* ctx, uint16_t addr) {
     else ctx->pc = addr;
 }
 
+/* Dernière image affichée par un jeu Game Boy : sert d'aperçu aux shaders. */
+static std::vector<uint32_t> g_last_frame;
+static int g_last_w = 0, g_last_h = 0;
+
+extern "C" bool solo_capture_present(SDL_Renderer* renderer, const void* pixels, int pitch, int w, int h,
+                                     const SDL_Rect* viewport) {
+    if (pixels && w > 0 && h > 0 && w <= 512 && h <= 512) {
+        g_last_frame.resize((size_t)w * h);
+        for (int y = 0; y < h; y++)
+            memcpy(g_last_frame.data() + (size_t)y * w, (const uint8_t*)pixels + (size_t)y * pitch, (size_t)w * 4);
+        g_last_w = w;
+        g_last_h = h;
+    }
+    return !solo::shader::selected().empty() && solo_shader_present_argb(renderer, pixels, pitch, w, h, viewport);
+}
+
+static void save_last_frame() {
+    if (g_last_frame.empty()) return;
+    const std::string path = (fs::path(g_save_dir) / "shader_preview.bin").string();
+    if (FILE* f = fopen(path.c_str(), "wb")) {
+        const uint8_t head[12] = {'G', 'B', 'S', 'P', 'R', 'V', '1', 0, (uint8_t)g_last_w, (uint8_t)(g_last_w >> 8),
+                                  (uint8_t)g_last_h, (uint8_t)(g_last_h >> 8)};
+        fwrite(head, 1, 12, f);
+        fwrite(g_last_frame.data(), 4, g_last_frame.size(), f);
+        fclose(f);
+    }
+    g_last_frame.clear();
+}
+
 static int run_game(int index, int argc, char** argv) {
     g_active_dispatch = g_games[index].dispatch;
     g_active_dispatch_call = g_games[index].dispatch_call;
-    /* shader RetroArch choisi dans les Options (settings_apply) */
-    gb_platform_set_present_hook(solo::shader::selected().empty() ? NULL : solo_shader_present_argb);
+    /* shader RetroArch choisi dans les Options (settings_apply) ; l'image est
+     * aussi gardée pour l'aperçu des shaders */
+    gb_platform_set_present_hook(solo_capture_present);
     const int rc = g_games[index].main_fn(argc, argv);
     gb_platform_set_present_hook(NULL);
+    save_last_frame();
     solo::shader::reset();
     g_active_dispatch = NULL;
     g_active_dispatch_call = NULL;
@@ -774,10 +806,21 @@ static float ui_scale(SDL_Window* window, SDL_Renderer* renderer) {
 /* ------------------------------------------------------------------------ */
 
 
-enum IconKind { ICON_CARTRIDGE, ICON_EXCHANGE, ICON_OPTIONS, ICON_HOME };
+enum IconKind { ICON_CARTRIDGE, ICON_EXCHANGE, ICON_OPTIONS, ICON_HOME, ICON_DEX };
 
 static void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 c, float r, ImVec4 accent, float alpha) {
     const ImU32 col = ImGui::GetColorU32(solo::with_alpha(accent, alpha));
+    if (kind == ICON_DEX) {
+        /* Pokédex : livre ouvert, deux flèches qui se croisent */
+        const float w = r * 0.95f, h = r * 0.75f, t = r * 0.10f;
+        dl->AddRect(ImVec2(c.x - w, c.y - h), ImVec2(c.x + w, c.y + h), col, r * 0.15f, 0, t);
+        dl->AddLine(ImVec2(c.x, c.y - h), ImVec2(c.x, c.y + h), col, t);
+        dl->AddTriangleFilled(ImVec2(c.x - w * 0.15f, c.y - h * 0.35f), ImVec2(c.x - w * 0.55f, c.y - h * 0.6f),
+                              ImVec2(c.x - w * 0.55f, c.y - h * 0.1f), col);
+        dl->AddTriangleFilled(ImVec2(c.x + w * 0.15f, c.y + h * 0.35f), ImVec2(c.x + w * 0.55f, c.y + h * 0.1f),
+                              ImVec2(c.x + w * 0.55f, c.y + h * 0.6f), col);
+        return;
+    }
     if (kind == ICON_HOME) {
         /* deux boîtes de stockage empilées, avec poignée */
         const float w = r * 0.95f, h = r * 0.52f, t = r * 0.10f;
@@ -871,7 +914,7 @@ struct LauncherResult {
 };
 
 struct Tile {
-    enum Kind { GB, GBA, EXCHANGE, OPTIONS, LEGACY } kind;
+    enum Kind { GB, GBA, EXCHANGE, OPTIONS, LEGACY, DEXSYNC } kind;
     int index;
     std::string name;     /* court, sous l'icône */
     std::string full;     /* complet, dans le panneau de détail */
@@ -1003,7 +1046,15 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         out.kind = LauncherResult::UNAVAILABLE;
         return out;
     }
+#if !defined(__ANDROID__)
+    /* OpenGL : l'aperçu des shaders (Options > Shader) passe par les mêmes passes que les jeux */
+    SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "opengl", SDL_HINT_OVERRIDE);
+#endif
     SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+#if !defined(__ANDROID__)
+    SDL_ResetHint(SDL_HINT_RENDER_DRIVER);
+    if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+#endif
     if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer) {
         SDL_DestroyWindow(window);
@@ -1066,6 +1117,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                        kExchangeAccent});
     rows[3].push_back({Tile::LEGACY, 0, "Legacy Home", "Legacy Home",
                        "Move Pok\xC3\xA9mon between your saves and 100 storage boxes", ImVec4(0.85f, 0.55f, 0.10f, 1.0f)});
+    rows[3].push_back({Tile::DEXSYNC, 0, "Sync Pok\xC3\xA9" "dex", "Sync Pok\xC3\xA9" "dex",
+                       "Share caught / seen Pok\xC3\xA9mon between all your saves", ImVec4(0.20f, 0.55f, 0.75f, 1.0f)});
     rows[3].push_back({Tile::OPTIONS, 0, "Options", "Options", "Controls  \xC2\xB7  Window  \xC2\xB7  Shaders  \xC2\xB7  Cloud saves",
                        ImVec4(0.62f, 0.66f, 0.76f, 1.0f)});
     /* on retire les rangées vides (aucune ROM de cette génération) */
@@ -1103,6 +1156,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         if (!infos[g].available) infos[g].accent = kAccent[g];
     }
     solo::OptionsScreen options;
+    options.set_renderer(renderer);
     solo::LegacyHome legacy;
     Screen screen = initial_screen;
     if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) { /* captures automatisées */
@@ -1194,7 +1248,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                         break;
                     case SDL_SCANCODE_Q: case SDL_SCANCODE_PAGEUP: nav.page_prev = true; break;
                     case SDL_SCANCODE_E: case SDL_SCANCODE_PAGEDOWN: nav.page_next = true; break;
-                    case SDL_SCANCODE_C: if (!ev.key.repeat) nav.swap_source = true; break;
+                    case SDL_SCANCODE_C: if (!ev.key.repeat) nav.source_next = true; break;
+                    case SDL_SCANCODE_Z: if (!ev.key.repeat) nav.source_prev = true; break;
                     case SDL_SCANCODE_R: if (!ev.key.repeat) nav.whole_box = true; break;
                     default: break;
                 }
@@ -1213,6 +1268,16 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     default: break;
                 }
             }
+        }
+        /* gâchettes L2 / R2 (axes) : un appui = un front montant */
+        if (pad && !(screen == SCREEN_OPTIONS && options.capturing())) {
+            static bool lt_was = false, rt_was = false;
+            const bool lt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000;
+            const bool rt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000;
+            if (lt && !lt_was) nav.source_prev = true;
+            if (rt && !rt_was) nav.source_next = true;
+            lt_was = lt;
+            rt_was = rt;
         }
         /* stick gauche, avec répétition */
         if (pad && !(screen == SCREEN_OPTIONS && options.capturing())) {
@@ -1326,8 +1391,22 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             static solo::TypedConfirm del_confirm;
             static int del_game = -1;
             static int panel_focus = 0; /* 0 = jouer, 1 = supprimer la sauvegarde */
-            const bool modal = del_confirm.active();
-            if (modal) {
+            /* synchro des Pokédex : confirmation écrite, comme la suppression */
+            static solo::TypedConfirm dex_confirm;
+            static std::string dex_notice;
+            if (dex_confirm.active()) {
+                const int r = dex_confirm.draw(nav);
+                if (r == 1) {
+                    const solo::DexSyncResult d = solo::dex_sync(true);
+                    dex_notice = !d.error.empty() ? d.error
+                                                  : std::to_string(d.changed) + " saves updated (" + std::to_string(d.caught) +
+                                                        " caught, " + std::to_string(d.seen) + " seen)";
+                    refresh_status();
+                }
+                nav = solo::NavInput();
+            }
+            const bool modal = del_confirm.active() || dex_confirm.active();
+            if (del_confirm.active()) {
                 const int r = del_confirm.draw(nav);
                 if (r == 1 && del_game >= 0) {
                     delete_game_save(del_game);
@@ -1385,7 +1464,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 const float th = grid_names[r][0] ? tile : 84.0f; /* rangée Exchange / Options plus basse */
                 for (int c = 0; c < (int)grid[r].size(); c++) {
                     const Tile& t = grid[r][c];
-                    const bool wide = t.kind == Tile::EXCHANGE || t.kind == Tile::OPTIONS || t.kind == Tile::LEGACY;
+                    const bool wide = t.kind == Tile::EXCHANGE || t.kind == Tile::OPTIONS || t.kind == Tile::LEGACY ||
+                                      t.kind == Tile::DEXSYNC;
                     const float w = wide ? tile * 2 + gap : tile;
                     const float x = wp.x + margin + (wide ? c * (w + gap) : c * (tile + gap));
                     const ImVec2 mn(x, y), mx(x + w, y + th);
@@ -1406,6 +1486,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     if (focus) solo::draw_neon(dl, mn, mx, t.accent, 16.0f, k);
                     const IconKind ik = t.kind == Tile::EXCHANGE ? ICON_EXCHANGE : t.kind == Tile::OPTIONS ? ICON_OPTIONS
                                       : t.kind == Tile::LEGACY ? ICON_HOME
+                                      : t.kind == Tile::DEXSYNC ? ICON_DEX
                                                                                                           : ICON_CARTRIDGE;
                     if (th < tile) { /* tuile basse : icône à gauche, texte à droite */
                         draw_icon(dl, ik, ImVec2(x + 56.0f, y + th * 0.5f), th * 0.26f, t.accent, focus ? 1.0f : 0.55f);
@@ -1437,6 +1518,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 l1 += "     " + st->save_line;
                 if (!st->id_line.empty()) l1 += "  \xC2\xB7  " + st->id_line;
                 l2 = st->badge;
+            } else if (sel.kind == Tile::DEXSYNC) {
+                l2 = dex_notice;
             } else if (sel.kind == Tile::EXCHANGE) {
                 l2 = waiting ? std::to_string(waiting) + " Pok\xC3\xA9mon waiting for a trade" : "No Pok\xC3\xA9mon waiting";
                 if (ready) l2 += "  \xC2\xB7  " + std::to_string(ready) + " ready to collect";
@@ -1587,7 +1670,22 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             }
 
             if (activate && !launch) {
-                if (sel.kind == Tile::LEGACY) {
+                if (sel.kind == Tile::DEXSYNC) {
+                    const solo::DexSyncResult r = solo::dex_sync(false);
+                    if (r.saves < 2) {
+                        dex_notice = "Needs at least 2 saves";
+                    } else if (r.changed == 0) {
+                        dex_notice = "Already in sync";
+                    } else {
+                        dex_notice.clear();
+                        dex_confirm.open("Sync all Pok\xC3\xA9" "dex?",
+                                         std::string("Every Pok\xC3\xA9mon caught or seen in one of your ") + std::to_string(r.saves) +
+                                             " saves will be\nmarked as caught or seen in all the others (each game up to\n"
+                                             "its own Pok\xC3\xA9" "dex: 151, 251 or 386). " + std::to_string(r.changed) +
+                                             " saves will change.\nThis cannot be undone.",
+                                         "SYNC");
+                    }
+                } else if (sel.kind == Tile::LEGACY) {
                     screen = SCREEN_LEGACY;
                     legacy.open(infos, renderer);
                 } else if (sel.kind == Tile::EXCHANGE) {
@@ -1613,6 +1711,17 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         SDL_SetRenderDrawColor(renderer, 255, 211, 62, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData());
+        if (screen == SCREEN_OPTIONS) { /* aperçu du shader surligné, par-dessus l'image brute */
+            std::string preset;
+            int rc4[4];
+            const void* px = nullptr;
+            int pw = 0, ph = 0;
+            if (options.shader_preview(&preset, rc4, &px, &pw, &ph) && !preset.empty()) {
+                solo::shader::select(preset);
+                const SDL_Rect rect = {rc4[0], rc4[1], rc4[2], rc4[3]};
+                solo::shader::present(renderer, px, pw * 4, pw, ph, solo::shader::PIX_ARGB8888, &rect);
+            }
+        }
 
         /* Test automatisé : PS_LAUNCHER_SCREENSHOT=fichier.bmp capture l'écran puis quitte. */
         static int frame_counter = 0;

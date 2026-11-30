@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "shader.h"
 #include "cloud.h"
 #include "solo_dexsync.h"
 
@@ -336,6 +337,20 @@ bool cloud_online(const cloud::Status& cs) {
 constexpr int ROW_RESET = ROW_FIRST_ACTION + ACT_COUNT;
 constexpr int ROW_BACK = ROW_RESET + 1;
 constexpr int ROW_COUNT = ROW_BACK + 1;
+
+/* La synchro du Pokédex est sur l'écran d'accueil ; la taille de fenêtre
+ * n'a pas de sens sur Android (plein écran). */
+bool row_visible(int r) {
+#if defined(__ANDROID__)
+    if (r == ROW_WINDOW) return false;
+#endif
+    return r != ROW_DEXSYNC;
+}
+int step_row(int r, int dir) {
+    do r = (r + dir + ROW_COUNT) % ROW_COUNT;
+    while (!row_visible(r));
+    return r;
+}
 }  // namespace
 
 void OptionsScreen::cloud_action(const cloud::Status& cs) {
@@ -552,6 +567,7 @@ void OptionsScreen::draw_picker(Settings& s, const NavInput& nav, float title_sc
     bool choose = nav.accept;
     if (nav.back) {
         picker_ = false;
+        preview_on_ = false;
         return;
     }
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -564,8 +580,35 @@ void OptionsScreen::draw_picker(Settings& s, const NavInput& nav, float title_sc
                         n - 1);
     const float row_h = ImGui::GetTextLineHeight() + 12.0f;
     const float x0 = wpos.x + ImGui::GetStyle().WindowPadding.x;
-    const float width = wsize.x - 2 * ImGui::GetStyle().WindowPadding.x;
+    const float full = wsize.x - 2 * ImGui::GetStyle().WindowPadding.x;
+    const float width = full * 0.42f; /* liste à gauche, aperçu à droite */
     const float top = wpos.y + ImGui::GetCursorPosY() + 10.0f;
+    {
+        /* aperçu du shader surligné sur une image de jeu */
+        if (frame_.empty()) load_preview_frame();
+        const float px0 = x0 + width + 40.0f, pw = full - width - 40.0f;
+        const float ph_max = wsize.y - (top - wpos.y) - 90.0f;
+        float w = pw, h = pw * frame_h_ / (float)(frame_w_ ? frame_w_ : 1);
+        if (h > ph_max) {
+            h = ph_max;
+            w = h * frame_w_ / (float)(frame_h_ ? frame_h_ : 1);
+        }
+        const float ix = px0 + (pw - w) * 0.5f, iy = top;
+        dl->AddRectFilled(ImVec2(ix - 6, iy - 6), ImVec2(ix + w + 6, iy + h + 6), IM_COL32(20, 16, 8, 255), 8.0f);
+        if (frame_tex_) dl->AddImage((ImTextureID)frame_tex_, ImVec2(ix, iy), ImVec2(ix + w, iy + h));
+        preview_on_ = true;
+        preview_preset_ = pick_ == 0 ? std::string() : presets_[pick_ - 1];
+        preview_rect_[0] = (int)ix;
+        preview_rect_[1] = (int)iy;
+        preview_rect_[2] = (int)w;
+        preview_rect_[3] = (int)h;
+        const std::string cap = shader::display_name(preview_preset_) +
+                                (frame_real_ ? "   \xC2\xB7   last game frame" : "   \xC2\xB7   sample image (play a Game Boy game to preview on it)");
+        dl->AddText(ImVec2(ix, iy + h + 14.0f), dim, cap.c_str());
+        const std::string err = shader::last_error();
+        if (!preview_preset_.empty() && !err.empty())
+            dl->AddText(ImVec2(ix, iy + h + 14.0f + ImGui::GetTextLineHeight() + 6.0f), solo::kBad, err.c_str());
+    }
     const float visible = wsize.y - (top - wpos.y) - 30.0f;
     const double target = (pick_ + 1) * row_h - visible * 0.5;
     const double max_scroll = (n + 1) * row_h - visible;
@@ -596,6 +639,7 @@ void OptionsScreen::draw_picker(Settings& s, const NavInput& nav, float title_sc
     if (choose) {
         s.shader = pick_ == 0 ? std::string() : presets_[pick_ - 1];
         picker_ = false;
+        preview_on_ = false;
     }
 }
 
@@ -611,8 +655,75 @@ void OptionsScreen::capture_pad(Settings& s, PadBind pad) {
     capture_ = -1;
 }
 
+OptionsScreen::~OptionsScreen() {
+    if (frame_tex_) SDL_DestroyTexture(frame_tex_);
+}
+
+bool OptionsScreen::shader_preview(std::string* preset, int rect[4], const void** pixels, int* w, int* h) const {
+    if (!picker_ || !preview_on_ || frame_.empty()) return false;
+    *preset = preview_preset_;
+    for (int i = 0; i < 4; i++) rect[i] = preview_rect_[i];
+    *pixels = frame_.data();
+    *w = frame_w_;
+    *h = frame_h_;
+    return true;
+}
+
+/* Image d'aperçu : la dernière image d'un jeu Game Boy (enregistrée en
+ * quittant le jeu), sinon un petit paysage de test 160 x 144. */
+void OptionsScreen::load_preview_frame() {
+    frame_real_ = false;
+    frame_.clear();
+    const std::string path = (fs::path(save_dir()) / "shader_preview.bin").string();
+    if (FILE* f = fopen(path.c_str(), "rb")) {
+        uint8_t head[12];
+        if (fread(head, 1, 12, f) == 12 && memcmp(head, "GBSPRV1\0", 8) == 0) {
+            const int w = head[8] | (head[9] << 8), h = head[10] | (head[11] << 8);
+            if (w > 0 && h > 0 && w <= 512 && h <= 512) {
+                frame_.resize((size_t)w * h);
+                if (fread(frame_.data(), 4, frame_.size(), f) == frame_.size()) {
+                    frame_w_ = w;
+                    frame_h_ = h;
+                    frame_real_ = true;
+                } else {
+                    frame_.clear();
+                }
+            }
+        }
+        fclose(f);
+    }
+    if (frame_.empty()) {
+        frame_w_ = 160;
+        frame_h_ = 144;
+        frame_.assign(160 * 144, 0);
+        for (int y = 0; y < 144; y++) {
+            for (int x = 0; x < 160; x++) {
+                uint32_t c;
+                if (y < 64) c = 0xFF000000u | ((uint32_t)(120 + y) << 16) | ((uint32_t)(170 + y / 2) << 8) | 248; /* ciel */
+                else if (x >= 64 && x < 96) c = ((x / 4 + y / 4) & 1) ? 0xFFD8C890u : 0xFFCCB880u;    /* chemin */
+                else c = (((x / 8) + (y / 8)) & 1) ? 0xFF58A848u : 0xFF489838u;                       /* herbe */
+                if (y >= 40 && y < 64 && x >= 110 && x < 150) c = (y < 48) ? 0xFFC04030u : 0xFFF0E8D8u; /* maison */
+                const int dx = x - 40, dy = y - 100;
+                if (dx * dx + dy * dy < 14 * 14) c = dy < -1 ? 0xFFE83828u : dy > 1 ? 0xFFF8F8F8u : 0xFF202020u; /* Poké Ball */
+                if (dx * dx + dy * dy < 4 * 4) c = 0xFFF8F8F8u;
+                frame_[y * 160 + x] = c;
+            }
+        }
+    }
+    if (frame_tex_) SDL_DestroyTexture(frame_tex_);
+    frame_tex_ = nullptr;
+    if (renderer_) {
+        frame_tex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, frame_w_, frame_h_);
+        if (frame_tex_) {
+            SDL_UpdateTexture(frame_tex_, nullptr, frame_.data(), frame_w_ * 4);
+            SDL_SetTextureScaleMode(frame_tex_, SDL_ScaleModeNearest);
+        }
+    }
+}
+
 bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale) {
     const cloud::Status cs = cloud::status();
+    if (!picker_) preview_on_ = false;
     NavInput nav = nav_in;
     if (picker_) {
         draw_picker(s, nav, title_scale);
@@ -639,8 +750,9 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
         return false;
     }
     if (capture_ < 0) {
-        if (nav.up) row_ = (row_ + ROW_COUNT - 1) % ROW_COUNT;
-        if (nav.down) row_ = (row_ + 1) % ROW_COUNT;
+        if (!row_visible(row_)) row_ = step_row(row_, 1);
+        if (nav.up) row_ = step_row(row_, -1);
+        if (nav.down) row_ = step_row(row_, 1);
         if (row_ == ROW_VOLUME && (nav.left || nav.right)) {
             s.volume += nav.right ? 10 : -10;
             if (s.volume < 0) s.volume = 0;
@@ -704,9 +816,11 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
     int tapped = -1; /* écran tactile / souris : ligne touchée */
     float tap_x = 0.0f;
     const float col_label = x0 + 24.0f, col_key = x0 + width * 0.45f, col_pad = x0 + width * 0.72f;
+    int pos = 0; /* rang à l'écran (lignes cachées sautées) */
     for (int r = 0; r < ROW_COUNT; r++) {
+        if (!row_visible(r)) continue;
         /* une ligne d'en-tête « KEYBOARD / CONTROLLER » avant les touches */
-        const float y = top + (r + (r >= ROW_FIRST_ACTION ? 1 : 0)) * row_h - (float)scroll_;
+        const float y = top + (pos++ + (r >= ROW_FIRST_ACTION ? 1 : 0)) * row_h - (float)scroll_;
         if (r == ROW_FIRST_ACTION) {
             dl->AddText(ImVec2(col_key, y - row_h * 0.55f), dim, "KEYBOARD");
             dl->AddText(ImVec2(col_pad, y - row_h * 0.55f), dim, "CONTROLLER");

@@ -16,6 +16,29 @@ constexpr int ATLAS_COLS = 24, ATLAS_ROWS = 20, ICON = 32;
 
 LegacyHome::~LegacyHome() {
     if (atlas_) SDL_DestroyTexture(atlas_);
+    if (sprite_tex_) SDL_DestroyTexture(sprite_tex_);
+}
+
+SDL_Texture* LegacyHome::front_sprite(uint16_t species, bool shiny) {
+    if (!renderer_ || !icon_rom_ || species == 0) return nullptr;
+    const int key = species * 2 + (shiny ? 1 : 0);
+    if (key == sprite_key_) return sprite_tex_;
+    sprite_key_ = key;
+    uint8_t rgba[64 * 64 * 4];
+    if (!gen3_front_sprite(icon_game_, icon_rom_, icon_rom_size_, species, shiny, rgba)) {
+        /* Œuf ou espèce inconnue : pas d'image */
+        if (sprite_tex_) SDL_DestroyTexture(sprite_tex_);
+        sprite_tex_ = nullptr;
+        return nullptr;
+    }
+    if (!sprite_tex_) {
+        sprite_tex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, 64, 64);
+        if (!sprite_tex_) return nullptr;
+        SDL_SetTextureBlendMode(sprite_tex_, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(sprite_tex_, SDL_ScaleModeNearest);
+    }
+    SDL_UpdateTexture(sprite_tex_, nullptr, rgba, 64 * 4);
+    return sprite_tex_;
 }
 
 bool LegacyHome::icon(uint16_t species, float uv[4]) {
@@ -159,24 +182,20 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
     home::Manager& m = *mgr_;
 
     /* --- clavier / manette --- */
-    if (nav.back) {
+    const bool input_ok = modal_ == M_NONE;
+    NavInput in = input_ok ? nav : NavInput();
+    if (in.back) {
         if (held_.on) held_ = Held();
-        else return true;
+        else if (request_leave()) return true;
     }
     auto box_count = [&](int p) { return (int)source_of(m, src_[p]).boxes.size(); };
-    if (nav.page_prev || nav.page_next) {
+    if (in.page_prev || in.page_next) {
         const int n = box_count(panel_);
-        if (n > 0) box_[panel_] = (box_[panel_] + (nav.page_next ? 1 : n - 1)) % n;
+        if (n > 0) box_[panel_] = (box_[panel_] + (in.page_next ? 1 : n - 1)) % n;
     }
-    if (nav.swap_source) cycle_source(panel_, 1);
-    if (nav.whole_box && !held_.on) {
-        int moved = 0;
-        std::string msg;
-        const bool ok = m.move_box(src_[panel_], box_[panel_], src_[1 - panel_], box_[1 - panel_], &moved, &msg);
-        message_ = msg;
-        message_ok_ = ok;
-        if (moved > 0) changed_ = true;
-    }
+    if (in.swap_source || in.source_next) cycle_source(panel_, 1);
+    if (in.source_prev) cycle_source(panel_, -1);
+    if (in.whole_box && !held_.on) open_move_box(panel_);
     for (int p = 0; p < 2; p++) {
         const int cap = capacity(p);
         if (cursor_[p] >= cap) cursor_[p] = cap > 0 ? cap - 1 : 0;
@@ -184,9 +203,9 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
     {
         const int cols = columns(panel_), cap = capacity(panel_);
         int& c = cursor_[panel_];
-        if (nav.up && c >= cols) c -= cols;
-        if (nav.down && c + cols < cap) c += cols;
-        if (nav.left) {
+        if (in.up && c >= cols) c -= cols;
+        if (in.down && c + cols < cap) c += cols;
+        if (in.left) {
             if (c % cols > 0) c--;
             else if (panel_ == 1) { /* vers le panneau de gauche, même rangée */
                 const int row = c / cols;
@@ -195,7 +214,7 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
                 cursor_[0] = std::min(row * cols0 + cols0 - 1, cap0 > 0 ? cap0 - 1 : 0);
             }
         }
-        if (nav.right) {
+        if (in.right) {
             if (c % cols < cols - 1 && c + 1 < cap) c++;
             else if (panel_ == 0) {
                 const int row = c / cols;
@@ -204,7 +223,7 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
                 cursor_[1] = std::min(row * cols1, cap1 > 0 ? cap1 - 1 : 0);
             }
         }
-        if (nav.accept) act(panel_, cursor_[panel_]);
+        if (in.accept) act(panel_, cursor_[panel_]);
     }
 
     /* --- dessin --- */
@@ -212,17 +231,36 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
     title_begin(title_scale);
     ImGui::TextUnformatted("Legacy Home");
     title_end();
-    ImGui::TextDisabled(
-        "Arrows: move  \xC2\xB7  A: pick / drop  \xC2\xB7  Q/E (LB/RB): box  \xC2\xB7  C (Y): save  \xC2\xB7  R (X): move whole box  \xC2\xB7  B: back");
+    ImGui::TextDisabled("A: pick / drop  \xC2\xB7  Q/E (LB/RB): box  \xC2\xB7  Z/C (LT/RT): save file  \xC2\xB7  R (X): move a whole box  \xC2\xB7  B: back");
     ImGui::Spacing();
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text), dim_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    /* barre de boutons (tactile) : Back, Save, Move box... */
+    bool leave = false;
+    {
+        const ImVec2 bar = ImGui::GetCursorScreenPos();
+        float x = bar.x;
+        auto button = [&](const char* label, bool enabled, ImVec4 col) {
+            const ImVec2 ts = ImGui::CalcTextSize(label);
+            const ImVec2 mn(x, bar.y), mx(x + ts.x + 40.0f, bar.y + ts.y + 16.0f);
+            dl->AddRectFilled(mn, mx, solo::card(enabled ? 14 : 5), 10.0f);
+            dl->AddRect(mn, mx, solo::ink(col), 10.0f, 0, enabled ? 2.0f : 1.0f);
+            dl->AddText(ImVec2(x + 20.0f, bar.y + 8.0f), enabled ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::GetColorU32(ImGuiCol_TextDisabled), label);
+            x = mx.x + 14.0f;
+            return input_ok && enabled && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0);
+        };
+        if (button("Back", true, ImVec4(0.55f, 0.45f, 0.30f, 1.0f)) && request_leave()) leave = true;
+        if (button("Save", m.dirty(), ImVec4(0.10f, 0.55f, 0.25f, 1.0f))) save_now();
+        if (button("Move box...", true, ImVec4(0.85f, 0.55f, 0.10f, 1.0f))) open_move_box(panel_);
+        if (m.dirty()) dl->AddText(ImVec2(x + 6.0f, bar.y + 8.0f), solo::kWarn, "Unsaved changes");
+        ImGui::Dummy(ImVec2(1.0f, ImGui::GetTextLineHeight() + 26.0f));
+    }
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float avail_w = ImGui::GetContentRegionAvail().x, avail_h = ImGui::GetContentRegionAvail().y;
     const float gap = 28.0f, panel_w = (avail_w - gap) / 2;
     const float line_h = ImGui::GetTextLineHeight();
-    const float info_h = line_h * 2 + 30.0f;
+    const float info_h = line_h * 7 + 48.0f; /* fiche du Pokémon sélectionné */
     const ImVec4 home_accent(0.85f, 0.55f, 0.10f, 1.0f);
 
     const home::Slot* focused = nullptr;
@@ -238,7 +276,7 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
             dl->AddText(ImVec2(x0 + 14.0f, y + 7.0f), solo::ink(accent), "<");
             dl->AddText(ImVec2(mx.x - 24.0f, y + 7.0f), solo::ink(accent), ">");
             text_centered(dl, x0, panel_w, y + 7.0f, which == 0 ? solo::ink(accent) : text_col, label.c_str());
-            if (ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+            if (input_ok && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
                 panel_ = p;
                 const bool right = ImGui::GetIO().MousePos.x > x0 + panel_w / 2;
                 if (which == 0) cycle_source(p, right ? 1 : -1);
@@ -278,7 +316,7 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
                 draw_neon(dl, mn, mx, accent, 8.0f, k);
                 if (sl.used) focused = &sl;
             }
-            if (ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
+            if (input_ok && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
                 panel_ = p;
                 cursor_[p] = i;
                 act(p, i);
@@ -315,27 +353,246 @@ bool LegacyHome::draw(const GameInfo games[GAME_COUNT], float title_scale, const
         }
     }
 
-    /* --- barre d'informations --- */
-    float y = origin.y + avail_h - info_h;
-    std::string info;
-    ImU32 col = dim_col;
+    /* --- fiche du Pokémon (comme l'écran de résumé des jeux) --- */
+    const float y0 = origin.y + avail_h - info_h;
+    const ImVec2 cmn(origin.x, y0), cmx(origin.x + avail_w, y0 + info_h - 8.0f);
+    dl->AddRectFilled(cmn, cmx, solo::card(10), 12.0f);
+    const home::Slot* show = focused;
     if (held_.on) {
         const home::Source& s = source_of(m, held_.game);
-        if (held_.box < (int)s.boxes.size()) {
-            info = "Moving " + printable(home::mon_label(s.boxes[held_.box].slots[held_.slot], m.roms())) + "  \xE2\x86\x92  choose where to put it (B: cancel)";
-            col = text_col;
-        }
-    } else if (focused) {
-        info = printable(home::mon_details(*focused, m.roms()));
-        col = text_col;
+        if (held_.box < (int)s.boxes.size()) show = &s.boxes[held_.box].slots[held_.slot];
     }
-    dl->AddText(ImVec2(origin.x, y), col, info.c_str());
-    if (!message_.empty())
-        dl->AddText(ImVec2(origin.x, y + line_h + 10.0f), message_ok_ ? solo::kGood : solo::kBad, message_.c_str());
-    else
-        dl->AddText(ImVec2(origin.x, y + line_h + 10.0f), dim_col,
+    home::MonInfo mi;
+    if (show && home::mon_info(*show, m.roms(), &mi)) {
+        const float pad = 14.0f, sz = cmx.y - cmn.y - 2 * pad;
+        /* sprite de face */
+        dl->AddRectFilled(ImVec2(cmn.x + pad, cmn.y + pad), ImVec2(cmn.x + pad + sz, cmn.y + pad + sz), IM_COL32(255, 255, 255, 120), 10.0f);
+        if (SDL_Texture* t = mi.egg ? nullptr : front_sprite(home::icon_species(*show, m.roms()), mi.shiny))
+            dl->AddImage((ImTextureID)t, ImVec2(cmn.x + pad + 4, cmn.y + pad + 4), ImVec2(cmn.x + pad + sz - 4, cmn.y + pad + sz - 4));
+        float x = cmn.x + pad * 2 + sz, y = cmn.y + pad;
+        const float col_w = (cmx.x - x - pad) / 3;
+        auto line = [&](float cx, float& cy, ImU32 c, const std::string& t) {
+            dl->AddText(ImVec2(cx, cy), c, printable(t).c_str());
+            cy += line_h + 6.0f;
+        };
+        /* colonne 1 : identité */
+        {
+            float cy = y;
+            std::string head = mi.species + "   Lv " + std::to_string(mi.level);
+            if (mi.gender == 0) head += "   M";
+            if (mi.gender == 1) head += "   F";
+            line(x, cy, text_col, head);
+            if (mi.shiny) dl->AddText(ImVec2(x + ImGui::CalcTextSize(printable(head).c_str()).x + 16.0f, cy - line_h - 6.0f), solo::kWarn, "SHINY");
+            if (mi.nick != mi.species) line(x, cy, dim_col, "\"" + mi.nick + "\"");
+            char idbuf[32];
+            snprintf(idbuf, sizeof(idbuf), "%05u", mi.id);
+            line(x, cy, dim_col, "OT " + mi.ot + "   ID " + idbuf);
+            line(x, cy, dim_col, "Gen " + std::to_string(mi.gen) + (show->fmt_game >= 0 ? std::string("  \xC2\xB7  ") + game_display_name(show->fmt_game) : ""));
+            if (!mi.ability.empty()) line(x, cy, dim_col, "Ability: " + mi.ability);
+            if (!mi.nature.empty()) line(x, cy, dim_col, "Nature: " + mi.nature);
+        }
+        /* colonne 2 : statistiques */
+        if (!mi.egg) {
+            float cy = y;
+            const float cx = x + col_w;
+            auto stat = [&](const char* name, const std::string& v) {
+                dl->AddText(ImVec2(cx, cy), dim_col, name);
+                dl->AddText(ImVec2(cx + col_w * 0.55f, cy), text_col, v.c_str());
+                cy += line_h + 6.0f;
+            };
+            stat("HP", std::to_string(mi.hp) + " / " + std::to_string(mi.max_hp));
+            stat("Attack", std::to_string(mi.atk));
+            stat("Defense", std::to_string(mi.def));
+            if (mi.one_special) {
+                stat("Special", std::to_string(mi.spa));
+            } else {
+                stat("Sp. Atk", std::to_string(mi.spa));
+                stat("Sp. Def", std::to_string(mi.spd));
+            }
+            stat("Speed", std::to_string(mi.spe));
+        }
+        /* colonne 3 : expérience */
+        if (!mi.egg) {
+            float cy = y;
+            const float cx = x + col_w * 2;
+            dl->AddText(ImVec2(cx, cy), dim_col, "Exp. points");
+            dl->AddText(ImVec2(cx + col_w * 0.55f, cy), text_col, std::to_string(mi.exp).c_str());
+            cy += line_h + 6.0f;
+            if (mi.level < 100) {
+                dl->AddText(ImVec2(cx, cy), dim_col, "Next Lv.");
+                dl->AddText(ImVec2(cx + col_w * 0.55f, cy), text_col, std::to_string(mi.next).c_str());
+            }
+        } else {
+            dl->AddText(ImVec2(x + col_w, y), dim_col, "An Egg: it will hatch in its game.");
+        }
+        if (held_.on)
+            dl->AddText(ImVec2(x + col_w * 2, cmx.y - pad - line_h), text_col, "Moving: choose where to put it (B: cancel)");
+    } else {
+        dl->AddText(ImVec2(cmn.x + 18.0f, cmn.y + 16.0f), dim_col,
                     "Moves follow the Exchange Room rules between generations. No trade evolution here.");
+    }
+    if (!message_.empty())
+        dl->AddText(ImVec2(cmx.x - 18.0f - ImGui::CalcTextSize(message_.c_str()).x, cmx.y - line_h - 12.0f),
+                    message_ok_ ? solo::kGood : solo::kBad, message_.c_str());
+    if (modal_ != M_NONE && draw_modal(games, nav)) leave = true;
+    return leave;
+}
+
+/* --- Enregistrer / quitter ------------------------------------------------- */
+void LegacyHome::save_now() {
+    std::string err;
+    if (mgr_->save(&err)) {
+        message_ = "Saved";
+        message_ok_ = true;
+        changed_ = true;
+    } else {
+        message_ = err;
+        message_ok_ = false;
+    }
+}
+
+bool LegacyHome::request_leave() {
+    if (!mgr_->dirty()) return true;
+    modal_ = M_LEAVE;
+    modal_focus_ = 0;
     return false;
+}
+
+void LegacyHome::open_move_box(int panel) {
+    held_ = Held();
+    mb_panel_ = panel;
+    mb_dst_ = 0;
+    for (int k = 0; k < (int)sources_.size(); k++)
+        if (sources_[k] == src_[1 - panel]) mb_dst_ = k;
+    mb_box_ = box_[1 - panel];
+    modal_ = M_MOVE_BOX;
+    modal_focus_ = 0;
+}
+
+/* Fenêtre au premier plan ; renvoie true pour quitter l'écran. */
+bool LegacyHome::draw_modal(const GameInfo games[GAME_COUNT], const NavInput& nav) {
+    home::Manager& m = *mgr_;
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 wp = vp->Pos, ws = vp->Size;
+    dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(0, 0, 0, 150));
+    const float lh = ImGui::GetTextLineHeight();
+    const float bw = std::min(ws.x - 40.0f, 640.0f), bh = modal_ == M_MOVE_BOX ? lh * 9 + 80.0f : lh * 5 + 60.0f;
+    const ImVec2 mn(wp.x + (ws.x - bw) * 0.5f, wp.y + (ws.y - bh) * 0.5f), mx(mn.x + bw, mn.y + bh);
+    dl->AddRectFilled(mn, mx, IM_COL32(255, 247, 226, 255), 16.0f);
+    dl->AddRect(mn, mx, IM_COL32(150, 100, 20, 220), 16.0f, 0, 2.0f);
+    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const float k = breath(ImGui::GetTime());
+    const ImVec4 accent(0.85f, 0.55f, 0.10f, 1.0f);
+    float y = mn.y + 20.0f;
+
+    /* lignes : sélecteurs puis boutons ; focus clavier / manette */
+    struct Row {
+        std::string label;
+        bool selector;
+    };
+    std::vector<Row> rows;
+    std::vector<std::string> buttons;
+    if (modal_ == M_MOVE_BOX) {
+        const int dst_game = sources_[mb_dst_];
+        home::Source& d = source_of(m, dst_game);
+        if (mb_box_ >= (int)d.boxes.size()) mb_box_ = 0;
+        rows.push_back({dst_game == home::SRC_HOME ? std::string("LEGACY HOME") : std::string(game_display_name(dst_game)), true});
+        rows.push_back({d.boxes.empty() ? std::string("No save") : d.boxes[mb_box_].name, true});
+        buttons = {"Move", "Cancel"};
+    } else {
+        buttons = {"Save", "Don't save", "Cancel"};
+    }
+    const int nrows = (int)rows.size() + 1; /* + rangée de boutons */
+    static int button_focus = 0;
+    if (nav.up) modal_focus_ = (modal_focus_ + nrows - 1) % nrows;
+    if (nav.down) modal_focus_ = (modal_focus_ + 1) % nrows;
+    const bool on_buttons = modal_focus_ >= (int)rows.size();
+    auto change = [&](int row, int dir) {
+        if (row == 0) {
+            const int n = (int)sources_.size();
+            mb_dst_ = (mb_dst_ + dir + n) % n;
+            mb_box_ = 0;
+        } else {
+            const int n = (int)source_of(m, sources_[mb_dst_]).boxes.size();
+            if (n > 0) mb_box_ = (mb_box_ + dir + n) % n;
+        }
+    };
+    if (!on_buttons && (nav.left || nav.right)) change(modal_focus_, nav.right ? 1 : -1);
+    if (on_buttons && nav.left) button_focus = (button_focus + (int)buttons.size() - 1) % (int)buttons.size();
+    if (on_buttons && nav.right) button_focus = (button_focus + 1) % (int)buttons.size();
+    if (button_focus >= (int)buttons.size()) button_focus = 0;
+    int pressed = -1;
+    if (nav.accept && on_buttons) pressed = button_focus;
+    if (nav.back) pressed = (int)buttons.size() - 1; /* Annuler */
+
+    if (modal_ == M_MOVE_BOX) {
+        const home::Source& s = source_of(m, src_[mb_panel_]);
+        const std::string from = (src_[mb_panel_] == home::SRC_HOME ? std::string("LEGACY HOME") : std::string(game_display_name(src_[mb_panel_]))) +
+                                 "  \xC2\xB7  " + (box_[mb_panel_] < (int)s.boxes.size() ? s.boxes[box_[mb_panel_]].name : "");
+        text_centered(dl, mn.x, bw, y, text, "Move the whole box", 1.2f);
+        y += lh * 1.2f + 8.0f;
+        text_centered(dl, mn.x, bw, y, dim, from.c_str());
+        y += lh + 18.0f;
+        text_centered(dl, mn.x, bw, y, dim, "to:");
+        y += lh + 10.0f;
+    } else {
+        text_centered(dl, mn.x, bw, y, text, "Save your changes?", 1.2f);
+        y += lh * 1.2f + 10.0f;
+        text_centered(dl, mn.x, bw, y, dim, "Pok\xC3\xA9mon moved since the last save will be written to your saves.");
+        y += lh + 22.0f;
+    }
+    for (int r = 0; r < (int)rows.size(); r++) {
+        const ImVec2 rmn(mn.x + 40.0f, y), rmx(mx.x - 40.0f, y + lh + 16.0f);
+        dl->AddRectFilled(rmn, rmx, solo::card(12), 10.0f);
+        if (modal_focus_ == r) draw_neon(dl, rmn, rmx, accent, 10.0f, k);
+        dl->AddText(ImVec2(rmn.x + 14.0f, y + 8.0f), solo::ink(accent), "<");
+        dl->AddText(ImVec2(rmx.x - 24.0f, y + 8.0f), solo::ink(accent), ">");
+        text_centered(dl, rmn.x, rmx.x - rmn.x, y + 8.0f, text, rows[r].label.c_str());
+        if (ImGui::IsMouseHoveringRect(rmn, rmx) && ImGui::IsMouseClicked(0)) {
+            modal_focus_ = r;
+            change(r, ImGui::GetIO().MousePos.x > (rmn.x + rmx.x) * 0.5f ? 1 : -1);
+        }
+        y = rmx.y + 10.0f;
+    }
+    y += 10.0f;
+    float tw = 0;
+    for (const std::string& b : buttons) tw += ImGui::CalcTextSize(b.c_str()).x + 48.0f + 16.0f;
+    float x = mn.x + (bw - tw + 16.0f) * 0.5f;
+    for (int i = 0; i < (int)buttons.size(); i++) {
+        const ImVec2 ts = ImGui::CalcTextSize(buttons[i].c_str());
+        const ImVec2 bmn(x, y), bmx(x + ts.x + 48.0f, y + ts.y + 18.0f);
+        dl->AddRectFilled(bmn, bmx, solo::card(16), 10.0f);
+        if (on_buttons && button_focus == i) draw_neon(dl, bmn, bmx, accent, 10.0f, k);
+        dl->AddText(ImVec2(x + 24.0f, y + 9.0f), text, buttons[i].c_str());
+        if (ImGui::IsMouseHoveringRect(bmn, bmx) && ImGui::IsMouseClicked(0)) pressed = i;
+        x = bmx.x + 16.0f;
+    }
+
+    if (pressed < 0) return false;
+    const std::string choice = buttons[pressed];
+    modal_ = M_NONE;
+    button_focus = 0;
+    if (choice == "Move") {
+        int moved = 0;
+        std::string msg;
+        const bool ok = m.move_box(src_[mb_panel_], box_[mb_panel_], sources_[mb_dst_], mb_box_, &moved, &msg);
+        message_ = msg;
+        message_ok_ = ok;
+        /* l'autre panneau montre la destination */
+        src_[1 - mb_panel_] = sources_[mb_dst_];
+        box_[1 - mb_panel_] = mb_box_;
+        return false;
+    }
+    if (choice == "Save") {
+        save_now();
+        return message_ok_;
+    }
+    if (choice == "Don't save") {
+        m.discard();
+        return true;
+    }
+    return false; /* Annuler */
 }
 
 }  // namespace solo

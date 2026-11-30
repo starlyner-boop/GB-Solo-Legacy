@@ -30,10 +30,17 @@ public:
 private:
     void cycle_source(int panel, int dir);
     void act(int panel, int slot); /* prendre / poser */
+    /* fenêtres : déplacer une boîte, quitter sans enregistrer */
+    void open_move_box(int panel);
+    bool draw_modal(const GameInfo games[GAME_COUNT], const NavInput& nav); /* true : quitter l'écran */
+    bool request_leave();                                                    /* true : quitter tout de suite */
+    void save_now();
     int capacity(int panel);
     int columns(int panel);
     /* Icône de l'espèce (index Gen 3) dans l'atlas ; false si indisponible. */
     bool icon(uint16_t species, float uv[4]);
+    /* Sprite de face du Pokémon affiché dans la fiche (texture 64 x 64). */
+    SDL_Texture* front_sprite(uint16_t species, bool shiny);
 
     std::unique_ptr<home::Manager> mgr_;
     std::vector<int> sources_; /* SRC_HOME puis les jeux qui ont une sauvegarde */
@@ -45,6 +52,8 @@ private:
         bool on = false;
         int game = 0, box = 0, slot = 0;
     } held_;
+    enum Modal { M_NONE, M_MOVE_BOX, M_LEAVE } modal_ = M_NONE;
+    int mb_panel_ = 0, mb_dst_ = 0, mb_box_ = 0, modal_focus_ = 0;
     std::string message_;
     bool message_ok_ = true;
     bool changed_ = false;
@@ -56,6 +65,8 @@ private:
     size_t icon_rom_size_ = 0;
     std::map<uint16_t, int> icon_cell_; /* espèce -> case (-1 : pas d'icône) */
     int next_cell_ = 0;
+    SDL_Texture* sprite_tex_ = nullptr;
+    int sprite_key_ = -1; /* espèce * 2 + chromatique */
 };
 
 }  // namespace solo

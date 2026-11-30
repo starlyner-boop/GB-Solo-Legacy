@@ -11,6 +11,9 @@
 #include "cloud.h"
 #include "confirm.h"
 
+struct SDL_Renderer;
+struct SDL_Texture;
+
 namespace solo {
 
 enum Action {
@@ -47,7 +50,13 @@ void delete_all_saves();
 
 class OptionsScreen {
 public:
+    ~OptionsScreen();
     void open();
+    /* renderer du lanceur : image d'aperçu des shaders */
+    void set_renderer(SDL_Renderer* renderer) { renderer_ = renderer; }
+    /* Aperçu du shader surligné dans la liste (à dessiner par le lanceur après
+     * l'interface, avec shader::present). false si la liste n'est pas ouverte. */
+    bool shader_preview(std::string* preset, int rect[4], const void** pixels, int* w, int* h) const;
     /* captures automatisées : « shaders » (liste), « delete-all » (confirmation) */
     void debug_open(const std::string& what);
     /* Renvoie true quand l'utilisateur quitte l'écran (réglages enregistrés). */
@@ -77,6 +86,16 @@ private:
     enum { CONFIRM_DELETE, CONFIRM_DEX } confirm_what_ = CONFIRM_DELETE;
     std::string notice_dex_;
     TypedConfirm confirm_;
+    /* aperçu des shaders : dernière image d'un jeu Game Boy (saves/shader_preview.bin), sinon une image de test */
+    void load_preview_frame();
+    SDL_Renderer* renderer_ = nullptr;
+    SDL_Texture* frame_tex_ = nullptr;
+    std::vector<uint32_t> frame_;
+    int frame_w_ = 0, frame_h_ = 0;
+    bool frame_real_ = false;
+    bool preview_on_ = false;
+    std::string preview_preset_;
+    int preview_rect_[4] = {};
     bool saves_changed_ = false;
     std::string notice_;
     bool picker_ = false;

@@ -503,6 +503,100 @@ uint16_t icon_species(const Slot& s, const RomSet& roms) {
     return national <= 251 ? (uint16_t)national : 0; /* n° 1-251 : même index en Gen 3 */
 }
 
+/* --- Fiche ----------------------------------------------------------------------- */
+namespace {
+int be16(const uint8_t* p) { return (p[0] << 8) | p[1]; }
+uint32_t be24(const uint8_t* p) { return ((uint32_t)p[0] << 16) | (p[1] << 8) | p[2]; }
+const char* kNatures[25] = {"Hardy", "Lonely", "Brave", "Adamant", "Naughty", "Bold", "Docile", "Relaxed", "Impish",
+                            "Lax", "Timid", "Hasty", "Serious", "Jolly", "Naive", "Modest", "Mild", "Quiet", "Bashful",
+                            "Rash", "Calm", "Gentle", "Sassy", "Careful", "Quirky"};
+/* Une ROM Gen 3 reconnue (Rouge Feu d'abord), pour les tables partagées. */
+int gen3_rom_game(const RomSet& roms) {
+    for (int g : {GAME_FIRERED, GAME_LEAFGREEN, GAME_RUBY, GAME_SAPPHIRE, GAME_EMERALD})
+        if (roms.rom[g] && gen3_rom(g, roms.rom[g], roms.size[g])) return g;
+    return -1;
+}
+}  // namespace
+
+bool mon_info(const Slot& s, const RomSet& roms, MonInfo* o) {
+    if (!s.used) return false;
+    *o = MonInfo();
+    o->gen = s.mon.gen;
+    o->egg = s.egg;
+    std::string label = mon_label(s, roms);
+    const size_t cut = label.find("  Lv");
+    o->species = cut != std::string::npos ? label.substr(0, cut) : label;
+    const uint8_t* d = s.mon.data;
+    const int g3 = gen3_rom_game(roms);
+    uint16_t sp3 = icon_species(s, roms);
+    if (s.mon.gen == 3) {
+        Mon3 n;
+        if (!mon3_unpack(d, &n)) return false;
+        o->nick = decode3(n.head + 8, 10);
+        o->ot = decode3(n.head + 20, 7);
+        o->id = (unsigned)(n.otid() & 0xFFFF);
+        o->level = n.level();
+        o->hp = Mon3::rd16(n.tail + 6);
+        o->max_hp = Mon3::rd16(n.tail + 8);
+        o->atk = Mon3::rd16(n.tail + 10);
+        o->def = Mon3::rd16(n.tail + 12);
+        o->spe = Mon3::rd16(n.tail + 14);
+        o->spa = Mon3::rd16(n.tail + 16);
+        o->spd = Mon3::rd16(n.tail + 18);
+        o->exp = n.exp();
+        o->nature = kNatures[n.pid() % 25];
+        const uint32_t x = (n.otid() >> 16) ^ (n.otid() & 0xFFFF) ^ (n.pid() >> 16) ^ (n.pid() & 0xFFFF);
+        o->shiny = x < 8;
+        const int game = s.fmt_game >= GAME_RUBY && roms.rom[s.fmt_game] ? s.fmt_game : g3;
+        if (game >= 0) {
+            const Gen3Rom* r = gen3_rom(game, roms.rom[game], roms.size[game]);
+            if (r && !n.egg()) {
+                o->ability = gen3_ability_name(game, roms.rom[game], roms.size[game], n.species(), n.ability_bit());
+                const uint8_t* b = species3_base(roms.rom[game], *r, n.species());
+                if (b) {
+                    const uint8_t ratio = b[16];
+                    o->gender = ratio == 0xFF ? -1 : ratio == 0xFE ? 1 : ratio == 0 ? 0 : ((n.pid() & 0xFF) < ratio ? 1 : 0);
+                }
+            }
+        }
+    } else {
+        o->nick = decode(s.mon.nick, NAME_LENGTH);
+        o->ot = decode(s.mon.ot, NAME_LENGTH);
+        o->id = (unsigned)((s.mon.otid()[0] << 8) | s.mon.otid()[1]);
+        o->level = s.mon.level();
+        if (s.mon.gen == 1) {
+            o->hp = be16(d + MON_HP);
+            o->max_hp = be16(d + 34);
+            o->atk = be16(d + 36);
+            o->def = be16(d + 38);
+            o->spe = be16(d + 40);
+            o->spa = o->spd = be16(d + 42);
+            o->one_special = true;
+            o->exp = be24(d + 14);
+        } else {
+            o->hp = be16(d + 34);
+            o->max_hp = be16(d + 36);
+            o->atk = be16(d + 38);
+            o->def = be16(d + 40);
+            o->spe = be16(d + 42);
+            o->spa = be16(d + 44);
+            o->spd = be16(d + 46);
+            o->exp = be24(d + 8);
+            const uint8_t a = d[MON2_DVS] >> 4, df = d[MON2_DVS] & 15, sp = d[MON2_DVS + 1] >> 4, sc = d[MON2_DVS + 1] & 15;
+            o->shiny = df == 10 && sp == 10 && sc == 10 && (a & 2);
+        }
+    }
+    /* expérience pour le niveau suivant : tables de croissance Gen 3 (les mêmes en Gen 1 / 2) */
+    if (g3 >= 0 && sp3 && sp3 != SPECIES3_EGG && o->level > 0 && o->level < 100) {
+        const Gen3Rom* r = gen3_rom(g3, roms.rom[g3], roms.size[g3]);
+        if (r) {
+            const uint32_t need = exp3_for_level(roms.rom[g3], *r, sp3, o->level + 1);
+            o->next = need > o->exp ? need - o->exp : 0;
+        }
+    }
+    return true;
+}
+
 /* --- Noms ---------------------------------------------------------------------- */
 std::string mon_label(const Slot& s, const RomSet& roms) {
     if (!s.used) return "";
@@ -684,7 +778,8 @@ bool Manager::move(int src_game, int src_box, int src_slot, int dst_game, int ds
     } else if (dst_game != SRC_HOME) {
         moved.fmt_game = dst_game;
     }
-    /* destination puis source */
+    /* état d'avant, pour annuler si la destination refuse */
+    const std::vector<Slot> from_before = from.slots, to_before = b.boxes[dst_box].slots;
     from.slots[src_slot] = Slot();
     if (from.compact) { /* liste sans trous */
         std::vector<Slot> rest;
@@ -696,7 +791,8 @@ bool Manager::move(int src_game, int src_box, int src_slot, int dst_game, int ds
     int placed = -1;
     std::string why;
     if (!place(b, dst_box, dst_slot, moved, &placed, &why)) {
-        a.loaded = false; /* annulé : relu depuis le disque */
+        from.slots = from_before;
+        b.boxes[dst_box].slots = to_before;
         *msg = why;
         return false;
     }
@@ -705,14 +801,30 @@ bool Manager::move(int src_game, int src_box, int src_slot, int dst_game, int ds
         else if (game_gen(dst_game) == 2) dex_gen2(b, moved);
         else dex_gen3(b, roms_, moved);
     }
-    std::string err;
-    if (!write(b, &err) || (&a != &b && !write(a, &err))) {
-        a.loaded = false;
-        b.loaded = false;
-        *msg = err;
-        return false;
-    }
+    a.dirty = b.dirty = true;
+    if (&a != &b) b.gained = true;
     *msg = mon_label(moved, roms_) + " moved";
+    return true;
+}
+
+bool Manager::dirty() const {
+    if (home_.dirty) return true;
+    for (const Source& s : games_)
+        if (s.dirty) return true;
+    return false;
+}
+
+bool Manager::save(std::string* err) {
+    std::vector<Source*> order;
+    for (int pass = 0; pass < 2; pass++) { /* d'abord ceux qui ont reçu des Pokémon */
+        if (home_.dirty && home_.gained == (pass == 0)) order.push_back(&home_);
+        for (Source& s : games_)
+            if (s.dirty && s.gained == (pass == 0)) order.push_back(&s);
+    }
+    for (Source* s : order) {
+        if (!write(*s, err)) return false;
+        s->dirty = s->gained = false;
+    }
     return true;
 }
 

@@ -87,6 +87,10 @@ bool mon3_trade_evolve(Mon3* m, const uint8_t* rom, size_t size, const Gen3Rom& 
  * une révision connue. */
 constexpr uint16_t SPECIES3_EGG = 412;
 bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint8_t rgba[32 * 32 * 4]);
+/* Sprite de face (64 x 64, palette normale ou chromatique), lu dans la ROM. */
+bool gen3_front_sprite(int game, const uint8_t* rom, size_t size, uint16_t species, bool shiny, uint8_t rgba[64 * 64 * 4]);
+/* Nom du talent (bit de talent 0 / 1) d'une espèce ; "" si inconnu. */
+std::string gen3_ability_name(int game, const uint8_t* rom, size_t size, uint16_t species, int ability_bit);
 
 /* Sauvegardes */
 struct Sav3 {

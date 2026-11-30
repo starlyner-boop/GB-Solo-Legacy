@@ -17,6 +17,7 @@ struct NavInput {
     /* Legacy Home : boîte précédente / suivante (Q/E, LB/RB), autre sauvegarde
      * (C, Y), déplacer toute la boîte (R, X) */
     bool page_prev = false, page_next = false, swap_source = false, whole_box = false;
+    bool source_prev = false, source_next = false; /* L2 / R2 (Z / C au clavier) */
     /* saisie de texte (fenêtre de confirmation) : caractères tapés, effacement */
     std::string text;
     bool erase = false;

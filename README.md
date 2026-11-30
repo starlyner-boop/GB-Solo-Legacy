@@ -38,7 +38,7 @@ folder and **trading between your own save files**:
   trainer name and ID, and trade notifications ("Trade ready: PIDGEY is waiting!").
 - **Delete a save**: in a game's panel, *Delete save*, then type the game's name
   to confirm. **Options > Delete all saves** erases every save (type `DELETE ALL`).
-- **Sync Pokédex**: Options > *Sync Pokédex* shares what you caught and saw
+- **Sync Pokédex**: the *Sync Pokédex* tile (next to the Exchange Room) shares what you caught and saw
   between all your existing saves (each game up to its own Pokédex: 151, 251 or
   386). It cannot be undone, so you type `SYNC` to confirm.
 
@@ -78,10 +78,16 @@ folder and **trading between your own save files**:
   evolution** here. A Pokémon that enters a game counts as caught in its
   Pokédex. Every save is backed up before its first change
   (`saves/backup/legacy-home-...`).
-- Each Pokémon is shown with its box icon, read at runtime from your own
-  FireRed ROM (or Ruby / LeafGreen / Sapphire / Emerald).
-- Controls: arrows to move, Q/E (LB/RB) to change box, C (Y) to change save,
-  R (X) to move the whole box to the other side, B to go back.
+- Each Pokémon is shown with its box icon, and the selected one with a
+  **summary card** (front sprite, shiny colors, level, stats, experience,
+  ability and nature in Gen 3), read at runtime from your own FireRed ROM
+  (or Ruby / LeafGreen / Sapphire / Emerald).
+- Changes are kept until you press **Save** (you are asked when leaving).
+  **Back**, **Save** and **Move box...** buttons work with touch: *Move box*
+  lets you pick the destination save and box (another box of the same save
+  works too).
+- Controls: arrows to move, L1/R1 (Q/E) to change box, L2/R2 (Z/C) to change
+  save, X (R) to move a whole box, B to go back.
 
 ### Extras in Red / Blue / Yellow
 - **Marina** appears in your house once you have caught 100 Pokémon and gives
@@ -119,7 +125,8 @@ folder and **trading between your own save files**:
   e-mail, and an app password (Preferences > Password > App passwords).
 
 ### RetroArch shaders
-- Options > *Shader* offers 14 of the most popular GLSL presets of
+- Options > *Shader* opens a shader menu with a **live preview** on the last
+  frame of your last Game Boy game. It offers 14 of the most popular GLSL presets of
   [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders), for every
   game on PC and Android: CRT (zfast, Easymode, Geom, Lottes, Guest, Royale),
   Game Boy / GBC / GBA LCD screens, sharp pixels, xBRZ and ScaleFX.

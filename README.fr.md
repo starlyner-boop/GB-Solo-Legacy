@@ -39,7 +39,7 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 - **Supprimer une sauvegarde** : dans le panneau du jeu, *Delete save*, puis
   recopier le nom du jeu. **Options > Delete all saves** efface toutes les
   sauvegardes (recopier `DELETE ALL`).
-- **Synchroniser les Pokédex** : Options > *Sync Pokédex* partage les Pokémon
+- **Synchroniser les Pokédex** : la tuile *Sync Pokédex* (à côté de l'Exchange Room) partage les Pokémon
   capturés et vus entre toutes tes sauvegardes existantes (chaque jeu jusqu'à
   son propre Pokédex : 151, 251 ou 386). C'est irréversible : il faut recopier
   `SYNC` pour confirmer.
@@ -83,9 +83,15 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   (`saves/backup/legacy-home-...`).
 - Chaque Pokémon est affiché avec son icône de boîte, lue au lancement dans ta
   propre ROM de Rouge Feu (ou Rubis / Vert Feuille / Saphir / Émeraude).
-- Commandes : flèches pour se déplacer, Q/E (LB/RB) pour changer de boîte,
-  C (Y) pour changer de sauvegarde, R (X) pour envoyer toute la boîte de
-  l'autre côté, B pour revenir.
+- Le Pokémon sélectionné a une **fiche** (sprite de face, couleurs
+  chromatiques, niveau, statistiques, expérience, talent et nature en Gen 3).
+- Les changements sont gardés jusqu'à **Save** (une question est posée en
+  sortant). Boutons **Back**, **Save** et **Move box...** utilisables au
+  toucher : *Move box* permet de choisir la sauvegarde et la boîte de
+  destination (une autre boîte de la même sauvegarde aussi).
+- Commandes : flèches pour se déplacer, L1/R1 (Q/E) pour changer de boîte,
+  L2/R2 (Z/C) pour changer de sauvegarde, X (R) pour déplacer toute une
+  boîte, B pour revenir.
 
 ### Bonus dans Rouge / Bleu / Jaune
 - **Marina** apparaît dans ta maison quand tu as capturé 100 Pokémon et t'offre
@@ -127,7 +133,8 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   Koofr et un mot de passe d'application (Préférences > Password > App passwords).
 
 ### Shaders RetroArch
-- Options > *Shader* propose 14 des presets GLSL les plus appréciés de
+- Options > *Shader* ouvre un menu de shaders avec un **aperçu en direct** sur
+  la dernière image de ton dernier jeu Game Boy. Il propose 14 des presets GLSL les plus appréciés de
   [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders), pour tous
   les jeux, sur PC et Android : CRT (zfast, Easymode, Geom, Lottes, Guest,
   Royale), écrans LCD Game Boy / GBC / GBA, pixels nets, xBRZ et ScaleFX.
