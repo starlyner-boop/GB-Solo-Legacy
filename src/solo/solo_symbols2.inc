@@ -66,6 +66,11 @@ uint16_t wMapNumber;
 uint16_t wEventFlags;
 uint16_t wCallerContact;
 uint16_t wSpecialPhoneCallID;
+uint16_t wCurBox;
+uint16_t wBoxNames;
+uint16_t sBox;
+uint16_t sBox1;
+uint16_t sBox8;
 #else
     /* gold (pokegold.sym) */
     {
@@ -135,6 +140,11 @@ uint16_t wSpecialPhoneCallID;
         .wEventFlags = 0xd7b7,
         .wCallerContact = 0xcf2a,
         .wSpecialPhoneCallID = 0xd97b,
+        .wCurBox = 0xd8bc,
+        .wBoxNames = 0xd8bf,
+        .sBox = 0xad6c,
+        .sBox1 = 0xa000,
+        .sBox8 = 0xa000,
     },
     /* silver (pokesilver.sym) */
     {
@@ -204,6 +214,11 @@ uint16_t wSpecialPhoneCallID;
         .wEventFlags = 0xd7b7,
         .wCallerContact = 0xcf2a,
         .wSpecialPhoneCallID = 0xd97b,
+        .wCurBox = 0xd8bc,
+        .wBoxNames = 0xd8bf,
+        .sBox = 0xad6c,
+        .sBox1 = 0xa000,
+        .sBox8 = 0xa000,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -273,5 +288,10 @@ uint16_t wSpecialPhoneCallID;
         .wEventFlags = 0xda72,
         .wCallerContact = 0xd03f,
         .wSpecialPhoneCallID = 0xdc31,
+        .wCurBox = 0xdb72,
+        .wBoxNames = 0xdb75,
+        .sBox = 0xad10,
+        .sBox1 = 0xa000,
+        .sBox8 = 0xa000,
     },
 #endif

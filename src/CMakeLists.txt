@@ -74,6 +74,7 @@ endif()
 target_sources(GBSoloLegacy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher_main.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/exchange_room.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/legacy_home.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/process_win.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/settings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/gba_player.cpp
@@ -90,6 +91,7 @@ target_sources(GBSoloLegacy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_dexsync.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_celebi.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_boxes1.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_home.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_convert.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen3.cpp
 )

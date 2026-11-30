@@ -69,6 +69,24 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 - Les échanges sont dans `saves/exchange.dat`, écrit de façon atomique : jamais
   de clone, jamais de Pokémon perdu.
 
+### Legacy Home
+- Un écran **Legacy Home** dans le lanceur affiche deux panneaux côte à côte :
+  de chaque côté, choisis le stockage ou une de tes sauvegardes, puis son
+  équipe ou une de ses boîtes. Déplace les Pokémon un par un (A pour prendre,
+  A pour poser) ou **une boîte entière** d'un coup (X / R), dans les deux sens.
+- **100 boîtes de stockage** de 30 hors des jeux (`saves/home.dat`), communes
+  à toutes les générations : chaque Pokémon garde son format et n'est converti
+  qu'en entrant dans un jeu.
+- Mêmes règles que l'Exchange Room entre générations, mais **aucune évolution
+  par échange** ici. Un Pokémon qui entre dans un jeu y est marqué capturé dans
+  le Pokédex. Chaque sauvegarde est copiée avant sa première modification
+  (`saves/backup/legacy-home-...`).
+- Chaque Pokémon est affiché avec son icône de boîte, lue au lancement dans ta
+  propre ROM de Rouge Feu (ou Rubis / Vert Feuille / Saphir / Émeraude).
+- Commandes : flèches pour se déplacer, Q/E (LB/RB) pour changer de boîte,
+  C (Y) pour changer de sauvegarde, R (X) pour envoyer toute la boîte de
+  l'autre côté, B pour revenir.
+
 ### Bonus dans Rouge / Bleu / Jaune
 - **Marina** apparaît dans ta maison quand tu as capturé 100 Pokémon et t'offre
   un **Mew** (dresseur de distribution « GF »). Ta mère t'appelle pour te

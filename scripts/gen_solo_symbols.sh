@@ -47,7 +47,7 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wBattleMode wBattleType wLinkMode wEnemyMonSpecies wEnemyMonDVs wEnemyMonLevel
        wEnemyMonHP wEnemyMonMaxHP wBaseStats
        wCurMapObjectEventCount wMap1Object wMapGroup wMapNumber wEventFlags
-       wCallerContact wSpecialPhoneCallID)
+       wCallerContact wSpecialPhoneCallID wCurBox wBoxNames sBox sBox1 sBox8)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym

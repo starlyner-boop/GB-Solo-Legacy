@@ -231,6 +231,52 @@ bool mon3_trade_evolve(Mon3* m, const uint8_t* rom, size_t size, const Gen3Rom& 
     return false;
 }
 
+/* --- Icônes de boîte ------------------------------------------------------ */
+/* gMonIconTable (440 pointeurs vers 2 images 4 bpp de 32 x 32),
+ * gMonIconPaletteIndices (440 octets), gMonIconPalettes (3 x 16 couleurs). */
+bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint8_t rgba[32 * 32 * 4]) {
+    struct IconAddrs {
+        uint32_t table, indices, palettes;
+    };
+    static const IconAddrs kIcons[5] = {
+        {0x083bbd3c, 0x083bc41c, 0x08e966d8}, /* Rubis rév. 2 */
+        {0x083bbd78, 0x083bc458, 0x08e966d8}, /* Saphir */
+        {0x0857bca8, 0x0857c388, 0x08dde1f8}, /* Émeraude */
+        {0x083d37a0, 0x083d3e80, 0x083d3740}, /* Rouge Feu 1.0 */
+        {0x083d35dc, 0x083d3cbc, 0x083d357c}, /* Vert Feuille 1.0 */
+    };
+    if (game < GAME_RUBY || game >= GAME_COUNT || !gen3_rom(game, rom, size) || species >= 440) return false;
+    const IconAddrs& a = kIcons[game - GAME_RUBY];
+    auto at = [&](uint32_t addr, size_t len) -> const uint8_t* {
+        const size_t off = addr - 0x08000000u;
+        return addr >= 0x08000000u && off + len <= size ? rom + off : nullptr;
+    };
+    const uint8_t* ptr = at(a.table + species * 4u, 4);
+    const uint8_t* pal_i = at(a.indices + species, 1);
+    if (!ptr || !pal_i || *pal_i > 2) return false;
+    const uint8_t* img = at(Mon3::rd32(ptr), 0x200);
+    const uint8_t* pal = at(a.palettes + *pal_i * 32u, 32);
+    if (!img || !pal) return false;
+    for (int ty = 0; ty < 4; ty++) {
+        for (int tx = 0; tx < 4; tx++) {
+            const uint8_t* tile = img + (ty * 4 + tx) * 32;
+            for (int y = 0; y < 8; y++) {
+                for (int x = 0; x < 8; x++) {
+                    const uint8_t b = tile[y * 4 + x / 2];
+                    const int c = (x & 1) ? b >> 4 : b & 15;
+                    uint8_t* px = rgba + ((ty * 8 + y) * 32 + tx * 8 + x) * 4;
+                    const uint16_t col = Mon3::rd16(pal + c * 2);
+                    px[0] = (uint8_t)((col & 31) * 255 / 31);
+                    px[1] = (uint8_t)(((col >> 5) & 31) * 255 / 31);
+                    px[2] = (uint8_t)(((col >> 10) & 31) * 255 / 31);
+                    px[3] = c == 0 ? 0 : 255;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 /* --- Sauvegardes -------------------------------------------------------- */
 
 bool read_sav3(const std::string& path, Sav3* out) {

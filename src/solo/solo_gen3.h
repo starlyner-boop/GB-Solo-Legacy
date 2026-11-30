@@ -82,6 +82,12 @@ void mon3_recalc(Mon3* m, const uint8_t* rom, const Gen3Rom& r);
 /* Évolution par échange (avec ou sans objet). true si le Pokémon a évolué. */
 bool mon3_trade_evolve(Mon3* m, const uint8_t* rom, size_t size, const Gen3Rom& r);
 
+/* Icône de boîte (32 x 32, 1re image) d'une espèce (index interne ; 412 = Œuf),
+ * lue dans la ROM : RGBA, couleur 0 transparente. false si la ROM n'est pas
+ * une révision connue. */
+constexpr uint16_t SPECIES3_EGG = 412;
+bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint8_t rgba[32 * 32 * 4]);
+
 /* Sauvegardes */
 struct Sav3 {
     std::vector<uint8_t> sb1, sb2, pc; /* blocs reconstitués depuis les sections */

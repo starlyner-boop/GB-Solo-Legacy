@@ -177,7 +177,7 @@ uint32_t xorshift(uint32_t* s) {
     return *s;
 }
 
-bool gen2_to_3(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why) {
+bool gen2_to_3(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why, bool evolve) {
     const int r2 = pick_rom(roms, src_game, 2);
     const Rom3 r3 = pick3(roms, dst_game);
     if (r2 < 0 || !r3.r) { if (why) *why = "missing ROM"; return false; }
@@ -268,7 +268,7 @@ bool gen2_to_3(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon
     int hp3 = max2 > 0 ? hp2 * max3 / max2 : max3;
     if (hp2 > 0 && hp3 == 0) hp3 = 1;
     Mon3::wr16(n.tail + 6, (uint16_t)hp3);
-    mon3_trade_evolve(&n, r3.rom, r3.size, *r3.r);
+    if (evolve) mon3_trade_evolve(&n, r3.rom, r3.size, *r3.r);
 
     Mon r;
     r.gen = 3;
@@ -366,20 +366,20 @@ bool gen3_to_2(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon
     return true;
 }
 
-bool convert3(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why) {
+bool convert3(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why, bool evolve) {
     const int sg = game_gen(src_game), dg = game_gen(dst_game);
     if (sg == 3 && dg == 3) {
         const Rom3 r3 = pick3(roms, dst_game);
         Mon3 n;
         if (!r3.r || !mon3_unpack(m.data, &n)) { if (why) *why = "missing ROM"; return false; }
         *out = m;
-        if (mon3_trade_evolve(&n, r3.rom, r3.size, *r3.r)) {
+        if (evolve && mon3_trade_evolve(&n, r3.rom, r3.size, *r3.r)) {
             mon3_pack(n, out->data);
             memcpy(out->nick, n.head + 8, 10);
         }
         return true;
     }
-    if (sg == 2 && dg == 3) return gen2_to_3(m, src_game, dst_game, roms, out, why);
+    if (sg == 2 && dg == 3) return gen2_to_3(m, src_game, dst_game, roms, out, why, evolve);
     if (sg == 3 && dg == 2) return gen3_to_2(m, src_game, dst_game, roms, out, why);
     if (why) *why = "Gen 1 and Gen 3 games can't trade together";
     return false;
@@ -408,9 +408,9 @@ bool can_send(const Mon& m, int src_game, int dst_game, std::string* why) {
     return true;
 }
 
-bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why) {
+bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why, bool evolve) {
     const int sg = game_gen(src_game), dg = game_gen(dst_game);
-    if (sg == 3 || dg == 3) return convert3(m, src_game, dst_game, roms, out, why);
+    if (sg == 3 || dg == 3) return convert3(m, src_game, dst_game, roms, out, why, evolve);
     if (sg == dg) {
         *out = m;
         return true;
@@ -490,6 +490,56 @@ bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, M
         put16(d + 42, calc_stat(base[4], dv.spc, get16(s + 19), level, false));
     }
     *out = r;
+    return true;
+}
+
+bool complete_party_mon(Mon* m, int game, const RomSet& roms) {
+    uint8_t* d = m->data;
+    if (m->gen == 3) {
+        const Rom3 r3 = pick3(roms, game);
+        Mon3 n;
+        memset(d + BOXMON3_LENGTH, 0, PARTYMON3_LENGTH - BOXMON3_LENGTH);
+        if (!r3.r || !mon3_unpack(d, &n)) return false;
+        mon3_recalc(&n, r3.rom, *r3.r);
+        Mon3::wr16(n.tail + 6, Mon3::rd16(n.tail + 8)); /* PV au maximum */
+        n.tail[5] = 0xFF;                                 /* pas de lettre */
+        mon3_pack(n, d);
+        return true;
+    }
+    if (m->gen == 2) {
+        const int r2 = pick_rom(roms, game, 2);
+        uint8_t base[6];
+        if (r2 < 0 || d[0] == 0 || d[0] > 251 || !gen2_base(roms, r2, d[0], base)) return false;
+        const int level = d[MON2_LEVEL];
+        const Dvs dv = read_dvs(d + MON2_DVS);
+        const int maxhp = calc_stat(base[0], dv.hp, get16(d + 11), level, true);
+        d[32] = d[33] = 0; /* statut */
+        put16(d + 34, maxhp);
+        put16(d + 36, maxhp);
+        put16(d + 38, calc_stat(base[1], dv.atk, get16(d + 13), level, false));
+        put16(d + 40, calc_stat(base[2], dv.def, get16(d + 15), level, false));
+        put16(d + 42, calc_stat(base[3], dv.spd, get16(d + 17), level, false));
+        put16(d + 44, calc_stat(base[4], dv.spc, get16(d + 19), level, false));
+        put16(d + 46, calc_stat(base[5], dv.spc, get16(d + 19), level, false));
+        return true;
+    }
+    const int r1 = pick_rom(roms, game, 1);
+    if (r1 < 0) return false;
+    const uint8_t dex = pokedex_number(r1, roms.rom[r1], roms.size[r1], d[0]);
+    uint8_t base[8];
+    if (dex == 0 || !gen1_base(roms, r1, dex, base)) return false;
+    const int level = d[MON_BOX_LEVEL];
+    const Dvs dv = read_dvs(d + 27);
+    const int maxhp = calc_stat(base[0], dv.hp, get16(d + 17), level, true);
+    int hp = get16(d + MON_HP);
+    if (hp > maxhp) hp = maxhp;
+    put16(d + MON_HP, hp);
+    d[MON_LEVEL] = (uint8_t)level;
+    put16(d + 34, maxhp);
+    put16(d + 36, calc_stat(base[1], dv.atk, get16(d + 19), level, false));
+    put16(d + 38, calc_stat(base[2], dv.def, get16(d + 21), level, false));
+    put16(d + 40, calc_stat(base[3], dv.spd, get16(d + 23), level, false));
+    put16(d + 42, calc_stat(base[4], dv.spc, get16(d + 25), level, false));
     return true;
 }
 

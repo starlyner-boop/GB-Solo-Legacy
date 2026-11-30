@@ -70,6 +70,7 @@ bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const 
 #endif
 
 #include "exchange_room.h"
+#include "legacy_home.h"
 #include "platform_sdl.h"
 #include "imgui.h"
 #include "backends/imgui_impl_sdl2.h"
@@ -773,10 +774,20 @@ static float ui_scale(SDL_Window* window, SDL_Renderer* renderer) {
 /* ------------------------------------------------------------------------ */
 
 
-enum IconKind { ICON_CARTRIDGE, ICON_EXCHANGE, ICON_OPTIONS };
+enum IconKind { ICON_CARTRIDGE, ICON_EXCHANGE, ICON_OPTIONS, ICON_HOME };
 
 static void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 c, float r, ImVec4 accent, float alpha) {
     const ImU32 col = ImGui::GetColorU32(solo::with_alpha(accent, alpha));
+    if (kind == ICON_HOME) {
+        /* deux boîtes de stockage empilées, avec poignée */
+        const float w = r * 0.95f, h = r * 0.52f, t = r * 0.10f;
+        for (int i = 0; i < 2; i++) {
+            const float y0 = c.y - h * 1.05f + i * h * 1.1f;
+            dl->AddRect(ImVec2(c.x - w, y0), ImVec2(c.x + w, y0 + h), col, r * 0.12f, 0, t);
+            dl->AddLine(ImVec2(c.x - w * 0.28f, y0 + h * 0.42f), ImVec2(c.x + w * 0.28f, y0 + h * 0.42f), col, t);
+        }
+        return;
+    }
     if (kind == ICON_EXCHANGE) {
         /* deux capsules en diagonale dans un cercle de deux flèches (sens horaire) */
         const ImVec4 bg(0.07f, 0.08f, 0.10f, 1.0f);
@@ -851,7 +862,7 @@ static void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 c, float r, ImVec4 a
     }
 }
 
-enum Screen { SCREEN_HOME, SCREEN_EXCHANGE, SCREEN_OPTIONS };
+enum Screen { SCREEN_HOME, SCREEN_EXCHANGE, SCREEN_OPTIONS, SCREEN_LEGACY };
 
 struct LauncherResult {
     enum Kind { QUIT, PLAY, PLAY_GBA, ANIMATE, UNAVAILABLE } kind = QUIT;
@@ -860,7 +871,7 @@ struct LauncherResult {
 };
 
 struct Tile {
-    enum Kind { GB, GBA, EXCHANGE, OPTIONS } kind;
+    enum Kind { GB, GBA, EXCHANGE, OPTIONS, LEGACY } kind;
     int index;
     std::string name;     /* court, sous l'icône */
     std::string full;     /* complet, dans le panneau de détail */
@@ -1053,6 +1064,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
     }
     rows[3].push_back({Tile::EXCHANGE, 0, "Exchange Room", "Exchange Room", "Trade Pok\xC3\xA9mon between your saves",
                        kExchangeAccent});
+    rows[3].push_back({Tile::LEGACY, 0, "Legacy Home", "Legacy Home",
+                       "Move Pok\xC3\xA9mon between your saves and 100 storage boxes", ImVec4(0.85f, 0.55f, 0.10f, 1.0f)});
     rows[3].push_back({Tile::OPTIONS, 0, "Options", "Options", "Controls  \xC2\xB7  Window  \xC2\xB7  Shaders  \xC2\xB7  Cloud saves",
                        ImVec4(0.62f, 0.66f, 0.76f, 1.0f)});
     /* on retire les rangées vides (aucune ROM de cette génération) */
@@ -1090,10 +1103,15 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         if (!infos[g].available) infos[g].accent = kAccent[g];
     }
     solo::OptionsScreen options;
+    solo::LegacyHome legacy;
     Screen screen = initial_screen;
     if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) { /* captures automatisées */
         if (!strcmp(forced, "options") || !strcmp(forced, "shaders") || !strcmp(forced, "delete-all") || !strcmp(forced, "webdav")) screen = SCREEN_OPTIONS;
         if (!strcmp(forced, "exchange")) screen = SCREEN_EXCHANGE;
+        if (!strcmp(forced, "legacy")) {
+            screen = SCREEN_LEGACY;
+            legacy.open(infos, renderer);
+        }
         if (!strcmp(forced, "panel-delete")) g_force_ask_delete = true;
         if ((!strcmp(forced, "panel") || !strcmp(forced, "panel-delete")) && !grid.empty() && grid[0][0].kind == Tile::GB) {
             solo::Store store;
@@ -1174,6 +1192,10 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_AC_BACK:
                         if (!ev.key.repeat) nav.back = true;
                         break;
+                    case SDL_SCANCODE_Q: case SDL_SCANCODE_PAGEUP: nav.page_prev = true; break;
+                    case SDL_SCANCODE_E: case SDL_SCANCODE_PAGEDOWN: nav.page_next = true; break;
+                    case SDL_SCANCODE_C: if (!ev.key.repeat) nav.swap_source = true; break;
+                    case SDL_SCANCODE_R: if (!ev.key.repeat) nav.whole_box = true; break;
                     default: break;
                 }
             } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
@@ -1184,6 +1206,10 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: nav.right = true; break;
                     case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_START: nav.accept = true; break;
                     case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_BACK: nav.back = true; break;
+                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: nav.page_prev = true; break;
+                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: nav.page_next = true; break;
+                    case SDL_CONTROLLER_BUTTON_Y: nav.swap_source = true; break;
+                    case SDL_CONTROLLER_BUTTON_X: nav.whole_box = true; break;
                     default: break;
                 }
             }
@@ -1254,6 +1280,14 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             if (options.draw(g_settings, nav, title_scale)) {
                 screen = SCREEN_HOME;
                 if (options.saves_changed()) {
+                    refresh_status();
+                    g_panel_open = false;
+                }
+            }
+        } else if (screen == SCREEN_LEGACY) {
+            if (legacy.draw(infos, title_scale, nav)) {
+                screen = SCREEN_HOME;
+                if (legacy.saves_changed()) {
                     refresh_status();
                     g_panel_open = false;
                 }
@@ -1351,7 +1385,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                 const float th = grid_names[r][0] ? tile : 84.0f; /* rangée Exchange / Options plus basse */
                 for (int c = 0; c < (int)grid[r].size(); c++) {
                     const Tile& t = grid[r][c];
-                    const bool wide = t.kind == Tile::EXCHANGE || t.kind == Tile::OPTIONS;
+                    const bool wide = t.kind == Tile::EXCHANGE || t.kind == Tile::OPTIONS || t.kind == Tile::LEGACY;
                     const float w = wide ? tile * 2 + gap : tile;
                     const float x = wp.x + margin + (wide ? c * (w + gap) : c * (tile + gap));
                     const ImVec2 mn(x, y), mx(x + w, y + th);
@@ -1371,6 +1405,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     dl->AddRectFilled(mn, mx, solo::card(focus ? 14 : 5), 16.0f);
                     if (focus) solo::draw_neon(dl, mn, mx, t.accent, 16.0f, k);
                     const IconKind ik = t.kind == Tile::EXCHANGE ? ICON_EXCHANGE : t.kind == Tile::OPTIONS ? ICON_OPTIONS
+                                      : t.kind == Tile::LEGACY ? ICON_HOME
                                                                                                           : ICON_CARTRIDGE;
                     if (th < tile) { /* tuile basse : icône à gauche, texte à droite */
                         draw_icon(dl, ik, ImVec2(x + 56.0f, y + th * 0.5f), th * 0.26f, t.accent, focus ? 1.0f : 0.55f);
@@ -1552,7 +1587,10 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             }
 
             if (activate && !launch) {
-                if (sel.kind == Tile::EXCHANGE) {
+                if (sel.kind == Tile::LEGACY) {
+                    screen = SCREEN_LEGACY;
+                    legacy.open(infos, renderer);
+                } else if (sel.kind == Tile::EXCHANGE) {
                     screen = SCREEN_EXCHANGE;
                     room.open();
                 } else if (sel.kind == Tile::OPTIONS) {

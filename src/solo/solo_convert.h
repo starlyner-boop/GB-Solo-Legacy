@@ -30,8 +30,15 @@ bool can_trade(const Record& src, int src_game, const Record& dst, int dst_game,
 /* Peut-on envoyer ce Pokémon (au format de src_game) vers dst_game ? */
 bool can_send(const Mon& m, int src_game, int dst_game, std::string* why);
 
-/* Convertit m (format de src_game) au format de dst_game. */
-bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why);
+/* Convertit m (format de src_game) au format de dst_game. evolve = false :
+ * pas d'évolution par échange (Legacy Home : seul l'Exchange Room fait évoluer). */
+bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why,
+                 bool evolve = true);
+
+/* Pokémon lu dans une boîte (format court) : recalcule la partie « équipe »
+ * (niveau, PV, statistiques) avec les données de la ROM. PV au maximum en
+ * Gen 2 et 3 (les boîtes ne les gardent pas), plafonnés en Gen 1. */
+bool complete_party_mon(Mon* m, int game, const RomSet& roms);
 
 /* Numéro de Pokédex d'un Pokémon, quelle que soit sa génération. */
 uint8_t mon_dex(const Mon& m, int game, const RomSet& roms);

@@ -66,6 +66,23 @@ folder and **trading between your own save files**:
 - Trades are stored in `saves/exchange.dat`, written atomically: never a clone,
   never a lost Pokémon.
 
+### Legacy Home
+- A **Legacy Home** screen in the launcher shows two panels side by side: on
+  each side, pick the storage or one of your saves, then its party or one of
+  its boxes. Move Pokémon one by one (A to pick, A to drop) or a **whole box**
+  at once (X / R), in both directions.
+- **100 storage boxes** of 30 outside the games (`saves/home.dat`), shared by
+  all generations: each Pokémon keeps its own format and is only converted
+  when it enters a game.
+- Same rules as the Exchange Room between generations, but **no trade
+  evolution** here. A Pokémon that enters a game counts as caught in its
+  Pokédex. Every save is backed up before its first change
+  (`saves/backup/legacy-home-...`).
+- Each Pokémon is shown with its box icon, read at runtime from your own
+  FireRed ROM (or Ruby / LeafGreen / Sapphire / Emerald).
+- Controls: arrows to move, Q/E (LB/RB) to change box, C (Y) to change save,
+  R (X) to move the whole box to the other side, B to go back.
+
 ### Extras in Red / Blue / Yellow
 - **Marina** appears in your house once you have caught 100 Pokémon and gives
   you a **Mew** (original distribution trainer "GF"). Your mother calls you to
