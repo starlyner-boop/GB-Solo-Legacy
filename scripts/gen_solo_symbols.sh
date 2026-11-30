@@ -6,7 +6,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/src/solo/solo_symbols.inc"
 
 # Fonctions / données en ROM (banque + adresse)
-FAR=(CableClubNPC PlayIntro InternalClockTradeAnim PokedexOrder MonsterNames BaseStats ChangeBox)
+FAR=(CableClubNPC PlayIntro InternalClockTradeAnim PokedexOrder MonsterNames BaseStats ChangeBox ItemUseBall
+     UsedCut PrintStrengthText IsSurfingAllowed)
 # Routines de la banque 0 et variables WRAM/HRAM (adresse seule)
 NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       GBPalWhiteOutWithDelay3 RestoreScreenTilesAndReloadTilePatterns LoadGBPal
@@ -28,12 +29,15 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       wCurMapTextPtr wEventFlags GivePokemon wStatusFlags4 DisplayTextID wJoyIgnore wStatusFlags5 wCurOpponent
       HandleMenuInput UpdateSprites wTileMap wTopMenuItemY wTopMenuItemX wMaxMenuItem
       wMenuWatchedKeys wLastMenuItem wMenuWatchMovingOutOfBounds hAutoBGTransferEnabled hUILayoutFlags
-      wNumSigns wSignTextIDs wPlayerStarter wIsInBattle wEnemyMonSpecies2)
+      wNumSigns wSignTextIDs wPlayerStarter wIsInBattle wEnemyMonSpecies2
+      DisplayTextBoxID wTextBoxID wTwoOptionMenuID wBattleType
+      CloseTextDisplay UseItem wTileInFrontOfPlayer wCurMapTileset wWalkBikeSurfState wStatusFlags1
+      wCurItem wPseudoItemID wActionResultOrTookBattleTurn wCurPartySpecies wNameBuffer hTextID)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
       RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames
-      MomPhoneLectureScript ElmPhoneCallerScript BillPhoneCallerScript)
+      MomPhoneLectureScript ElmPhoneCallerScript PokeBallEffect)
 NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons
        wPartyCount wPartySpecies wPartyMons wPartyMonOTs wPartyMonNicknames
@@ -48,7 +52,7 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wEnemyMonHP wEnemyMonMaxHP wBaseStats
        wCurMapObjectEventCount wMap1Object wMapGroup wMapNumber wEventFlags
        wCallerContact wSpecialPhoneCallID wCurBox wBoxNames sBox sBox1 sBox8
-       wTilemap wTempEnemyMonSpecies)
+       wTilemap wTempEnemyMonSpecies DoItemEffect FarCall_hl)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym

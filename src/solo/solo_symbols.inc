@@ -7,6 +7,10 @@ SoloFar PokedexOrder;
 SoloFar MonsterNames;
 SoloFar BaseStats;
 SoloFar ChangeBox;
+SoloFar ItemUseBall;
+SoloFar UsedCut;
+SoloFar PrintStrengthText;
+SoloFar IsSurfingAllowed;
 uint16_t Bankswitch;
 uint16_t PrintText;
 uint16_t DisplayPartyMenu;
@@ -95,6 +99,22 @@ uint16_t wSignTextIDs;
 uint16_t wPlayerStarter;
 uint16_t wIsInBattle;
 uint16_t wEnemyMonSpecies2;
+uint16_t DisplayTextBoxID;
+uint16_t wTextBoxID;
+uint16_t wTwoOptionMenuID;
+uint16_t wBattleType;
+uint16_t CloseTextDisplay;
+uint16_t UseItem;
+uint16_t wTileInFrontOfPlayer;
+uint16_t wCurMapTileset;
+uint16_t wWalkBikeSurfState;
+uint16_t wStatusFlags1;
+uint16_t wCurItem;
+uint16_t wPseudoItemID;
+uint16_t wActionResultOrTookBattleTurn;
+uint16_t wCurPartySpecies;
+uint16_t wNameBuffer;
+uint16_t hTextID;
 #else
     /* red (pokered.sym) */
     {
@@ -105,6 +125,10 @@ uint16_t wEnemyMonSpecies2;
         .MonsterNames = {0x07, 0x421e},
         .BaseStats = {0x0e, 0x43de},
         .ChangeBox = {0x1c, 0x78a1},
+        .ItemUseBall = {0x03, 0x5687},
+        .UsedCut = {0x03, 0x6f54},
+        .PrintStrengthText = {0x03, 0x4d99},
+        .IsSurfingAllowed = {0x03, 0x4dc0},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -193,6 +217,22 @@ uint16_t wEnemyMonSpecies2;
         .wPlayerStarter = 0xd717,
         .wIsInBattle = 0xd057,
         .wEnemyMonSpecies2 = 0xcfd8,
+        .DisplayTextBoxID = 0x30e8,
+        .wTextBoxID = 0xd125,
+        .wTwoOptionMenuID = 0xd12c,
+        .wBattleType = 0xd05a,
+        .CloseTextDisplay = 0x29e8,
+        .UseItem = 0x30bc,
+        .wTileInFrontOfPlayer = 0xcfc6,
+        .wCurMapTileset = 0xd367,
+        .wWalkBikeSurfState = 0xd700,
+        .wStatusFlags1 = 0xd728,
+        .wCurItem = 0xcf91,
+        .wPseudoItemID = 0xd152,
+        .wActionResultOrTookBattleTurn = 0xcd6a,
+        .wCurPartySpecies = 0xcf91,
+        .wNameBuffer = 0xcd6d,
+        .hTextID = 0xff8c,
     },
     /* blue (pokeblue.sym) */
     {
@@ -203,6 +243,10 @@ uint16_t wEnemyMonSpecies2;
         .MonsterNames = {0x07, 0x421e},
         .BaseStats = {0x0e, 0x43de},
         .ChangeBox = {0x1c, 0x78a1},
+        .ItemUseBall = {0x03, 0x5687},
+        .UsedCut = {0x03, 0x6f54},
+        .PrintStrengthText = {0x03, 0x4d99},
+        .IsSurfingAllowed = {0x03, 0x4dc0},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -291,6 +335,22 @@ uint16_t wEnemyMonSpecies2;
         .wPlayerStarter = 0xd717,
         .wIsInBattle = 0xd057,
         .wEnemyMonSpecies2 = 0xcfd8,
+        .DisplayTextBoxID = 0x30e8,
+        .wTextBoxID = 0xd125,
+        .wTwoOptionMenuID = 0xd12c,
+        .wBattleType = 0xd05a,
+        .CloseTextDisplay = 0x29e8,
+        .UseItem = 0x30bc,
+        .wTileInFrontOfPlayer = 0xcfc6,
+        .wCurMapTileset = 0xd367,
+        .wWalkBikeSurfState = 0xd700,
+        .wStatusFlags1 = 0xd728,
+        .wCurItem = 0xcf91,
+        .wPseudoItemID = 0xd152,
+        .wActionResultOrTookBattleTurn = 0xcd6a,
+        .wCurPartySpecies = 0xcf91,
+        .wNameBuffer = 0xcd6d,
+        .hTextID = 0xff8c,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -301,6 +361,10 @@ uint16_t wEnemyMonSpecies2;
         .MonsterNames = {0x3a, 0x4000},
         .BaseStats = {0x0e, 0x43de},
         .ChangeBox = {0x1c, 0x7bea},
+        .ItemUseBall = {0x03, 0x53ad},
+        .UsedCut = {0x03, 0x6dd1},
+        .PrintStrengthText = {0x3d, 0x5b06},
+        .IsSurfingAllowed = {0x3d, 0x5b2d},
         .Bankswitch = 0x3e84,
         .PrintText = 0x3c36,
         .DisplayPartyMenu = 0x11c8,
@@ -389,5 +453,21 @@ uint16_t wEnemyMonSpecies2;
         .wPlayerStarter = 0xd716,
         .wIsInBattle = 0xd056,
         .wEnemyMonSpecies2 = 0xcfd7,
+        .DisplayTextBoxID = 0x3010,
+        .wTextBoxID = 0xd124,
+        .wTwoOptionMenuID = 0xd12b,
+        .wBattleType = 0xd059,
+        .CloseTextDisplay = 0x28d8,
+        .UseItem = 0x2fe4,
+        .wTileInFrontOfPlayer = 0xcfc5,
+        .wCurMapTileset = 0xd366,
+        .wWalkBikeSurfState = 0xd6ff,
+        .wStatusFlags1 = 0xd727,
+        .wCurItem = 0xcf90,
+        .wPseudoItemID = 0xd151,
+        .wActionResultOrTookBattleTurn = 0xcd6a,
+        .wCurPartySpecies = 0xcf90,
+        .wNameBuffer = 0xcd6d,
+        .hTextID = 0xff8c,
     },
 #endif

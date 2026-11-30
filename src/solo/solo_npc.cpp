@@ -39,11 +39,6 @@ GBNativeReplaceResult solo2_trade_desk(GBNativeCall* call, int game);
 GBNativeReplaceResult solo2_play_intro(GBNativeCall* call, int game);
 
 namespace solo {
-
-/* Changement de boîte automatique : solo_boxes1.cpp */
-bool autobox1_due(GBContext* ctx, int game);
-bool autobox1_switch(GBContext* ctx, int game, int* from, int* to);
-
 namespace {
 
 /* --- Zone de travail en WRAM ------------------------------------------ */
@@ -220,6 +215,9 @@ public:
         commit(a);
         g_npc.phase = PH_IDLE;
     }
+
+    /* Étape écrite par l'appelant (elle finit par jp loop ou par une fin du jeu). */
+    void step_code(const Asm& a) { commit(a); }
 
     const RamLayout& ram() const { return ram_; }
 
@@ -506,7 +504,7 @@ constexpr uint8_t PHONE_TEXT_ID = 0x40;
 constexpr uint16_t PHONE_ROUTINE = 0x140; /* fin de la zone de texte (textes < 0xE0) */
 constexpr uint16_t PHONE_PTR = 0x158;     /* pointeur de texte, puis octet de script */
 
-enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3, CALL_BOX };
+enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3, CALL_HM };
 struct Phone {
     bool pending = false;     /* message programmé, pas encore affiché */
     uint16_t saved_text_ptr = 0;
@@ -527,13 +525,11 @@ void set_event(GBContext* ctx, const Symbols& s, int ev) {
  * retour de la fonction, comme une conversation normale. */
 bool starter_call_due(GBContext* ctx, const Symbols& s, int stage);
 
-void phone_check(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
+void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
     if (g_phone.pending) return;
     if (gb_read8(ctx, s.wJoyIgnore) || gb_read8(ctx, s.wCurOpponent)) return;
     if (gb_read8(ctx, s.wStatusFlags5) & 0x80) return; /* déplacement scripté */
-    if (autobox1_due(ctx, game)) {
-        g_phone.kind = CALL_BOX; /* équipe et boîte pleines : boîte suivante */
-    } else if (starter_call_due(ctx, s, 2)) {
+    if (starter_call_due(ctx, s, 2)) {
         g_phone.kind = CALL_STARTER2;
     } else if (starter_call_due(ctx, s, 3)) {
         g_phone.kind = CALL_STARTER3;
@@ -562,28 +558,24 @@ void phone_check(GBContext* ctx, int game, const Symbols& s, const RamLayout& ra
 }
 
 void starter_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int stage);
+void hm_begin(Session& ses);
 
-/* Changement de boîte automatique : fait au moment du message. */
-void autobox_show(Session& ses, GBContext* ctx, int game) {
-    g_npc.first_step = true;
-    int from = 0, to = 0;
-    if (!autobox1_switch(ctx, game, &from, &to)) {
-        ses.step_end(TextBuilder().text("The #MON BOX").line("is full!").done());
-        return;
-    }
-    ses.step_end(TextBuilder()
-                     .text("BOX " + std::to_string(from + 1) + " is full!")
-                     .para("New #MON will")
-                     .line("now be sent to")
-                     .cont("BOX " + std::to_string(to + 1) + ".")
-                     .done());
+/* Texte de la carte redirigé vers notre script (même mécanique que l'appel :
+ * DisplayTextID(PHONE_TEXT_ID) -> réceptionniste du Cable Club -> nous). */
+void arm_phone_text(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+    const uint16_t ptr = (uint16_t)(ram.loop + PHONE_PTR);
+    gb_write16(ctx, ptr, (uint16_t)(ptr + 2));
+    gb_write8(ctx, (uint16_t)(ptr + 2), 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+    g_phone.saved_text_ptr = gb_read16(ctx, s.wCurMapTextPtr);
+    /* DisplayTextID calcule le décalage sur 8 bits (sla e) : ((id - 1) * 2) & $FF */
+    gb_write16(ctx, s.wCurMapTextPtr, (uint16_t)(ptr - ((2 * (PHONE_TEXT_ID - 1)) & 0xFF)));
 }
 
-void phone_show(Session& ses, GBContext* ctx, int game, const Symbols& s) {
+void phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
     gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
     g_phone.pending = false;
-    if (g_phone.kind == CALL_BOX) {
-        autobox_show(ses, ctx, game);
+    if (g_phone.kind == CALL_HM) {
+        hm_begin(ses);
         return;
     }
     if (g_phone.kind != CALL_MOM) {
@@ -610,6 +602,170 @@ void phone_show(Session& ses, GBContext* ctx, int game, const Symbols& s) {
                      .cont("soon, OK?")
                      .para("...Click!")
                      .done());
+}
+
+/* --- CS avec la touche A : Coupe, Surf, Force ------------------------------ */
+/* Comme en 2e génération : A devant un arbre coupable, de l'eau ou un rocher
+ * propose la CS si le badge est obtenu et qu'un Pokémon de l'équipe la
+ * connaît. Après IsSpriteOrSignInFrontOfPlayer (appelée seulement quand A est
+ * pressé dans la boucle du monde), on redirige le texte vers notre dialogue,
+ * puis OUI lance la CS par les mêmes routines que le menu Pokémon. */
+enum HmKind { HM_CUT, HM_SURF, HM_STRENGTH };
+enum HmPhase { HM_IDLE, HM_ASK, HM_SURF_CHECK, HM_SURF_USE };
+struct Hm {
+    HmPhase phase = HM_IDLE;
+    HmKind kind = HM_CUT;
+    int mon = 0;
+} g_hm;
+
+constexpr uint8_t MOVE_CUT = 0x0F, MOVE_SURF = 0x39, MOVE_STRENGTH = 0x46;
+constexpr uint8_t ITEM_SURFBOARD = 0x07;
+constexpr int MON_MOVES = 8;
+constexpr uint8_t TILESET_OVERWORLD = 0, TILESET_DOJO = 5, TILESET_GYM = 7, TILESET_SHIP_PORT = 14;
+constexpr uint8_t kWaterTilesets[] = {0, 3, 5, 7, 13, 14, 17, 22, 23}; /* WaterTilesets du jeu */
+constexpr uint8_t TILE_CUT_TREE = 0x3D, TILE_GYM_CUT_TREE = 0x50, TILE_WATER = 0x14;
+constexpr uint8_t TILE_SHORE = 0x32, TILE_SAFARI_SHORE = 0x48;
+constexpr int BADGE_CASCADE = 1, BADGE_RAINBOW = 3, BADGE_SOUL = 4;
+constexpr uint8_t BIT_STRENGTH_ACTIVE = 0, BIT_SURF_ALLOWED = 1;
+constexpr uint8_t SURF_STATE_SURFING = 2;
+
+uint8_t boulder_sprite(int game) { return game == GAME_YELLOW ? 0x49 : 0x3F; }
+
+int party_mon_with_move(GBContext* ctx, const Symbols& s, uint8_t move) {
+    const int n = gb_read8(ctx, s.wPartyCount);
+    for (int i = 0; i < n && i < PARTY_LENGTH; i++)
+        for (int m = 0; m < 4; m++)
+            if (gb_read8(ctx, (uint16_t)(s.wPartyMons + i * PARTYMON_LENGTH + MON_MOVES + m)) == move) return i;
+    return -1;
+}
+
+bool water_in_front(GBContext* ctx, const Symbols& s) {
+    const uint8_t ts = gb_read8(ctx, s.wCurMapTileset), tile = gb_read8(ctx, s.wTileInFrontOfPlayer);
+    bool ok = false;
+    for (uint8_t w : kWaterTilesets) ok = ok || ts == w;
+    if (!ok) return false;
+    if (tile == TILE_WATER) return true;
+    /* rives (comme Jaune : ni au quai de Carmin, ni dans les arènes et le Dojo) */
+    return ts != TILESET_SHIP_PORT && ts != TILESET_GYM && ts != TILESET_DOJO &&
+           (tile == TILE_SHORE || tile == TILE_SAFARI_SHORE);
+}
+
+/* Ce qu'il y a devant le joueur et si la CS peut servir ; *mon : qui la connaît. */
+bool hm_detect(GBContext* ctx, int game, const Symbols& s, HmKind* kind, int* mon) {
+    const uint8_t text = gb_read8(ctx, s.hTextID);
+    const uint8_t badges = gb_read8(ctx, s.wObtainedBadges);
+    const uint8_t flags = gb_read8(ctx, s.wStatusFlags1);
+    int badge;
+    uint8_t move;
+    if (text == 0) {
+        const uint8_t ts = gb_read8(ctx, s.wCurMapTileset), tile = gb_read8(ctx, s.wTileInFrontOfPlayer);
+        if ((ts == TILESET_OVERWORLD && tile == TILE_CUT_TREE) || (ts == TILESET_GYM && tile == TILE_GYM_CUT_TREE)) {
+            *kind = HM_CUT, badge = BADGE_CASCADE, move = MOVE_CUT;
+        } else if (gb_read8(ctx, s.wWalkBikeSurfState) != SURF_STATE_SURFING && water_in_front(ctx, s)) {
+            *kind = HM_SURF, badge = BADGE_SOUL, move = MOVE_SURF;
+        } else {
+            return false;
+        }
+    } else if (text <= gb_read8(ctx, s.wNumSprites) &&
+               gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + text * 16)) == boulder_sprite(game) &&
+               !(flags & (1u << BIT_STRENGTH_ACTIVE))) {
+        *kind = HM_STRENGTH, badge = BADGE_RAINBOW, move = MOVE_STRENGTH;
+    } else {
+        return false;
+    }
+    if (!(badges & (1u << badge))) return false;
+    *mon = party_mon_with_move(ctx, s, move);
+    return *mon >= 0;
+}
+
+void hm_begin(Session& ses) {
+    g_npc.first_step = true;
+    g_hm.phase = HM_ASK;
+    switch (g_hm.kind) {
+        case HM_CUT:
+            ses.step_yes_no(TextBuilder().text("This tree can be").line("CUT!").cont("Want to use CUT?").done());
+            break;
+        case HM_SURF:
+            ses.step_yes_no(TextBuilder().text("The water is calm.").line("Want to SURF?").done());
+            break;
+        case HM_STRENGTH:
+            ses.step_yes_no(
+                TextBuilder().text("This requires").line("STRENGTH to move!").cont("Want to use it?").done());
+            break;
+    }
+}
+
+/* Comme le menu Pokémon avant une CS : Pokémon choisi, espèce, surnom. */
+void hm_select_mon(GBContext* ctx, const Symbols& s, int mon) {
+    gb_write8(ctx, s.wWhichPokemon, (uint8_t)mon);
+    gb_write8(ctx, s.wCurPartySpecies, gb_read8(ctx, (uint16_t)(s.wPartySpecies + mon)));
+    for (int i = 0; i < NAME_LENGTH; i++)
+        gb_write8(ctx, (uint16_t)(s.wNameBuffer + i),
+                  gb_read8(ctx, (uint16_t)(s.wPartyMonNicks + mon * NAME_LENGTH + i)));
+}
+
+/* Retour à la carte comme le menu Pokémon (.goBackToMap). */
+void back_to_map(Asm& a, const Symbols& s) {
+    a.call(s.GBPalWhiteOutWithDelay3);
+    a.call(s.RestoreScreenTilesAndReloadTilePatterns);
+    a.jp(s.CloseTextDisplay);
+}
+
+void hm_resume(Session& ses, GBContext* ctx, const Symbols& s) {
+    const uint8_t res = ses.result();
+    Asm a;
+    switch (g_hm.phase) {
+        case HM_IDLE:
+            a.jp(s.CloseTextDisplay);
+            break;
+        case HM_ASK:
+            if (res != 0) { /* NON */
+                g_hm.phase = HM_IDLE;
+                a.jp(s.CloseTextDisplay);
+                break;
+            }
+            hm_select_mon(ctx, s, g_hm.mon);
+            if (g_hm.kind == HM_CUT) {
+                g_hm.phase = HM_IDLE;
+                a.callfar(s.UsedCut, s.Bankswitch);
+                a.jp(s.CloseTextDisplay);
+            } else if (g_hm.kind == HM_STRENGTH) {
+                g_hm.phase = HM_IDLE;
+                a.callfar(s.PrintStrengthText, s.Bankswitch);
+                back_to_map(a, s);
+            } else {
+                g_hm.phase = HM_SURF_CHECK; /* Piste cyclable, courant des îles Écume */
+                a.callfar(s.IsSurfingAllowed, s.Bankswitch);
+                a.ld_a_mem(s.wStatusFlags1);
+                a.st_a(ses.ram().result);
+                a.jp(ses.ram().loop);
+            }
+            break;
+        case HM_SURF_CHECK: {
+            const uint8_t f = gb_read8(ctx, s.wStatusFlags1);
+            gb_write8(ctx, s.wStatusFlags1, (uint8_t)(f & ~(1u << BIT_SURF_ALLOWED)));
+            if (!(res & (1u << BIT_SURF_ALLOWED))) { /* le jeu a dit pourquoi */
+                g_hm.phase = HM_IDLE;
+                a.jp(s.AfterDisplayingTextID);
+                break;
+            }
+            g_hm.phase = HM_SURF_USE;
+            a.ld_a(ITEM_SURFBOARD);
+            a.st_a(s.wCurItem);
+            a.st_a(s.wPseudoItemID);
+            a.call(s.UseItem);
+            a.ld_a_mem(s.wActionResultOrTookBattleTurn);
+            a.st_a(ses.ram().result);
+            a.jp(ses.ram().loop);
+            break;
+        }
+        case HM_SURF_USE:
+            g_hm.phase = HM_IDLE;
+            if (res) back_to_map(a, s);
+            else a.jp(s.AfterDisplayingTextID); /* refus du jeu, déjà affiché */
+            break;
+    }
+    ses.step_code(a);
 }
 
 /* --- Assistant du Prof. Chen : 2e et 3e starters (badges 2 et 5) -------------- */
@@ -1083,10 +1239,17 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
     const uint16_t entry_sp = ctx->sp;
     const uint16_t caller_ret = gb_read16(ctx, (uint16_t)(entry_sp + 4));
 
+    if (game_gen(game) == 1 && g_hm.phase != HM_IDLE && caller_ret == ses.ram().loop_ret) {
+        /* CS avec la touche A : étape suivante */
+        hm_resume(ses, ctx, symbols(game));
+        gb_ret(ctx);
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
     if (game_gen(game) == 1 && g_phone.pending && caller_ret != ses.ram().loop_ret) {
         /* appel de la mère : un seul message */
         ses.install_loop();
-        phone_show(ses, ctx, game, symbols(game));
+        phone_show(ses, ctx, symbols(game));
         gb_ret(ctx);
         gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
         gb_tick(ctx, 24);
@@ -1187,6 +1350,7 @@ extern "C" GBNativeStatus solo_map_loaded(GBNativeCall* call, int game) {
     GBContext* ctx = gb_native_context(call);
     const Symbols& s = symbols(game);
     g_phone.pending = false; /* nouvelle carte : table de textes d'origine rechargée */
+    g_hm.phase = HM_IDLE;
     marina_inject(ctx, s, layout(s));
     aide_inject(ctx, s, layout(s));
     return GB_NATIVE_STATUS_OK;
@@ -1196,7 +1360,28 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
     if (game_gen(game) == 1) {
         GBContext* ctx = gb_native_context(call);
         const Symbols& s = symbols(game);
-        phone_check(ctx, game, s, layout(s));
+        phone_check(ctx, s, layout(s));
     }
     return gb_native_call_original(call);
+}
+
+/* Après IsSpriteOrSignInFrontOfPlayer (A pressé dans la boucle du monde) :
+ * arbre coupable, eau ou rocher devant le joueur -> question de la CS. */
+extern "C" GBNativeStatus solo_front_checked(GBNativeCall* call, int game) {
+    if (game < 0 || game >= GAME_COUNT || game_gen(game) != 1) return GB_NATIVE_STATUS_OK;
+    if (g_phone.pending || g_hm.phase != HM_IDLE) return GB_NATIVE_STATUS_OK;
+    GBContext* ctx = gb_native_context(call);
+    const Symbols& s = symbols(game);
+    HmKind kind;
+    int mon;
+    if (!hm_detect(ctx, game, s, &kind, &mon)) return GB_NATIVE_STATUS_OK;
+    arm_phone_text(ctx, s, layout(s));
+    g_phone.kind = CALL_HM;
+    g_phone.pending = true;
+    g_hm.phase = HM_IDLE;
+    g_hm.kind = kind;
+    g_hm.mon = mon;
+    gb_write8(ctx, s.hTextID, PHONE_TEXT_ID); /* la boucle du monde appelle DisplayTextID */
+    fprintf(stderr, "[SOLO] CS : %s proposée\n", kind == HM_CUT ? "COUPE" : kind == HM_SURF ? "SURF" : "FORCE");
+    return GB_NATIVE_STATUS_OK;
 }

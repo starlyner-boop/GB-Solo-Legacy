@@ -102,21 +102,23 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   deux pages (Gauche / Droite). Les boîtes 13 à 19 sont rangées dans
   `saves/<jeu>.boxes` (synchronisé en ligne et supprimé avec la sauvegarde,
   comme le `.sav`).
-- **Changement de boîte automatique** : quand ton équipe et ta boîte courante
-  sont pleines (le jeu refuserait les Poké Balls), tu passes à la boîte suivante
-  qui a de la place dès que tu te déplaces (« BOX 1 is full! New POKéMON will
-  now be sent to BOX 2. »). Rien n'est sauvegardé à ta place : ta prochaine
-  sauvegarde garde le changement.
+- **CS avec la touche A**, comme dans Or / Argent / Cristal : A devant un arbre
+  coupable, de l'eau ou un rocher propose **COUPE**, **SURF** ou **FORCE**, si
+  tu as le badge et qu'un Pokémon de l'équipe connaît la capacité.
 
 ### Bonus dans Or / Argent / Cristal
 - Une fois la **Ligue Pokémon** battue, ta mère t'appelle : un visiteur de la
   forêt de Jade t'attend à la maison. Le **gardien du sanctuaire** t'y offre un
   **Celebi** (niveau 30).
-- **Changement de boîte automatique** : quand une capture remplit ta boîte,
-  l'appel de Léo t'annonce maintenant qu'il t'a mis dans la boîte suivante qui a
-  de la place. Si la boîte était déjà pleine, le changement se fait au début du
-  combat sauvage ou du cadeau suivant. La boîte quittée est rangée à ta
-  prochaine sauvegarde.
+
+### Boîte pleine : changer au lancer d'une Poké Ball (Gen 1 et Gen 2)
+- Quand ton équipe et ta boîte courante sont pleines, le jeu refuse les Poké
+  Balls. Maintenant, si une autre boîte a de la place, le combat te demande
+  d'abord : « BOX 1 is full! Switch to BOX 2? ». **Oui** passe à cette boîte
+  et la Ball part ; **Non** garde le comportement d'origine. Or / Argent /
+  Cristal utilisent les noms de tes boîtes.
+- Rien n'est sauvegardé à ta place : ta prochaine sauvegarde garde le
+  changement. Si tu quittes sans sauvegarder, rien n'a changé.
 
 ### Icône « déjà capturé » (Gen 1 et Gen 2)
 - Comme dans les jeux récents, une petite **Poké Ball** apparaît sous le nom

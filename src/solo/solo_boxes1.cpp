@@ -20,9 +20,9 @@
  * L'emplacement de la boîte courante n'est jamais relu tant qu'elle est
  * courante : une copie périmée qui y traîne est sans effet.
  *
- * Changement automatique (équipe et boîte pleines, le jeu refuserait les
- * Poké Balls) : déclenché depuis la boucle du monde (solo_npc.cpp, message
- * « BOX n is full! »), même échange de boîtes mais sans sauvegarde.
+ * Boîte pleine au lancer d'une Poké Ball (équipe et boîte pleines, le jeu
+ * refuserait la Ball) : solo_ball.cpp propose de passer à la boîte suivante
+ * qui a de la place ; même échange de boîtes, mais sans sauvegarde.
  */
 #include "solo_asm.h"
 #include "solo_gen1.h"
@@ -212,10 +212,10 @@ bool switch_box(GBContext* ctx, int game, const Symbols& s, int target, bool sav
     return ok;
 }
 
-/* --- Changement de boîte automatique ------------------------------------ */
+/* --- Changement de boîte sans sauvegarde (question au lancer de la Ball) -- */
 /* Équipe pleine et boîte courante pleine : le jeu refuserait les Poké Balls.
- * On passe à la boîte suivante qui a de la place, sans sauvegarder (la
- * sauvegarde du joueur l'enregistrera ; coupé avant, rien n'a changé). */
+ * Boîte suivante qui a de la place ; changée sans sauvegarder (la sauvegarde
+ * du joueur l'enregistrera ; coupé avant, rien n'a changé). */
 struct AutoBox {
     int game = -1, box = -1; /* dernière boîte pleine sans autre boîte libre */
 } g_auto;
@@ -410,19 +410,19 @@ extern "C" GBNativeReplaceResult solo_change_box(GBNativeCall* call, int game) {
 
 namespace solo {
 
-/* Un changement automatique est-il possible maintenant ? (appelé à chaque
- * tour de la boucle du monde : ne lit le fichier que si la boîte est pleine) */
-bool autobox1_due(GBContext* ctx, int game) {
-    if (game_gen(game) != 1 || !ctx->eram || ctx->eram_size < SRAM_SIZE) return false;
+/* Boîte où passer (0 = BOÎTE 1) si l'équipe et la boîte sont pleines et
+ * qu'une autre boîte a de la place, sinon -1. */
+int autobox1_target(GBContext* ctx, int game) {
+    if (game_gen(game) != 1 || !ctx->eram || ctx->eram_size < SRAM_SIZE) return -1;
     const Symbols& s = symbols(game);
-    return auto_needed(ctx, s) && auto_target(ctx, game, s) >= 0;
+    return auto_needed(ctx, s) ? auto_target(ctx, game, s) : -1;
 }
 
 /* Fait le changement ; *from / *to : numéros de boîte (0 = BOÎTE 1). */
 bool autobox1_switch(GBContext* ctx, int game, int* from, int* to) {
-    if (!autobox1_due(ctx, game)) return false;
+    const int target = autobox1_target(ctx, game);
+    if (target < 0) return false;
     const Symbols& s = symbols(game);
-    const int target = auto_target(ctx, game, s);
     *from = gb_read8(ctx, s.wCurrentBoxNum) & 0x7F;
     *to = target;
     if (!(gb_read8(ctx, s.wCurrentBoxNum) & BIT_HAS_CHANGED)) init_boxes(ctx, game, s);

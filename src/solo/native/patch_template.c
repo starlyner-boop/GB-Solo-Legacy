@@ -53,7 +53,9 @@ GB_NATIVE_HOOK(solo_@ID@_phone_check) {
 }
 
 GBNativeStatus solo_enemy_hud(GBNativeCall* call, int game);
-GBNativeStatus solo_caller_loaded(GBNativeCall* call, int game);
+GBNativeStatus solo_frame(GBNativeCall* call, int game);
+GBNativeReplaceResult solo_ball(GBNativeCall* call, int game);
+GBNativeStatus solo_front_checked(GBNativeCall* call, int game);
 GBNativeStatus solo_box_saved(GBNativeCall* call, int game);
 GBNativeStatus solo_box_loaded(GBNativeCall* call, int game);
 
@@ -61,8 +63,16 @@ GB_NATIVE_HOOK(solo_@ID@_enemy_hud) {
     return solo_enemy_hud(call, @GAME@);
 }
 
-GB_NATIVE_HOOK(solo_@ID@_caller_loaded) {
-    return solo_caller_loaded(call, @GAME@);
+GB_NATIVE_HOOK(solo_@ID@_frame) {
+    return solo_frame(call, @GAME@);
+}
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_ball) {
+    return solo_ball(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_front) {
+    return solo_front_checked(call, @GAME@);
 }
 
 GB_NATIVE_HOOK(solo_@ID@_box_saved) {

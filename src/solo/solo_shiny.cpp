@@ -4,8 +4,6 @@
  * Réglage du lanceur (Options > Shiny rate) transmis par GBSOLO_SHINY_RATE :
  * 0 = taux du jeu (1/8192), sinon 1 sauvage sur N devient chromatique.
  *
- * (Ce crochet fait aussi le changement de boîte automatique : solo_boxes2.cpp.)
- *
  * Crochet « post » sur LoadEnemyMon : la routine du jeu a déjà tiré les DV et
  * calculé les stats du Pokémon sauvage. Si le tirage tombe, on remplace ses
  * DV par une combinaison chromatique (Défense, Vitesse, Spécial = 10 ;
@@ -25,10 +23,6 @@ extern "C" {
 }
 
 using namespace solo;
-
-namespace solo {
-void autobox2_quiet(GBContext* ctx, int game); /* solo_boxes2.cpp */
-}
 
 namespace {
 
@@ -68,8 +62,6 @@ void write16be(GBContext* ctx, uint16_t a, unsigned v) {
 
 extern "C" GBNativeStatus solo_enemy_loaded(GBNativeCall* call, int game) {
     if (game_gen(game) != 2) return GB_NATIVE_STATUS_OK;
-    /* combat sauvage ou cadeau, équipe et boîte pleines : boîte suivante */
-    autobox2_quiet(gb_native_context(call), game);
     const int rate = shiny_rate();
     if (rate <= 0) return GB_NATIVE_STATUS_OK;
     GBContext* ctx = gb_native_context(call);

@@ -169,12 +169,14 @@ for id in red blue yellow gold silver crystal; do
         # 2e génération : taux de chromatiques (Options du lanceur), Celebi après la Ligue
         # et 2e/3e starters (PNJ ajoutés après ReadObjectEvents, scripts rétablis après
         # RefreshMapSprites, appels de la mère / du Prof. Orme après CheckSpecialPhoneCall),
-        # icône « déjà capturé » (DrawEnemyHUD), changement de boîte automatique (appel de
-        # Léo : LoadCallerScript ; boîte quittée rangée à la sauvegarde : SaveBox / LoadBox)
-        [[ "$id" == gold || "$id" == silver || "$id" == crystal ]] && extra=", { \"function\": \"$(fid LoadEnemyMon)\", \"post\": \"solo_${id}_enemy_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReadObjectEvents)\", \"post\": \"solo_${id}_objects_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid RefreshMapSprites)\", \"post\": \"solo_${id}_objects_kept\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CheckSpecialPhoneCall)\", \"post\": \"solo_${id}_phone_check\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUD)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid LoadCallerScript)\", \"post\": \"solo_${id}_caller_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid SaveBox)\", \"post\": \"solo_${id}_box_saved\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid LoadBox)\", \"post\": \"solo_${id}_box_loaded\", \"entry_contract\": \"return-stack\" }"
+        # icône « déjà capturé » (DrawEnemyHUD + DelayFrame), boîte pleine : question au lancer de la
+        # Poké Ball (PokeBallEffect ; boîte quittée rangée à la sauvegarde : SaveBox / LoadBox)
+        [[ "$id" == gold || "$id" == silver || "$id" == crystal ]] && extra=", { \"function\": \"$(fid LoadEnemyMon)\", \"post\": \"solo_${id}_enemy_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReadObjectEvents)\", \"post\": \"solo_${id}_objects_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid RefreshMapSprites)\", \"post\": \"solo_${id}_objects_kept\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CheckSpecialPhoneCall)\", \"post\": \"solo_${id}_phone_check\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUD)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid PokeBallEffect)\", \"replace\": \"solo_${id}_ball\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DelayFrame)\", \"post\": \"solo_${id}_frame\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid SaveBox)\", \"post\": \"solo_${id}_box_saved\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid LoadBox)\", \"post\": \"solo_${id}_box_loaded\", \"entry_contract\": \"return-stack\" }"
         # 1re génération : Marina, appel de la mère, 7 boîtes de PC en plus (ChangeBox),
-        # icône « déjà capturé » (DrawEnemyHUDAndHPBar)
-        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ChangeBox)\", \"replace\": \"solo_${id}_change_box\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUDAndHPBar)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }"
+        # icône « déjà capturé » (DrawEnemyHUDAndHPBar, remise à chaque image : DelayFrame),
+        # boîte pleine : question au
+        # lancer de la Poké Ball (ItemUseBall), CS avec la touche A (IsSpriteOrSignInFrontOfPlayer)
+        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ChangeBox)\", \"replace\": \"solo_${id}_change_box\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUDAndHPBar)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ItemUseBall)\", \"replace\": \"solo_${id}_ball\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid IsSpriteOrSignInFrontOfPlayer)\", \"post\": \"solo_${id}_front\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DelayFrame)\", \"post\": \"solo_${id}_frame\", \"entry_contract\": \"return-stack\" }"
         cat > "$pkg/manifest.json" <<EOF
 {
   "schema": "gbrecomp.native-patch",
@@ -188,11 +190,14 @@ for id in red blue yellow gold silver crystal; do
   ]
 }
 EOF
-        # ChangeBox n'est atteint que par farcall : on le déclare comme point d'entrée
-        if [[ "$id" == red || "$id" == blue || "$id" == yellow ]]; then
-            v=$(grep -E "^[0-9a-f]{2}:[0-9a-f]{4} ChangeBox\$" "$sym" | head -1 | cut -d' ' -f1)
+        # ChangeBox n'est atteint que par farcall, ItemUseBall / PokeBallEffect que par
+        # une table de sauts (jp hl) : on les déclare comme points d'entrée
+        entries=(PokeBallEffect)
+        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && entries=(ChangeBox ItemUseBall)
+        for e in "${entries[@]}"; do
+            v=$(grep -E "^[0-9a-f]{2}:[0-9a-f]{4} $e\$" "$sym" | head -1 | cut -d' ' -f1)
             args+=(--add-entry-point "0x${v%%:*}:${v##*:}")
-        fi
+        done
         args+=(--native-patch "$pkg/manifest.json" --symbols "$sym")
         stamp_src+=" $(sha1sum "$pkg/manifest.json" "$pkg/${id}_patch.c" "$sym" | cut -d' ' -f1)"
     fi

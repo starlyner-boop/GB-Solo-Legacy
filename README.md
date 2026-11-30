@@ -97,19 +97,24 @@ folder and **trading between your own save files**:
 - **19 PC boxes** instead of 12: in the PC, *Change box* shows two pages
   (Left / Right). Boxes 13-19 are kept in `saves/<game>.boxes` (synced to the
   cloud and deleted with the save, like the `.sav`).
-- **Automatic box change**: when your party and your current box are both full
-  (the game would refuse Poké Balls), you switch to the next box with room as
-  soon as you walk ("BOX 1 is full! New POKéMON will now be sent to BOX 2.").
-  Nothing is saved for you: your next save keeps the change.
+- **HMs with the A button**, like in Gold / Silver / Crystal: press A in front
+  of a tree that can be cut, of water or of a boulder and the game offers
+  **CUT**, **SURF** or **STRENGTH**, if you have the badge and a party Pokémon
+  knows the move.
 
 ### Extras in Gold / Silver / Crystal
 - Once you have beaten the **Pokémon League**, your mother calls: a visitor
   from Ilex Forest is waiting at home. The **Shrine keeper** gives you a
   **Celebi** (level 30) in your house.
-- **Automatic box change**: when a catch fills your box, Bill's call now tells
-  you he switched you to the next box with room. If the box was already full,
-  the switch happens at the start of the next wild battle or gift. The box you
-  left is stored at your next save.
+
+### Full box: switch when you throw a Poké Ball (Gen 1 and Gen 2)
+- When your party and your current box are both full, the game refuses Poké
+  Balls. Now, if another box has room, the battle asks first: *"BOX 1 is full!
+  Switch to BOX 2?"* **Yes** switches to that box and the ball is thrown;
+  **No** keeps the original behavior. Gold / Silver / Crystal use your box
+  names.
+- Nothing is saved for you: your next save keeps the change. Quit without
+  saving and nothing has changed.
 
 ### "Already caught" icon (Gen 1 and Gen 2)
 - Like in recent games, a small **Poké Ball** appears under the name of a wild

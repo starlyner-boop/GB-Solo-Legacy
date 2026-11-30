@@ -11,7 +11,7 @@ SoloFar TimeCapsule_CatchRateItems;
 SoloFar PokemonNames;
 SoloFar MomPhoneLectureScript;
 SoloFar ElmPhoneCallerScript;
-SoloFar BillPhoneCallerScript;
+SoloFar PokeBallEffect;
 uint16_t PrintText;
 uint16_t YesNoBox;
 uint16_t WaitButton;
@@ -74,6 +74,8 @@ uint16_t sBox1;
 uint16_t sBox8;
 uint16_t wTilemap;
 uint16_t wTempEnemyMonSpecies;
+uint16_t DoItemEffect;
+uint16_t FarCall_hl;
 #else
     /* gold (pokegold.sym) */
     {
@@ -88,7 +90,7 @@ uint16_t wTempEnemyMonSpecies;
         .PokemonNames = {0x6c, 0x4b74},
         .MomPhoneLectureScript = {0x41, 0x4124},
         .ElmPhoneCallerScript = {0x41, 0x41e1},
-        .BillPhoneCallerScript = {0x41, 0x4172},
+        .PokeBallEffect = {0x03, 0x6926},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -151,6 +153,8 @@ uint16_t wTempEnemyMonSpecies;
         .sBox8 = 0xa000,
         .wTilemap = 0xc3a0,
         .wTempEnemyMonSpecies = 0xd0ed,
+        .DoItemEffect = 0x3055,
+        .FarCall_hl = 0x2e27,
     },
     /* silver (pokesilver.sym) */
     {
@@ -165,7 +169,7 @@ uint16_t wTempEnemyMonSpecies;
         .PokemonNames = {0x6c, 0x4b74},
         .MomPhoneLectureScript = {0x41, 0x4124},
         .ElmPhoneCallerScript = {0x41, 0x41e1},
-        .BillPhoneCallerScript = {0x41, 0x4172},
+        .PokeBallEffect = {0x03, 0x6924},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -228,6 +232,8 @@ uint16_t wTempEnemyMonSpecies;
         .sBox8 = 0xa000,
         .wTilemap = 0xc3a0,
         .wTempEnemyMonSpecies = 0xd0ed,
+        .DoItemEffect = 0x3055,
+        .FarCall_hl = 0x2e27,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -242,7 +248,7 @@ uint16_t wTempEnemyMonSpecies;
         .PokemonNames = {0x14, 0x7384},
         .MomPhoneLectureScript = {0x2f, 0x4fb1},
         .ElmPhoneCallerScript = {0x2f, 0x5081},
-        .BillPhoneCallerScript = {0x2f, 0x5007},
+        .PokeBallEffect = {0x03, 0x68a2},
         .PrintText = 0x1057,
         .YesNoBox = 0x1dcf,
         .WaitButton = 0x0a46,
@@ -305,5 +311,7 @@ uint16_t wTempEnemyMonSpecies;
         .sBox8 = 0xa000,
         .wTilemap = 0xc4a0,
         .wTempEnemyMonSpecies = 0xd204,
+        .DoItemEffect = 0x2f3f,
+        .FarCall_hl = 0x2d63,
     },
 #endif
