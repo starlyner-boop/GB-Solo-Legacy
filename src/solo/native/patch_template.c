@@ -51,3 +51,24 @@ GB_NATIVE_HOOK(solo_@ID@_objects_loaded) {
 GB_NATIVE_HOOK(solo_@ID@_phone_check) {
     return solo_phone_check(call, @GAME@);
 }
+
+GBNativeStatus solo_enemy_hud(GBNativeCall* call, int game);
+GBNativeStatus solo_caller_loaded(GBNativeCall* call, int game);
+GBNativeStatus solo_box_saved(GBNativeCall* call, int game);
+GBNativeStatus solo_box_loaded(GBNativeCall* call, int game);
+
+GB_NATIVE_HOOK(solo_@ID@_enemy_hud) {
+    return solo_enemy_hud(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_caller_loaded) {
+    return solo_caller_loaded(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_box_saved) {
+    return solo_box_saved(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_box_loaded) {
+    return solo_box_loaded(call, @GAME@);
+}

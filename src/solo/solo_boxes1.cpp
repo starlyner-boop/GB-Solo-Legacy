@@ -19,6 +19,10 @@
  *   2. .sav : nouvelle boîte courante (et emplacements de la SRAM) ;
  * L'emplacement de la boîte courante n'est jamais relu tant qu'elle est
  * courante : une copie périmée qui y traîne est sans effet.
+ *
+ * Changement automatique (équipe et boîte pleines, le jeu refuserait les
+ * Poké Balls) : déclenché depuis la boucle du monde (solo_npc.cpp, message
+ * « BOX n is full! »), même échange de boîtes mais sans sauvegarde.
  */
 #include "solo_asm.h"
 #include "solo_gen1.h"
@@ -165,7 +169,10 @@ bool save_game(GBContext* ctx, const Symbols& s) {
 }
 
 /* Change de boîte courante : range l'ancienne, charge la nouvelle, sauvegarde. */
-bool switch_box(GBContext* ctx, int game, const Symbols& s, int target) {
+/* Sans sauvegarde (changement automatique, voir plus bas) : l'emplacement de
+ * la nouvelle boîte garde sa copie (elle reste la vraie si le jeu est coupé
+ * sans sauvegarder : le .sav désigne toujours l'ancienne boîte). */
+bool switch_box(GBContext* ctx, int game, const Symbols& s, int target, bool save = true) {
     const int cur = gb_read8(ctx, s.wCurrentBoxNum) & 0x7F;
     const size_t n = box_size(s);
     std::vector<uint8_t> current(n);
@@ -186,17 +193,54 @@ bool switch_box(GBContext* ctx, int game, const Symbols& s, int target) {
         uint8_t* slot = sram_box(ctx, s, target);
         next.assign(slot, slot + n);
         /* comme le jeu : l'emplacement d'origine est marqué vide */
-        const std::vector<uint8_t> e = empty_box(s);
-        memcpy(slot, e.data(), n);
+        if (save) {
+            const std::vector<uint8_t> e = empty_box(s);
+            memcpy(slot, e.data(), n);
+        }
     } else {
         next = extra[target - SRAM_BOXES];
     }
     write_wram(ctx, s.wBoxDataStart, next.data(), n);
     fix_sram_checksums(ctx, s);
     gb_write8(ctx, s.wCurrentBoxNum, (uint8_t)(target | BIT_HAS_CHANGED));
+    if (!save) {
+        fprintf(stderr, "[SOLO] Boîtes : BOÎTE %d pleine -> BOÎTE %d (automatique)\n", cur + 1, target + 1);
+        return true;
+    }
     const bool ok = save_game(ctx, s);
     fprintf(stderr, "[SOLO] Boîtes : BOÎTE %d -> BOÎTE %d (%s)\n", cur + 1, target + 1, ok ? "sauvegardé" : "ÉCHEC");
     return ok;
+}
+
+/* --- Changement de boîte automatique ------------------------------------ */
+/* Équipe pleine et boîte courante pleine : le jeu refuserait les Poké Balls.
+ * On passe à la boîte suivante qui a de la place, sans sauvegarder (la
+ * sauvegarde du joueur l'enregistrera ; coupé avant, rien n'a changé). */
+struct AutoBox {
+    int game = -1, box = -1; /* dernière boîte pleine sans autre boîte libre */
+} g_auto;
+
+bool auto_needed(GBContext* ctx, const Symbols& s) {
+    return gb_read8(ctx, s.wPartyCount) >= PARTY_LENGTH && gb_read8(ctx, s.wBoxDataStart) >= MONS_PER_BOX;
+}
+
+int auto_target(GBContext* ctx, int game, const Symbols& s) {
+    const uint8_t num = gb_read8(ctx, s.wCurrentBoxNum);
+    const int cur = num & 0x7F;
+    if (cur >= TOTAL_BOXES) return -1;
+    if (g_auto.game == game && g_auto.box == cur) return -1; /* déjà vu : tout est plein */
+    std::vector<std::vector<uint8_t>> extra;
+    if (!load_extra(game, s, &extra)) return -1;
+    for (int k = 1; k < TOTAL_BOXES; k++) {
+        const int i = (cur + k) % TOTAL_BOXES;
+        /* boîtes de la SRAM jamais initialisées (aucun changement de boîte) : vides */
+        const int count = i < SRAM_BOXES ? ((num & BIT_HAS_CHANGED) ? sram_box(ctx, s, i)[0] : 0)
+                                         : extra[i - SRAM_BOXES][0];
+        if (count < MONS_PER_BOX) return i;
+    }
+    g_auto.game = game;
+    g_auto.box = cur;
+    return -1;
 }
 
 /* --- Dessin du menu des boîtes (dans wTileMap) -------------------------- */
@@ -346,6 +390,7 @@ extern "C" GBNativeReplaceResult solo_change_box(GBNativeCall* call, int game) {
         gb_ret(ctx);
     } else {
         /* le joueur a choisi « CHANGER BOÎTE » dans le PC */
+        g_auto = AutoBox(); /* les boîtes vont peut-être changer */
         g = State();
         g.game = game;
         g.caller_ret = caller_ret;
@@ -362,3 +407,26 @@ extern "C" GBNativeReplaceResult solo_change_box(GBNativeCall* call, int game) {
     gb_tick(ctx, 24);
     return GB_NATIVE_REPLACE_HANDLED;
 }
+
+namespace solo {
+
+/* Un changement automatique est-il possible maintenant ? (appelé à chaque
+ * tour de la boucle du monde : ne lit le fichier que si la boîte est pleine) */
+bool autobox1_due(GBContext* ctx, int game) {
+    if (game_gen(game) != 1 || !ctx->eram || ctx->eram_size < SRAM_SIZE) return false;
+    const Symbols& s = symbols(game);
+    return auto_needed(ctx, s) && auto_target(ctx, game, s) >= 0;
+}
+
+/* Fait le changement ; *from / *to : numéros de boîte (0 = BOÎTE 1). */
+bool autobox1_switch(GBContext* ctx, int game, int* from, int* to) {
+    if (!autobox1_due(ctx, game)) return false;
+    const Symbols& s = symbols(game);
+    const int target = auto_target(ctx, game, s);
+    *from = gb_read8(ctx, s.wCurrentBoxNum) & 0x7F;
+    *to = target;
+    if (!(gb_read8(ctx, s.wCurrentBoxNum) & BIT_HAS_CHANGED)) init_boxes(ctx, game, s);
+    return switch_box(ctx, game, s, target, false);
+}
+
+}  // namespace solo

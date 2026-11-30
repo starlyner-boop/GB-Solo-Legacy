@@ -102,11 +102,25 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   deux pages (Gauche / Droite). Les boîtes 13 à 19 sont rangées dans
   `saves/<jeu>.boxes` (synchronisé en ligne et supprimé avec la sauvegarde,
   comme le `.sav`).
+- **Changement de boîte automatique** : quand ton équipe et ta boîte courante
+  sont pleines (le jeu refuserait les Poké Balls), tu passes à la boîte suivante
+  qui a de la place dès que tu te déplaces (« BOX 1 is full! New POKéMON will
+  now be sent to BOX 2. »). Rien n'est sauvegardé à ta place : ta prochaine
+  sauvegarde garde le changement.
 
 ### Bonus dans Or / Argent / Cristal
 - Une fois la **Ligue Pokémon** battue, ta mère t'appelle : un visiteur de la
   forêt de Jade t'attend à la maison. Le **gardien du sanctuaire** t'y offre un
   **Celebi** (niveau 30).
+- **Changement de boîte automatique** : quand une capture remplit ta boîte,
+  l'appel de Léo t'annonce maintenant qu'il t'a mis dans la boîte suivante qui a
+  de la place. Si la boîte était déjà pleine, le changement se fait au début du
+  combat sauvage ou du cadeau suivant. La boîte quittée est rangée à ta
+  prochaine sauvegarde.
+
+### Icône « déjà capturé » (Gen 1 et Gen 2)
+- Comme dans les jeux récents, une petite **Poké Ball** apparaît sous le nom
+  d'un Pokémon sauvage dont l'espèce est marquée capturée dans ton Pokédex.
 
 ### 2e et 3e starter (tous les jeux)
 - Après le **2e badge**, l'assistant du professeur t'appelle et t'attend devant

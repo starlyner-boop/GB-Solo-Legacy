@@ -39,6 +39,11 @@ GBNativeReplaceResult solo2_trade_desk(GBNativeCall* call, int game);
 GBNativeReplaceResult solo2_play_intro(GBNativeCall* call, int game);
 
 namespace solo {
+
+/* Changement de boîte automatique : solo_boxes1.cpp */
+bool autobox1_due(GBContext* ctx, int game);
+bool autobox1_switch(GBContext* ctx, int game, int* from, int* to);
+
 namespace {
 
 /* --- Zone de travail en WRAM ------------------------------------------ */
@@ -501,7 +506,7 @@ constexpr uint8_t PHONE_TEXT_ID = 0x40;
 constexpr uint16_t PHONE_ROUTINE = 0x140; /* fin de la zone de texte (textes < 0xE0) */
 constexpr uint16_t PHONE_PTR = 0x158;     /* pointeur de texte, puis octet de script */
 
-enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3 };
+enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3, CALL_BOX };
 struct Phone {
     bool pending = false;     /* message programmé, pas encore affiché */
     uint16_t saved_text_ptr = 0;
@@ -522,11 +527,13 @@ void set_event(GBContext* ctx, const Symbols& s, int ev) {
  * retour de la fonction, comme une conversation normale. */
 bool starter_call_due(GBContext* ctx, const Symbols& s, int stage);
 
-void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+void phone_check(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
     if (g_phone.pending) return;
     if (gb_read8(ctx, s.wJoyIgnore) || gb_read8(ctx, s.wCurOpponent)) return;
     if (gb_read8(ctx, s.wStatusFlags5) & 0x80) return; /* déplacement scripté */
-    if (starter_call_due(ctx, s, 2)) {
+    if (autobox1_due(ctx, game)) {
+        g_phone.kind = CALL_BOX; /* équipe et boîte pleines : boîte suivante */
+    } else if (starter_call_due(ctx, s, 2)) {
         g_phone.kind = CALL_STARTER2;
     } else if (starter_call_due(ctx, s, 3)) {
         g_phone.kind = CALL_STARTER3;
@@ -556,9 +563,29 @@ void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
 
 void starter_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int stage);
 
-void phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
+/* Changement de boîte automatique : fait au moment du message. */
+void autobox_show(Session& ses, GBContext* ctx, int game) {
+    g_npc.first_step = true;
+    int from = 0, to = 0;
+    if (!autobox1_switch(ctx, game, &from, &to)) {
+        ses.step_end(TextBuilder().text("The #MON BOX").line("is full!").done());
+        return;
+    }
+    ses.step_end(TextBuilder()
+                     .text("BOX " + std::to_string(from + 1) + " is full!")
+                     .para("New #MON will")
+                     .line("now be sent to")
+                     .cont("BOX " + std::to_string(to + 1) + ".")
+                     .done());
+}
+
+void phone_show(Session& ses, GBContext* ctx, int game, const Symbols& s) {
     gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
     g_phone.pending = false;
+    if (g_phone.kind == CALL_BOX) {
+        autobox_show(ses, ctx, game);
+        return;
+    }
     if (g_phone.kind != CALL_MOM) {
         starter_phone_show(ses, ctx, s, g_phone.kind == CALL_STARTER2 ? 2 : 3);
         return;
@@ -1059,7 +1086,7 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
     if (game_gen(game) == 1 && g_phone.pending && caller_ret != ses.ram().loop_ret) {
         /* appel de la mère : un seul message */
         ses.install_loop();
-        phone_show(ses, ctx, symbols(game));
+        phone_show(ses, ctx, game, symbols(game));
         gb_ret(ctx);
         gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
         gb_tick(ctx, 24);
@@ -1169,7 +1196,7 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
     if (game_gen(game) == 1) {
         GBContext* ctx = gb_native_context(call);
         const Symbols& s = symbols(game);
-        phone_check(ctx, s, layout(s));
+        phone_check(ctx, game, s, layout(s));
     }
     return gb_native_call_original(call);
 }

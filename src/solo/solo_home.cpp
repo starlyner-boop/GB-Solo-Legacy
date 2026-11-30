@@ -8,7 +8,8 @@
  *           principales, boîtes 13-19 dans <jeu>.boxes.
  *   Gen 2 : nombre, 21 espèces (Œuf = $FD), 20 x 32 octets, 20 DO,
  *           20 surnoms (1102 octets), sans somme de contrôle. Boîtes 1-7 /
- *           8-14 en SRAM (banques 2 / 3), boîte courante dans sBox.
+ *           8-14 en SRAM (banques 2 / 3, emplacements tous les 1104
+ *           octets : 2 de remplissage), boîte courante dans sBox.
  *   Gen 3 : PC = boîte courante (u32), 14 x 30 Pokémon de 80 octets (0 =
  *           vide), noms (9 octets), fonds ; sections 5 à 13 de la sauvegarde.
  */
@@ -29,7 +30,9 @@ namespace solo {
 namespace home {
 namespace {
 
-constexpr size_t BOX1_SIZE = 1122, BOX2_SIZE = 1102;
+constexpr size_t BOX1_SIZE = 1122;
+/* Gen 2 : les emplacements de boîte en SRAM ont 2 octets de remplissage */
+constexpr size_t BOX2_STRIDE = 1104;
 constexpr int GEN1_SRAM_BOXES = 12, GEN1_EXTRA_BOXES = 7;
 constexpr int GEN2_BOXES = 14, GEN3_BOXES = 14, GEN3_BOX_SIZE = 30;
 constexpr size_t PC3_BOXES_OFF = 4, PC3_NAMES_OFF = 4 + 14 * 30 * 80;
@@ -229,7 +232,7 @@ size_t g2_pokemon(const Symbols2& y, uint16_t w) { return sram_bank1(y.sPokemonD
 size_t g2_player(const Symbols2& y, uint16_t w) { return sram_bank1(y.sPlayerData) + (w - y.wPlayerData); }
 size_t g2_bank_box(const Symbols2& y, int i) {
     const uint16_t base = i < 7 ? y.sBox1 : y.sBox8;
-    return (size_t)(i < 7 ? 2 : 3) * 0x2000 + (base - 0xA000) + (size_t)(i % 7) * BOX2_SIZE;
+    return (size_t)(i < 7 ? 2 : 3) * 0x2000 + (base - 0xA000) + (size_t)(i % 7) * BOX2_STRIDE;
 }
 
 bool load_gen2(Source& s, const RomSet& roms) {

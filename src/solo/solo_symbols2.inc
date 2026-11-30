@@ -11,6 +11,7 @@ SoloFar TimeCapsule_CatchRateItems;
 SoloFar PokemonNames;
 SoloFar MomPhoneLectureScript;
 SoloFar ElmPhoneCallerScript;
+SoloFar BillPhoneCallerScript;
 uint16_t PrintText;
 uint16_t YesNoBox;
 uint16_t WaitButton;
@@ -71,6 +72,8 @@ uint16_t wBoxNames;
 uint16_t sBox;
 uint16_t sBox1;
 uint16_t sBox8;
+uint16_t wTilemap;
+uint16_t wTempEnemyMonSpecies;
 #else
     /* gold (pokegold.sym) */
     {
@@ -85,6 +88,7 @@ uint16_t sBox8;
         .PokemonNames = {0x6c, 0x4b74},
         .MomPhoneLectureScript = {0x41, 0x4124},
         .ElmPhoneCallerScript = {0x41, 0x41e1},
+        .BillPhoneCallerScript = {0x41, 0x4172},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -145,6 +149,8 @@ uint16_t sBox8;
         .sBox = 0xad6c,
         .sBox1 = 0xa000,
         .sBox8 = 0xa000,
+        .wTilemap = 0xc3a0,
+        .wTempEnemyMonSpecies = 0xd0ed,
     },
     /* silver (pokesilver.sym) */
     {
@@ -159,6 +165,7 @@ uint16_t sBox8;
         .PokemonNames = {0x6c, 0x4b74},
         .MomPhoneLectureScript = {0x41, 0x4124},
         .ElmPhoneCallerScript = {0x41, 0x41e1},
+        .BillPhoneCallerScript = {0x41, 0x4172},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -219,6 +226,8 @@ uint16_t sBox8;
         .sBox = 0xad6c,
         .sBox1 = 0xa000,
         .sBox8 = 0xa000,
+        .wTilemap = 0xc3a0,
+        .wTempEnemyMonSpecies = 0xd0ed,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -233,6 +242,7 @@ uint16_t sBox8;
         .PokemonNames = {0x14, 0x7384},
         .MomPhoneLectureScript = {0x2f, 0x4fb1},
         .ElmPhoneCallerScript = {0x2f, 0x5081},
+        .BillPhoneCallerScript = {0x2f, 0x5007},
         .PrintText = 0x1057,
         .YesNoBox = 0x1dcf,
         .WaitButton = 0x0a46,
@@ -293,5 +303,7 @@ uint16_t sBox8;
         .sBox = 0xad10,
         .sBox1 = 0xa000,
         .sBox8 = 0xa000,
+        .wTilemap = 0xc4a0,
+        .wTempEnemyMonSpecies = 0xd204,
     },
 #endif

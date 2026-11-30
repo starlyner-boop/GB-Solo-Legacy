@@ -168,10 +168,13 @@ for id in red blue yellow gold silver crystal; do
         extra=""
         # 2e génération : taux de chromatiques (Options du lanceur), Celebi après la Ligue
         # et 2e/3e starters (PNJ ajoutés après ReadObjectEvents, scripts rétablis après
-        # RefreshMapSprites, appels de la mère / du Prof. Orme après CheckSpecialPhoneCall)
-        [[ "$id" == gold || "$id" == silver || "$id" == crystal ]] && extra=", { \"function\": \"$(fid LoadEnemyMon)\", \"post\": \"solo_${id}_enemy_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReadObjectEvents)\", \"post\": \"solo_${id}_objects_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid RefreshMapSprites)\", \"post\": \"solo_${id}_objects_kept\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CheckSpecialPhoneCall)\", \"post\": \"solo_${id}_phone_check\", \"entry_contract\": \"return-stack\" }"
-        # 1re génération : Marina, appel de la mère, 7 boîtes de PC en plus (ChangeBox)
-        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ChangeBox)\", \"replace\": \"solo_${id}_change_box\", \"entry_contract\": \"return-stack\" }"
+        # RefreshMapSprites, appels de la mère / du Prof. Orme après CheckSpecialPhoneCall),
+        # icône « déjà capturé » (DrawEnemyHUD), changement de boîte automatique (appel de
+        # Léo : LoadCallerScript ; boîte quittée rangée à la sauvegarde : SaveBox / LoadBox)
+        [[ "$id" == gold || "$id" == silver || "$id" == crystal ]] && extra=", { \"function\": \"$(fid LoadEnemyMon)\", \"post\": \"solo_${id}_enemy_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReadObjectEvents)\", \"post\": \"solo_${id}_objects_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid RefreshMapSprites)\", \"post\": \"solo_${id}_objects_kept\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CheckSpecialPhoneCall)\", \"post\": \"solo_${id}_phone_check\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUD)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid LoadCallerScript)\", \"post\": \"solo_${id}_caller_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid SaveBox)\", \"post\": \"solo_${id}_box_saved\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid LoadBox)\", \"post\": \"solo_${id}_box_loaded\", \"entry_contract\": \"return-stack\" }"
+        # 1re génération : Marina, appel de la mère, 7 boîtes de PC en plus (ChangeBox),
+        # icône « déjà capturé » (DrawEnemyHUDAndHPBar)
+        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ChangeBox)\", \"replace\": \"solo_${id}_change_box\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUDAndHPBar)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }"
         cat > "$pkg/manifest.json" <<EOF
 {
   "schema": "gbrecomp.native-patch",

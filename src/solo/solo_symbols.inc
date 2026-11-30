@@ -93,6 +93,8 @@ uint16_t hUILayoutFlags;
 uint16_t wNumSigns;
 uint16_t wSignTextIDs;
 uint16_t wPlayerStarter;
+uint16_t wIsInBattle;
+uint16_t wEnemyMonSpecies2;
 #else
     /* red (pokered.sym) */
     {
@@ -189,6 +191,8 @@ uint16_t wPlayerStarter;
         .wNumSigns = 0xd4b0,
         .wSignTextIDs = 0xd4d1,
         .wPlayerStarter = 0xd717,
+        .wIsInBattle = 0xd057,
+        .wEnemyMonSpecies2 = 0xcfd8,
     },
     /* blue (pokeblue.sym) */
     {
@@ -285,6 +289,8 @@ uint16_t wPlayerStarter;
         .wNumSigns = 0xd4b0,
         .wSignTextIDs = 0xd4d1,
         .wPlayerStarter = 0xd717,
+        .wIsInBattle = 0xd057,
+        .wEnemyMonSpecies2 = 0xcfd8,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -381,5 +387,7 @@ uint16_t wPlayerStarter;
         .wNumSigns = 0xd4af,
         .wSignTextIDs = 0xd4d0,
         .wPlayerStarter = 0xd716,
+        .wIsInBattle = 0xd056,
+        .wEnemyMonSpecies2 = 0xcfd7,
     },
 #endif

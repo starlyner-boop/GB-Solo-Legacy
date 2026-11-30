@@ -28,12 +28,12 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       wCurMapTextPtr wEventFlags GivePokemon wStatusFlags4 DisplayTextID wJoyIgnore wStatusFlags5 wCurOpponent
       HandleMenuInput UpdateSprites wTileMap wTopMenuItemY wTopMenuItemX wMaxMenuItem
       wMenuWatchedKeys wLastMenuItem wMenuWatchMovingOutOfBounds hAutoBGTransferEnabled hUILayoutFlags
-      wNumSigns wSignTextIDs wPlayerStarter)
+      wNumSigns wSignTextIDs wPlayerStarter wIsInBattle wEnemyMonSpecies2)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
       RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames
-      MomPhoneLectureScript ElmPhoneCallerScript)
+      MomPhoneLectureScript ElmPhoneCallerScript BillPhoneCallerScript)
 NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons
        wPartyCount wPartySpecies wPartyMons wPartyMonOTs wPartyMonNicknames
@@ -47,7 +47,8 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wBattleMode wBattleType wLinkMode wEnemyMonSpecies wEnemyMonDVs wEnemyMonLevel
        wEnemyMonHP wEnemyMonMaxHP wBaseStats
        wCurMapObjectEventCount wMap1Object wMapGroup wMapNumber wEventFlags
-       wCallerContact wSpecialPhoneCallID wCurBox wBoxNames sBox sBox1 sBox8)
+       wCallerContact wSpecialPhoneCallID wCurBox wBoxNames sBox sBox1 sBox8
+       wTilemap wTempEnemyMonSpecies)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym
