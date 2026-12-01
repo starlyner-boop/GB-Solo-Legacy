@@ -91,8 +91,8 @@ $browse.Add_Click({
 })
 $form.Controls.Add($browse)
 
-$cbWin = Add-Check "Windows  (GBSoloLegacy.exe in the install folder)" 26 146 460 $true
-$cbAnd = Add-Check "Android  (GBSoloLegacy.apk in the install folder, arm64 phones)" 26 174 520 $false
+$cbWin = Add-Check "Windows  (GBSoloLegacy-v<version>.exe in the install folder)" 26 146 460 $true
+$cbAnd = Add-Check "Android  (GBSoloLegacy-v<version>.apk in the install folder, arm64 phones)" 26 174 520 $false
 $cbLic = Add-Check "I accept the Android SDK license terms (required for Android)" 50 202 520 $false
 $cbLic.Enabled = $false
 $lnk = New-Object System.Windows.Forms.LinkLabel

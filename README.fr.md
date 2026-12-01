@@ -253,12 +253,14 @@ cd GB-Solo-Legacy
 - **Espace disque** : jusqu'à ~5 Go pendant le build, nettoyés à la fin sauf
   si tu gardes le cache de compilation (`.\build.ps1 -Keep` garde les fichiers
   intermédiaires).
-- Résultat avec l'installeur : `GBSoloLegacy.exe` et `GBSoloLegacy.apk` dans ton
-  dossier d'installation, sauvegardes dans son dossier `saves\`. Avec
-  `build.ps1` : `dist\GBSoloLegacy\GBSoloLegacy.exe` et `dist\GBSoloLegacy.apk`.
+- Résultat avec l'installeur : `GBSoloLegacy-v<version>.exe` et
+  `GBSoloLegacy-v<version>.apk` (par exemple `GBSoloLegacy-v1.0.4.exe`) dans ton
+  dossier d'installation, sauvegardes dans son dossier `saves\` ; une mise à
+  jour remplace les précédents. Avec `build.ps1` :
+  `dist\GBSoloLegacy\GBSoloLegacy-v<version>.exe` et `dist\GBSoloLegacy-v<version>.apk`.
 
-Options utiles : `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
-`GBSoloLegacy.exe --exchange`, `.\build.ps1 -Clean`.
+Options utiles : `GBSoloLegacy-v<version>.exe --game red|blue|yellow|gold|silver|crystal`,
+`GBSoloLegacy-v<version>.exe --exchange`, `.\build.ps1 -Clean`.
 
 ## Comment ça marche
 

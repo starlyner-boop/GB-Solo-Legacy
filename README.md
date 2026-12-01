@@ -241,12 +241,14 @@ cd GB-Solo-Legacy
   [Android SDK license terms](https://developer.android.com/studio/terms).
 - **Disk space**: up to about 5 GB during the build, cleaned at the end unless
   you keep the build cache (`.\build.ps1 -Keep` keeps the intermediate files).
-- Output with the installer: `GBSoloLegacy.exe` and `GBSoloLegacy.apk` in your
-  install folder, saves in its `saves\` folder. With `build.ps1`:
-  `dist\GBSoloLegacy\GBSoloLegacy.exe` and `dist\GBSoloLegacy.apk`.
+- Output with the installer: `GBSoloLegacy-v<version>.exe` and
+  `GBSoloLegacy-v<version>.apk` (for example `GBSoloLegacy-v1.0.4.exe`) in your
+  install folder, saves in its `saves\` folder; an update replaces the previous
+  ones. With `build.ps1`: `dist\GBSoloLegacy\GBSoloLegacy-v<version>.exe` and
+  `dist\GBSoloLegacy-v<version>.apk`.
 
-Useful options: `GBSoloLegacy.exe --game red|blue|yellow|gold|silver|crystal`,
-`GBSoloLegacy.exe --exchange`, `.\build.ps1 -Clean`.
+Useful options: `GBSoloLegacy-v<version>.exe --game red|blue|yellow|gold|silver|crystal`,
+`GBSoloLegacy-v<version>.exe --exchange`, `.\build.ps1 -Clean`.
 
 ## How it works
 

@@ -20,10 +20,11 @@ cd "$ROOT"
 # Dossier du jeu : dist/GBSoloLegacy, ou celui choisi dans l'installeur
 # (GBSOLO_DIST). Les sauvegardes sont dans <dossier>/saves.
 DIST="${GBSOLO_DIST:-$ROOT/dist/GBSoloLegacy}"
+VERSION="$(sed -n 's/.*GBSOLO_VERSION "\(.*\)".*/\1/p' "$ROOT/src/launcher/version.h")" # nom des fichiers produits
 KEEP=0
 for arg in "$@"; do
     case "$arg" in
-        --clean) rm -rf build "$DIST/GBSoloLegacy.exe" ;;
+        --clean) rm -rf build "$DIST"/GBSoloLegacy*.exe ;;
         --keep) KEEP=1 ;;
     esac
 done
@@ -333,7 +334,15 @@ if [[ -d "$OLD_SAVES" ]] && ! ls "$DIST/saves"/*.sav >/dev/null 2>&1; then
     cp -rn "$OLD_SAVES/." "$DIST/saves/"
     echo "   sauvegardes copiées depuis dist/PokemonSolo/saves"
 fi
-cp "$BUILD/GBSoloLegacy.exe" "$DIST/" 2>/dev/null || cp "$BUILD/GBSoloLegacy" "$DIST/"
+# programme nommé avec la version (GBSoloLegacy-v1.0.4.exe) ; les anciens sont retirés
+if [[ -f "$BUILD/GBSoloLegacy.exe" ]]; then
+    for old in "$DIST"/GBSoloLegacy*.exe; do
+        [[ -f "$old" && "$old" != "$DIST/GBSoloLegacy-v$VERSION.exe" ]] && rm -f "$old"
+    done
+    cp "$BUILD/GBSoloLegacy.exe" "$DIST/GBSoloLegacy-v$VERSION.exe"
+else
+    cp "$BUILD/GBSoloLegacy" "$DIST/GBSoloLegacy-v$VERSION"
+fi
 mkdir -p "$DIST/ui" && cp "$ROOT/assets/launcher/"* "$DIST/ui/"   # police Montserrat (OFL) et motif du fond
 if [[ -n "${CMAKE_PREFIX_PATH:-}" && -f "$CMAKE_PREFIX_PATH/bin/SDL2.dll" ]]; then
     cp "$CMAKE_PREFIX_PATH/bin/SDL2.dll" "$DIST/"

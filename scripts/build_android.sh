@@ -26,6 +26,7 @@ JNI="$ROOT/android/app/src/main/jniLibs/arm64-v8a"
 ASSETS="$ROOT/android/app/src/main/assets/gba"
 rm -rf "$JNI" "$ASSETS"
 DIST="${GBSOLO_DIST:-$ROOT/dist/GBSoloLegacy}"
+VERSION="$(sed -n 's/.*GBSOLO_VERSION "\(.*\)".*/\1/p' "$ROOT/src/launcher/version.h")" # nom des fichiers produits
 GBA_SRC="$DIST/saves"
 RECOMP="$DIST/gba/recomp.exe"
 GBA_IDS=()
@@ -73,7 +74,12 @@ if [[ -d "$SH_SRC" ]]; then
     echo "   ${#presets[@]} presets, $(find "$SH_DST" -type f | wc -l) fichiers"
 fi
 gradle -p "$ROOT/android" --no-daemon :app:assembleRelease
-APK="${GBSOLO_APK:-$ROOT/dist/GBSoloLegacy.apk}"
-mkdir -p "$(dirname "$APK")"
+# APK nommé avec la version (GBSoloLegacy-v1.0.4.apk) ; les anciens du même dossier sont retirés
+APK_DIR="${GBSOLO_APK_DIR:-$ROOT/dist}"
+APK="$APK_DIR/GBSoloLegacy-v$VERSION.apk"
+mkdir -p "$APK_DIR"
+for old in "$APK_DIR"/GBSoloLegacy*.apk; do
+    [[ -f "$old" && "$old" != "$APK" ]] && rm -f "$old"
+done
 cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$APK"
 echo "APK : $APK"

@@ -9,6 +9,7 @@
 # progression de l'installeur.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="$(sed -n 's/.*GBSOLO_VERSION "\(.*\)".*/\1/p' "$ROOT/src/launcher/version.h")"
 cd "$ROOT"
 
 WIN=0 AND=0 LIC=0 KEEP=0 CLEAN=0
@@ -23,7 +24,7 @@ while [[ $# -gt 0 ]]; do
             shift
             d="$1"
             command -v cygpath >/dev/null && d="$(cygpath -u "$d")"
-            export GBSOLO_DIST="$d" GBSOLO_APK="$d/GBSoloLegacy.apk"
+            export GBSOLO_DIST="$d" GBSOLO_APK_DIR="$d"
             ;;
     esac
     shift
@@ -71,6 +72,6 @@ fi
 
 echo ""
 echo "Installation terminée en $(( (SECONDS - START) / 60 )) min $(( (SECONDS - START) % 60 )) s."
-[[ $WIN -eq 1 || $AND -eq 1 ]] && echo "Windows : $DIST_SHOWN/GBSoloLegacy.exe"
-[[ $AND -eq 1 ]] && echo "Android : ${GBSOLO_APK:-dist/GBSoloLegacy.apk}"
+[[ $WIN -eq 1 || $AND -eq 1 ]] && echo "Windows : $DIST_SHOWN/GBSoloLegacy-v$VERSION.exe"
+[[ $AND -eq 1 ]] && echo "Android : ${GBSOLO_APK_DIR:-dist}/GBSoloLegacy-v$VERSION.apk"
 echo "[[done]]"
