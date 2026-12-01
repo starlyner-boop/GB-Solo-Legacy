@@ -29,8 +29,8 @@ enum : uint16_t {
     K_A = 1, K_B = 2, K_SELECT = 4, K_START = 8, K_RIGHT = 16, K_LEFT = 32, K_UP = 64, K_DOWN = 128,
     K_R = 256, K_L = 512,
 };
-const int kSpeeds[] = {1, 2, 3, 5, 10};
-const int kSpeedCount = 5;
+const int kSpeeds[] = {1, 2, 3, 5};
+const int kSpeedCount = 4;
 
 /* --- commandes tactiles ---------------------------------------------- */
 

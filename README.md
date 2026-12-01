@@ -184,7 +184,7 @@ folder and **trading between your own save files**:
 | A / B | Z / X | B / A (Game Boy layout) |
 | L / R (GBA) | A / S | LB / RB |
 | Start / Select | Enter / Backspace | Menu / View |
-| Speed up: x1 → x2 → x3 → x5 → x10 | Tab | RT |
+| Speed up: x1 → x2 → x3 → x5 | Tab | RT |
 | Slow down | ` (key under Esc) | LT |
 | Auto-fire A / B (while held) | C / V | X / Y |
 | Settings menu, back to the launcher | Esc or F10 | Xbox button, or L3 + R3 |

@@ -193,7 +193,7 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 | A / B | Z / X | B / A (position Game Boy) |
 | L / R (GBA) | A / S | LB / RB |
 | Start / Select | Entrée / Retour arrière | Menu / Affichage |
-| Accélérer : x1 → x2 → x3 → x5 → x10 | Tab | RT |
+| Accélérer : x1 → x2 → x3 → x5 | Tab | RT |
 | Ralentir | ² (touche sous Échap) | LT |
 | Tir automatique A / B (maintenu) | C / V | X / Y |
 | Menu des paramètres, retour au lanceur | Échap ou F10 | Bouton Xbox, ou L3 + R3 |

@@ -143,7 +143,7 @@ index cb01b84..49b53cc 100644
              if (!(joyp & 0x10)) res &= dpad;
              if (!(joyp & 0x20)) res &= buttons;
 diff --git a/runtime/src/platform_sdl.cpp b/runtime/src/platform_sdl.cpp
-index 9e4eeb7..1bdb170 100644
+index 9e4eeb7..3bfdc87 100644
 --- a/runtime/src/platform_sdl.cpp
 +++ b/runtime/src/platform_sdl.cpp
 @@ -11,6 +11,8 @@
@@ -169,7 +169,7 @@ index 9e4eeb7..1bdb170 100644
  static constexpr int GB_MAX_SHORTCUT_SPEED_PERCENT = 500;
 +
 +/* GB Solo Legacy : paliers de vitesse (R2 = accélérer, L2 = ralentir). */
-+static constexpr int GB_SPEED_STEPS[] = {100, 200, 300, 500, 1000};
++static constexpr int GB_SPEED_STEPS[] = {100, 200, 300, 500}; /* GB Solo Legacy : x10 retiré */
 +static constexpr int GB_SPEED_STEP_COUNT = (int)(sizeof(GB_SPEED_STEPS) / sizeof(GB_SPEED_STEPS[0]));
 +static Uint32 g_speed_toast_until = 0;
 +/* GB Solo Legacy : sauvegardes d'état désactivées. Recharger un état peut
@@ -529,15 +529,6 @@ index 9e4eeb7..1bdb170 100644
      ImGuiIO& imgui_io = ImGui::GetIO();
      imgui_io.FontGlobalScale = settings_ui_scale_for_size(imgui_io.DisplaySize);
  
-@@ -2332,7 +2589,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
- 
-         ImGui::Checkbox("Show Overlay", &g_show_overlay);
-         ImGui::Checkbox("Smooth Slow Frames", &g_smooth_lcd_transitions);
--        if (ImGui::SliderInt("Speed %", &g_speed_percent, 10, 500)) {
-+        if (ImGui::SliderInt("Speed %", &g_speed_percent, 10, 1000)) {
-             reset_audio_output_buffer(true);
-         }
-         if (ImGui::Button("Reset Speed")) {
 @@ -2433,6 +2690,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
              reset_runtime_audio_defaults();
          }
@@ -735,7 +726,7 @@ index 9e4eeb7..1bdb170 100644
      uint32_t speed_percent = (uint32_t)effective_speed_percent();
 +    /* GB Solo Legacy : en accéléré, son au rythme réel (puce et moteur sonore
 +     * ralentis). On divise par la vitesse VRAIMENT atteinte (mesurée toutes les
-+     * 0,2 s) : un appareil qui n'arrive pas à tenir x5 / x10 ferait sinon
++     * 0,2 s) : un appareil qui n'arrive pas à tenir x3 / x5 ferait sinon
 +     * manquer de son la file (craquements). Petite correction selon le
 +     * remplissage de la file pour la garder au niveau de latence. */
 +    {
