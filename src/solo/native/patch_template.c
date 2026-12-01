@@ -85,6 +85,12 @@ GB_NATIVE_HOOK(solo_@ID@_trainer_won) {
     return solo_trainer_won(call, @GAME@);
 }
 
+GBNativeReplaceResult solo_victory(GBNativeCall* call, int game);
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_victory) {
+    return solo_victory(call, @GAME@);
+}
+
 GB_NATIVE_HOOK(solo_@ID@_box_saved) {
     return solo_box_saved(call, @GAME@);
 }

@@ -341,3 +341,12 @@ extern "C" GBNativeStatus solo_trainer_won(GBNativeCall* call, int game) {
     fprintf(stderr, "[SOLO] Arène : %s battu à +%d niveaux\n", kGyms1[g].leader, 5 * tier);
     return GB_NATIVE_STATUS_OK;
 }
+
+/* Victoire contre un dresseur, au début d'une routine appelée seulement après
+ * une victoire (Gen 1 : PrintEndBattleText, Gen 2 : PlayVictoryMusic). Les
+ * routines de victoire elles-mêmes ne sont atteintes que par « jp z » : le
+ * recompilateur en fait un saut interne et un crochet posé dessus ne part jamais. */
+extern "C" GBNativeReplaceResult solo_victory(GBNativeCall* call, int game) {
+    (void)solo_trainer_won(call, game);
+    return gb_native_call_original(call);
+}
