@@ -23,6 +23,7 @@
 
 #include "solo_asm.h"
 #include "solo_gen1.h"
+#include "solo_gym1.h"
 #include "solo_store.h"
 
 #include <stdio.h>
@@ -218,6 +219,44 @@ public:
 
     /* Étape écrite par l'appelant (elle finit par jp loop ou par une fin du jeu). */
     void step_code(const Asm& a) { commit(a); }
+
+    /* Texte puis menu déjà dessiné dans wTileMap (HandleMenuInput, lignes
+     * simples) ; résultat : touches, puis élément choisi. */
+    void step_menu(const std::vector<uint8_t>& text) {
+        Asm a;
+        begin_step(a, text);
+        a.ld_hl(ram_.text);
+        a.call(s_.PrintText);
+        a.ld_a(1);
+        a.st_a(s_.hAutoBGTransferEnabled);
+        a.call(s_.UpdateSprites);
+        a.ld_a_mem(s_.hUILayoutFlags);
+        a.b.insert(a.b.end(), {0xF6, 0x02}); /* or BIT_DOUBLE_SPACED_MENU */
+        a.st_a(s_.hUILayoutFlags);
+        a.call(s_.HandleMenuInput);
+        a.st_a(ram_.result);
+        a.ld_a_mem(s_.wCurrentMenuItem);
+        a.st_a((uint16_t)(ram_.result + 1));
+        a.ld_a_mem(s_.hUILayoutFlags);
+        a.b.insert(a.b.end(), {0xE6, 0xFD}); /* and ~BIT_DOUBLE_SPACED_MENU */
+        a.st_a(s_.hUILayoutFlags);
+        a.jp(ram_.loop);
+        commit(a);
+    }
+
+    /* Dernier texte après un menu : écran d'avant le dialogue restauré
+     * (sauvegardé au premier pas), routine du jeu facultative avant. */
+    void step_end_restore(const std::vector<uint8_t>& text, const SoloFar* before = nullptr) {
+        Asm a;
+        write_text(text);
+        a.call(s_.LoadScreenTilesFromBuffer2);
+        if (before) a.callfar(*before, s_.Bankswitch);
+        a.ld_hl(ram_.text);
+        a.call(s_.PrintText);
+        a.jp(s_.AfterDisplayingTextID);
+        commit(a);
+        g_npc.phase = PH_IDLE;
+    }
 
     const RamLayout& ram() const { return ram_; }
 
@@ -628,6 +667,8 @@ constexpr uint8_t TILE_SHORE = 0x32, TILE_SAFARI_SHORE = 0x48;
 constexpr int BADGE_CASCADE = 1, BADGE_RAINBOW = 3, BADGE_SOUL = 4;
 constexpr uint8_t BIT_STRENGTH_ACTIVE = 0, BIT_SURF_ALLOWED = 1;
 constexpr uint8_t SURF_STATE_SURFING = 2;
+/* wMiscFlags : la boucle du monde n'affiche pas le dialogue dans ces cas */
+constexpr uint8_t BIT_SEEN_BY_TRAINER = 0, BIT_TURNING = 2;
 
 uint8_t boulder_sprite(int game) { return game == GAME_YELLOW ? 0x49 : 0x3F; }
 
@@ -768,6 +809,235 @@ void hm_resume(Session& ses, GBContext* ctx, const Symbols& s) {
     ses.step_code(a);
 }
 
+/* --- Revanche des arènes : la journaliste et le champion -------------------- */
+/* (règles et état : solo_gym1.cpp) La journaliste est ajoutée après
+ * LoadMapHeader dans chaque arène dont le champion est battu, avec le texte
+ * GYM_TEXT_ID ; pendant une revanche, l'entrée du champion dans la table de
+ * textes renvoie aussi vers notre script (Cable Club). La table est
+ * reconstruite à chaque chargement de la carte, retour de combat compris
+ * (les combats de dresseurs écrasent la zone de travail). */
+constexpr uint8_t GYM_TEXT_ID = 30;    /* au-delà des textes des arènes */
+constexpr uint16_t GYM_TABLE = 0x100;  /* 30 pointeurs + 1 octet de script, avant +0x140 */
+constexpr uint8_t SPRITE_BEAUTY = 0x0F; /* la journaliste */
+constexpr uint8_t PAD_A_BUTTON = 0x01, PAD_B_BUTTON = 0x02;
+constexpr uint8_t T_BLANK = 0x7F;
+
+enum GymPhase { GP_IDLE, GP_ASK, GP_MENU, GP_CANCEL_ASK };
+struct GymNpc {
+    int game = -1, gym = -1;
+    GymPhase phase = GP_IDLE;
+    int won_gym = -1, won_tier = 0; /* dernière revanche gagnée (félicitations) */
+    uint8_t orig[2 * GYM_TEXT_ID] = {}; /* entrées d'origine de la table de textes */
+} g_gym;
+
+std::string levels_label(int tier) { return tier == 0 ? "NORMAL" : std::to_string(5 * tier) + " LV UP"; }
+
+uint16_t gym_table(const RamLayout& ram) { return (uint16_t)(ram.loop + GYM_TABLE); }
+
+/* Numéro du PNJ (1..) du champion de l'arène g, 0 s'il n'est pas sur la carte. */
+int gym_leader_sprite(GBContext* ctx, const Symbols& s, int g) {
+    const uint8_t n = gb_read8(ctx, s.wNumSprites);
+    for (uint8_t i = 1; i <= n; i++)
+        if (gb_read8(ctx, (uint16_t)(s.wMapSpriteExtraData + (i - 1) * 2)) == gym1(g).opp) return i;
+    return 0;
+}
+bool is_journalist(GBContext* ctx, const Symbols& s, int g, int i) {
+    return gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16)) == SPRITE_BEAUTY &&
+           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4)) == gym1(g).jy + 4 &&
+           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5)) == gym1(g).jx + 4;
+}
+
+/* Entrée de la table pour le texte du champion : notre script (revanche) ou l'origine. */
+void gym_route_leader(GBContext* ctx, const Symbols& s, const RamLayout& ram, int g, bool ours) {
+    const int leader = gym_leader_sprite(ctx, s, g);
+    if (!leader || gb_read16(ctx, s.wCurMapTextPtr) != gym_table(ram)) return;
+    const uint8_t text = gb_read8(ctx, (uint16_t)(s.wMapSpriteData + (leader - 1) * 2 + 1));
+    if (text == 0 || text >= GYM_TEXT_ID) return;
+    const uint16_t entry = (uint16_t)(gym_table(ram) + 2 * (text - 1));
+    if (ours) {
+        gb_write16(ctx, entry, (uint16_t)(gym_table(ram) + 2 * GYM_TEXT_ID));
+    } else {
+        gb_write8(ctx, entry, g_gym.orig[2 * (text - 1)]);
+        gb_write8(ctx, (uint16_t)(entry + 1), g_gym.orig[2 * (text - 1) + 1]);
+    }
+}
+
+/* Après LoadMapHeader : journaliste dans l'arène, table de textes. */
+void gym_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
+    const int g = gym1_here(ctx, game);
+    if (g < 0 || !gym1_leader_beaten(ctx, game, g)) {
+        g_gym.gym = -1;
+        return;
+    }
+    const uint8_t n = gb_read8(ctx, s.wNumSprites);
+    int idx = 0;
+    for (uint8_t i = 1; i <= n; i++) /* déjà là (retour de combat : PNJ gardés) ? */
+        if (is_journalist(ctx, s, g, i)) idx = i;
+    if (!idx) {
+        if (n >= 15) return;
+        idx = n + 1;
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), SPRITE_BEAUTY);
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(gym1(g).jy + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(gym1(g).jx + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 6), 0xFF); /* STAY */
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), 0xD0);   /* face vers le bas */
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2), 0);
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
+        gb_write8(ctx, s.wNumSprites, (uint8_t)idx);
+    }
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), GYM_TEXT_ID);
+    /* table : celle de l'arène (rechargée par LoadMapHeader) + nos entrées */
+    const uint16_t table = gym_table(ram);
+    const uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
+    if (orig != table || g_gym.gym != g || g_gym.game != game)
+        for (int i = 0; i < 2 * GYM_TEXT_ID; i++) g_gym.orig[i] = gb_read8(ctx, (uint16_t)(orig + i));
+    for (int i = 0; i < 2 * (GYM_TEXT_ID - 1); i++) gb_write8(ctx, (uint16_t)(table + i), g_gym.orig[i]);
+    const uint16_t script = (uint16_t)(table + 2 * GYM_TEXT_ID);
+    gb_write16(ctx, (uint16_t)(table + 2 * (GYM_TEXT_ID - 1)), script);
+    gb_write8(ctx, script, 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+    gb_write16(ctx, s.wCurMapTextPtr, table);
+    g_gym.game = game;
+    g_gym.gym = g;
+    if (gym1_active_tier(ctx, game, g) >= 0) gym_route_leader(ctx, s, ram, g, true);
+}
+
+void gym_border(GBContext* ctx, const Symbols& s, int x, int y, int rows, int cols) {
+    auto t = [&](int cx, int cy, uint8_t v) { gb_write8(ctx, (uint16_t)(s.wTileMap + cy * 20 + cx), v); };
+    t(x, y, 0x79);
+    t(x + cols + 1, y, 0x7B);
+    t(x, y + rows + 1, 0x7D);
+    t(x + cols + 1, y + rows + 1, 0x7E);
+    for (int i = 1; i <= cols; i++) {
+        t(x + i, y, 0x7A);
+        t(x + i, y + rows + 1, 0x7A);
+    }
+    for (int j = 1; j <= rows; j++) {
+        t(x, y + j, 0x7C);
+        t(x + cols + 1, y + j, 0x7C);
+        for (int i = 1; i <= cols; i++) t(x + i, y + j, T_BLANK);
+    }
+}
+
+/* Menu des niveaux en haut à droite (NORMAL, 5 LV UP ...). */
+void gym_draw_menu(GBContext* ctx, const Symbols& s, int max_tier) {
+    const int n = max_tier + 1;
+    gym_border(ctx, s, 10, 0, n, 8);
+    for (int k = 0; k < n; k++) {
+        const std::vector<uint8_t> e = encode(levels_label(k));
+        for (size_t i = 0; i < e.size() && e[i] != 0x50; i++)
+            gb_write8(ctx, (uint16_t)(s.wTileMap + (1 + k) * 20 + 12 + (int)i), e[i]);
+    }
+    gb_write8(ctx, s.wMenuWatchedKeys, PAD_A_BUTTON | PAD_B_BUTTON);
+    gb_write8(ctx, s.wMaxMenuItem, (uint8_t)(n - 1));
+    gb_write8(ctx, s.wTopMenuItemY, 1);
+    gb_write8(ctx, s.wTopMenuItemX, 11);
+    gb_write8(ctx, s.wMenuWatchMovingOutOfBounds, 0);
+    gb_write8(ctx, s.wCurrentMenuItem, (uint8_t)(n - 1));
+    gb_write8(ctx, s.wLastMenuItem, (uint8_t)(n - 1));
+}
+
+std::vector<uint8_t> t_come_back() { return TextBuilder().text("Come back anytime!").done(); }
+
+void gym_begin(Session& ses, GBContext* ctx, int game, const Symbols& s) {
+    g_npc.first_step = true;
+    g_gym.phase = GP_IDLE;
+    const int g = gym1_here(ctx, game);
+    const int who = gb_read8(ctx, s.wSpriteIndex);
+    const int active = g >= 0 ? gym1_active_tier(ctx, game, g) : -1;
+    if (g >= 0 && who == gym_leader_sprite(ctx, s, g) && active >= 0) {
+        /* le champion : combat de revanche (sans son script d'origine) */
+        const uint16_t extra = (uint16_t)(s.wMapSpriteExtraData + (who - 1) * 2);
+        gb_write8(ctx, s.wCurOpponent, gym1(g).opp);
+        gb_write8(ctx, s.wEnemyMonOrTrainerClass, gym1(g).opp);
+        gb_write8(ctx, s.wTrainerNo, gb_read8(ctx, (uint16_t)(extra + 1)));
+        gb_write8(ctx, s.wGymLeaderNo, (uint8_t)(g + 1)); /* musique de champion */
+        ses.step_end(TextBuilder()
+                         .text(std::string(gym1(g).leader) + ":")
+                         .line("Back for more?")
+                         .para("Show me how strong")
+                         .line("you've become!")
+                         .done());
+        return;
+    }
+    if (g < 0 || !is_journalist(ctx, s, g, who)) {
+        ses.step_end(t_come_back());
+        return;
+    }
+    if (active >= 0) {
+        g_gym.phase = GP_CANCEL_ASK;
+        ses.step_yes_no(TextBuilder()
+                            .text("The match is on!")
+                            .line(active == 0 ? std::string("Normal levels.") : std::to_string(5 * active) + " levels up!")
+                            .para("Do you want to")
+                            .line("call it off?")
+                            .done());
+        return;
+    }
+    TextBuilder t;
+    if (g_gym.won_gym == g && g_gym.won_tier > 0) {
+        t.text("What a battle!").line("Front page news!").para("");
+    }
+    t.text("I'm a reporter for").line("#MON WEEKLY.").para("Will you battle").line("this GYM again").cont("for my article?");
+    g_gym.phase = GP_ASK;
+    ses.step_yes_no(t.done());
+}
+
+void gym_resume(Session& ses, GBContext* ctx, int game, const Symbols& s) {
+    const int g = gym1_here(ctx, game);
+    const uint8_t res = ses.result();
+    if (g < 0) {
+        g_gym.phase = GP_IDLE;
+        ses.step_end(t_come_back());
+        return;
+    }
+    switch (g_gym.phase) {
+        case GP_ASK:
+            if (res != 0) {
+                g_gym.phase = GP_IDLE;
+                ses.step_end(t_come_back());
+                return;
+            }
+            g_gym.phase = GP_MENU;
+            gym_draw_menu(ctx, s, gym1_max_tier(ctx, game, g));
+            ses.step_menu(TextBuilder().text("Which level?").done());
+            return;
+        case GP_MENU: {
+            g_gym.phase = GP_IDLE;
+            const int tier = gb_read8(ctx, (uint16_t)(ses.ram().result + 1));
+            if ((res & PAD_B_BUTTON) || tier > gym1_max_tier(ctx, game, g)) {
+                ses.step_end_restore(t_come_back());
+                return;
+            }
+            const bool show_leader = gym1_start(ctx, game, g, tier);
+            gym_route_leader(ctx, s, layout(s), g, true);
+            if (show_leader) gb_write8(ctx, s.wToggleableObjectIndex, gym1_giovanni_toggle(game));
+            TextBuilder t;
+            t.text("Great! The GYM is").line("ready for you!");
+            if (tier == 0) {
+                t.para("Same levels as").line("before.");
+            } else {
+                t.para("Everyone is").line(std::to_string(5 * tier) + " levels up,").cont("and prize money").cont("is up " + std::to_string(20 * tier) + " percent!");
+            }
+            t.para("Good luck!");
+            ses.step_end_restore(t.done(), show_leader ? &s.ShowObject : nullptr);
+            return;
+        }
+        case GP_CANCEL_ASK:
+            g_gym.phase = GP_IDLE;
+            if (res == 0) {
+                gym1_stop(ctx, game);
+                gym_route_leader(ctx, s, layout(s), g, false);
+                ses.step_end(TextBuilder().text("OK! Maybe next").line("time.").done());
+            } else {
+                ses.step_end(TextBuilder().text("Good luck!").done());
+            }
+            return;
+        case GP_IDLE:
+            ses.step_end(t_come_back());
+            return;
+    }
+}
+
 /* --- Assistant du Prof. Chen : 2e et 3e starters (badges 2 et 5) -------------- */
 /* Après le 2e badge (Ondine), l'assistant appelle puis attend devant le Centre
  * Pokémon d'Azuria ; après le 5e (Koga), devant celui de Parmanie. Il propose
@@ -814,6 +1084,14 @@ std::vector<uint8_t> starter_candidates(GBContext* ctx, const Symbols& s, int st
 bool starter_call_due(GBContext* ctx, const Symbols& s, int stage) {
     return stage_open(ctx, s, stage) && !event_set(ctx, s, stage == 2 ? EV_CALL2 : EV_CALL3) &&
            gb_read8(ctx, s.wCurMap) != stage_map(stage) && !starter_candidates(ctx, s, stage).empty();
+}
+
+/* Sur la carte de l'assistant, starter déjà donné : il est encore là jusqu'à
+ * ce que le joueur quitte la ville (aucun réceptionniste dans ces villes). */
+bool aide_done_here(GBContext* ctx, const Symbols& s) {
+    for (int stage = 2; stage <= 3; stage++)
+        if (gb_read8(ctx, s.wCurMap) == stage_map(stage) && event_set(ctx, s, given_event(stage))) return true;
+    return false;
 }
 
 int aide_stage_here(GBContext* ctx, const Symbols& s) {
@@ -1255,6 +1533,20 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
         gb_tick(ctx, 24);
         return GB_NATIVE_REPLACE_HANDLED;
     }
+    if (game_gen(game) == 1 && gym1_here(ctx, game) >= 0) {
+        /* revanche des arènes : la journaliste ou le champion */
+        if (caller_ret == ses.ram().loop_ret) {
+            gym_resume(ses, ctx, game, symbols(game));
+            gb_ret(ctx);
+        } else {
+            ses.install_loop();
+            gym_begin(ses, ctx, game, symbols(game));
+            gb_ret(ctx);
+            gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
+        }
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
     if (game_gen(game) == 1 && (aide_stage_here(ctx, symbols(game)) || g_aide.phase != AI_IDLE) &&
         !in_reds_house(ctx, symbols(game))) {
         /* assistant du Prof. Chen : même mécanique, autre dialogue */
@@ -1267,6 +1559,21 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
             gb_ret(ctx);
             gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
         }
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
+    if (game_gen(game) == 1 && caller_ret != ses.ram().loop_ret && aide_done_here(ctx, symbols(game))) {
+        /* assistant après le don : il dit au revoir (il part quand on quitte la ville) */
+        ses.install_loop();
+        g_npc.first_step = true;
+        ses.step_end(TextBuilder()
+                         .text("Take good care of")
+                         .line("your new #MON!")
+                         .para("PROF.OAK will be")
+                         .line("happy to hear it!")
+                         .done());
+        gb_ret(ctx);
+        gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
         gb_tick(ctx, 24);
         return GB_NATIVE_REPLACE_HANDLED;
     }
@@ -1353,6 +1660,7 @@ extern "C" GBNativeStatus solo_map_loaded(GBNativeCall* call, int game) {
     g_hm.phase = HM_IDLE;
     marina_inject(ctx, s, layout(s));
     aide_inject(ctx, s, layout(s));
+    gym_inject(ctx, game, s, layout(s));
     return GB_NATIVE_STATUS_OK;
 }
 
@@ -1360,6 +1668,12 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
     if (game_gen(game) == 1) {
         GBContext* ctx = gb_native_context(call);
         const Symbols& s = symbols(game);
+        if (g_phone.pending && g_phone.kind == CALL_HM) {
+            /* question de CS préparée au tour précédent mais pas affichée :
+             * table de textes d'origine, la prochaine pression de A recommence */
+            gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
+            g_phone.pending = false;
+        }
         phone_check(ctx, s, layout(s));
     }
     return gb_native_call_original(call);
@@ -1372,6 +1686,9 @@ extern "C" GBNativeStatus solo_front_checked(GBNativeCall* call, int game) {
     if (g_phone.pending || g_hm.phase != HM_IDLE) return GB_NATIVE_STATUS_OK;
     GBContext* ctx = gb_native_context(call);
     const Symbols& s = symbols(game);
+    /* le joueur vient de se tourner ou un dresseur l'a vu : DisplayTextID ne
+     * sera pas appelé (le jeu ignore cet appui sur A), on ne propose rien */
+    if (gb_read8(ctx, s.wMiscFlags) & ((1u << BIT_TURNING) | (1u << BIT_SEEN_BY_TRAINER))) return GB_NATIVE_STATUS_OK;
     HmKind kind;
     int mon;
     if (!hm_detect(ctx, game, s, &kind, &mon)) return GB_NATIVE_STATUS_OK;
@@ -1385,3 +1702,17 @@ extern "C" GBNativeStatus solo_front_checked(GBNativeCall* call, int game) {
     fprintf(stderr, "[SOLO] CS : %s proposée\n", kind == HM_CUT ? "COUPE" : kind == HM_SURF ? "SURF" : "FORCE");
     return GB_NATIVE_STATUS_OK;
 }
+
+namespace solo {
+
+/* Revanche gagnée (solo_gym1.cpp) : la table redonne son texte au champion
+ * (elle est aussi reconstruite au retour sur la carte) ; la journaliste
+ * félicitera le joueur. */
+void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g) {
+    const Symbols& s = symbols(game);
+    gym_route_leader(ctx, s, layout(s), g, false);
+    g_gym.won_gym = g;
+    g_gym.won_tier = gym1_best(ctx, game, g);
+}
+
+}  // namespace solo

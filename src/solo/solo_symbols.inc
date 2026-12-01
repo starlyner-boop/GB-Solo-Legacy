@@ -11,6 +11,9 @@ SoloFar ItemUseBall;
 SoloFar UsedCut;
 SoloFar PrintStrengthText;
 SoloFar IsSurfingAllowed;
+SoloFar EvosMovesPointerTable;
+SoloFar Moves;
+SoloFar ShowObject;
 uint16_t Bankswitch;
 uint16_t PrintText;
 uint16_t DisplayPartyMenu;
@@ -115,6 +118,17 @@ uint16_t wActionResultOrTookBattleTurn;
 uint16_t wCurPartySpecies;
 uint16_t wNameBuffer;
 uint16_t hTextID;
+uint16_t wMiscFlags;
+uint16_t LoadScreenTilesFromBuffer2;
+uint16_t wEnemyPartyCount;
+uint16_t wTrainerBaseMoney;
+uint16_t wAmountMoneyWon;
+uint16_t wCurEnemyLevel;
+uint16_t wTrainerNo;
+uint16_t wEnemyMonOrTrainerClass;
+uint16_t wGymLeaderNo;
+uint16_t wToggleableObjectIndex;
+uint16_t wSpriteIndex;
 #else
     /* red (pokered.sym) */
     {
@@ -129,6 +143,9 @@ uint16_t hTextID;
         .UsedCut = {0x03, 0x6f54},
         .PrintStrengthText = {0x03, 0x4d99},
         .IsSurfingAllowed = {0x03, 0x4dc0},
+        .EvosMovesPointerTable = {0x0e, 0x705c},
+        .Moves = {0x0e, 0x4000},
+        .ShowObject = {0x03, 0x71c8},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -233,6 +250,17 @@ uint16_t hTextID;
         .wCurPartySpecies = 0xcf91,
         .wNameBuffer = 0xcd6d,
         .hTextID = 0xff8c,
+        .wMiscFlags = 0xcd60,
+        .LoadScreenTilesFromBuffer2 = 0x3701,
+        .wEnemyPartyCount = 0xd89c,
+        .wTrainerBaseMoney = 0xd046,
+        .wAmountMoneyWon = 0xd079,
+        .wCurEnemyLevel = 0xd127,
+        .wTrainerNo = 0xd05d,
+        .wEnemyMonOrTrainerClass = 0xd713,
+        .wGymLeaderNo = 0xd05c,
+        .wToggleableObjectIndex = 0xcc4d,
+        .wSpriteIndex = 0xcf13,
     },
     /* blue (pokeblue.sym) */
     {
@@ -247,6 +275,9 @@ uint16_t hTextID;
         .UsedCut = {0x03, 0x6f54},
         .PrintStrengthText = {0x03, 0x4d99},
         .IsSurfingAllowed = {0x03, 0x4dc0},
+        .EvosMovesPointerTable = {0x0e, 0x705c},
+        .Moves = {0x0e, 0x4000},
+        .ShowObject = {0x03, 0x71c8},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -351,6 +382,17 @@ uint16_t hTextID;
         .wCurPartySpecies = 0xcf91,
         .wNameBuffer = 0xcd6d,
         .hTextID = 0xff8c,
+        .wMiscFlags = 0xcd60,
+        .LoadScreenTilesFromBuffer2 = 0x3701,
+        .wEnemyPartyCount = 0xd89c,
+        .wTrainerBaseMoney = 0xd046,
+        .wAmountMoneyWon = 0xd079,
+        .wCurEnemyLevel = 0xd127,
+        .wTrainerNo = 0xd05d,
+        .wEnemyMonOrTrainerClass = 0xd713,
+        .wGymLeaderNo = 0xd05c,
+        .wToggleableObjectIndex = 0xcc4d,
+        .wSpriteIndex = 0xcf13,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -365,6 +407,9 @@ uint16_t hTextID;
         .UsedCut = {0x03, 0x6dd1},
         .PrintStrengthText = {0x3d, 0x5b06},
         .IsSurfingAllowed = {0x3d, 0x5b2d},
+        .EvosMovesPointerTable = {0x0e, 0x71e5},
+        .Moves = {0x0e, 0x4000},
+        .ShowObject = {0x03, 0x7044},
         .Bankswitch = 0x3e84,
         .PrintText = 0x3c36,
         .DisplayPartyMenu = 0x11c8,
@@ -469,5 +514,16 @@ uint16_t hTextID;
         .wCurPartySpecies = 0xcf90,
         .wNameBuffer = 0xcd6d,
         .hTextID = 0xff8c,
+        .wMiscFlags = 0xcd60,
+        .LoadScreenTilesFromBuffer2 = 0x36f8,
+        .wEnemyPartyCount = 0xd89b,
+        .wTrainerBaseMoney = 0xd045,
+        .wAmountMoneyWon = 0xd078,
+        .wCurEnemyLevel = 0xd126,
+        .wTrainerNo = 0xd05c,
+        .wEnemyMonOrTrainerClass = 0xd712,
+        .wGymLeaderNo = 0xd05b,
+        .wToggleableObjectIndex = 0xcc4d,
+        .wSpriteIndex = 0xcf13,
     },
 #endif

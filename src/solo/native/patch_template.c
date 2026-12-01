@@ -56,6 +56,8 @@ GBNativeStatus solo_enemy_hud(GBNativeCall* call, int game);
 GBNativeStatus solo_frame(GBNativeCall* call, int game);
 GBNativeReplaceResult solo_ball(GBNativeCall* call, int game);
 GBNativeStatus solo_front_checked(GBNativeCall* call, int game);
+GBNativeStatus solo_trainer_read(GBNativeCall* call, int game);
+GBNativeStatus solo_trainer_won(GBNativeCall* call, int game);
 GBNativeStatus solo_box_saved(GBNativeCall* call, int game);
 GBNativeStatus solo_box_loaded(GBNativeCall* call, int game);
 
@@ -73,6 +75,14 @@ GB_NATIVE_REPLACEMENT(solo_@ID@_ball) {
 
 GB_NATIVE_HOOK(solo_@ID@_front) {
     return solo_front_checked(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_trainer_read) {
+    return solo_trainer_read(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_trainer_won) {
+    return solo_trainer_won(call, @GAME@);
 }
 
 GB_NATIVE_HOOK(solo_@ID@_box_saved) {

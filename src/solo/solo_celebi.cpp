@@ -35,6 +35,11 @@ extern "C" {
 
 using namespace solo;
 
+namespace solo {
+void gym2_objects_loaded(GBContext* ctx, int game); /* solo_gym2.cpp */
+void gym2_objects_kept(GBContext* ctx, int game);
+}
+
 namespace {
 
 constexpr int EVENT_BEAT_ELITE_FOUR = 68; /* identique dans Or, Argent et Cristal */
@@ -483,6 +488,7 @@ extern "C" GBNativeStatus solo_objects_loaded(GBNativeCall* call, int game) {
     if (game_gen(game) != 2) return GB_NATIVE_STATUS_OK;
     GBContext* ctx = gb_native_context(call);
     const Symbols2& s = symbols2(game);
+    gym2_objects_loaded(ctx, game); /* revanche des arènes : solo_gym2.cpp */
     /* assistant du Prof. Orme */
     if (const int stage = aide_stage_here(ctx, s)) {
         set_event(ctx, s, aide_call_event(stage)); /* déjà sur place : plus d'appel */
@@ -515,6 +521,7 @@ extern "C" GBNativeStatus solo_objects_kept(GBNativeCall* call, int game) {
     if (game_gen(game) != 2) return GB_NATIVE_STATUS_OK;
     GBContext* ctx = gb_native_context(call);
     const Symbols2& s = symbols2(game);
+    gym2_objects_kept(ctx, game);
     if (celebi_ready(ctx, s) && in_house(ctx, s)) restore_sage(ctx, game, s);
     if (const int stage = aide_stage_here(ctx, s)) restore_aide(ctx, game, s, stage);
     return GB_NATIVE_STATUS_OK;

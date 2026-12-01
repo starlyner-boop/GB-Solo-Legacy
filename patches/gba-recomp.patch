@@ -351,10 +351,10 @@ index 32db16d..768be7a 100644
          suppress: 0,
 diff --git a/crates/recomp/src/solo_trade.rs b/crates/recomp/src/solo_trade.rs
 new file mode 100644
-index 0000000..642224c
+index 0000000..3ae030a
 --- /dev/null
 +++ b/crates/recomp/src/solo_trade.rs
-@@ -0,0 +1,1138 @@
+@@ -0,0 +1,1793 @@
 +//! GB Solo Legacy — Exchange Room receptionist for the Gen 3 games.
 +//!
 +//! At boot the cable-club attendant's script is redirected (in memory only,
@@ -510,7 +510,13 @@ index 0000000..642224c
 +const H_NATDEX_RET: u32 = 6;
 +const H_DEX_SEEN: u32 = 7;
 +const H_DEX_CAUGHT: u32 = 8;
-+const HOOK_COUNT: u32 = 9;
++const H_GYM_STATUS: u32 = 9;
++const H_GYM_MENU_ON: u32 = 10;
++const H_GYM_MENU_OFF: u32 = 11;
++const H_GYM_START: u32 = 12;
++const H_GYM_STOP: u32 = 13;
++const H_GYM_WON: u32 = 14;
++const HOOK_COUNT: u32 = 15;
 +
 +static ACTIVE_BASE: AtomicU32 = AtomicU32::new(0);
 +
@@ -526,6 +532,14 @@ index 0000000..642224c
 +    shiny_rate: u32,
 +    in_battle: bool,
 +    rng: u32,
++    /// Gym rematches (None: unsupported ROM or ROM area in use).
++    gym: Option<&'static Gym3Addrs>,
++    gym_in_battle: bool,
++    gym_battle_step: u16,
++    gym_money_before: u32,
++    gym_orig_objects: u32,
++    gym_orig_count: u32,
++    gym_multi_saved: Option<Vec<u8>>,
 +}
 +
 +static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -559,6 +573,14 @@ index 0000000..642224c
 +        rom[o] = 0x70;
 +        rom[o + 1] = 0x47;
 +    }
++    let gym_off = (GY_BASE - 0x0800_0000) as usize;
++    let gym = GYM3_ADDRS
++        .iter()
++        .find(|a| &rom[0xAC..0xB0] == a.code && rom[0xBC] == a.version)
++        .filter(|_| rom[gym_off..gym_off + GY_AREA].iter().all(|&b| b == 0xFF));
++    if gym.is_none() {
++        eprintln!("[SOLO] Gym rematches disabled (ROM revision or area)");
++    }
 +    let script = build_script(game);
 +    rom[off + 0x40..off + 0x40 + script.len()].copy_from_slice(&script);
 +    // attendant -> goto our script
@@ -579,6 +601,13 @@ index 0000000..642224c
 +            .map(|d| d.subsec_nanos() ^ d.as_secs() as u32)
 +            .unwrap_or(1)
 +            | 1,
++        gym,
++        gym_in_battle: false,
++        gym_battle_step: 0,
++        gym_money_before: 0,
++        gym_orig_objects: 0,
++        gym_orig_count: 0,
++        gym_multi_saved: None,
 +    });
 +    ACTIVE_BASE.store(BASE, Ordering::Relaxed);
 +    eprintln!("[SOLO] Exchange desk installed");
@@ -614,6 +643,7 @@ index 0000000..642224c
 +            write16(m, st.game.var_8004 + 2, v); // VAR_0x8005
 +            target = st.natdex_lr;
 +        }
++        n if (H_GYM_STATUS..=H_GYM_WON).contains(&n) => gym_hook(m, st, n),
 +        H_DEX_SEEN | H_DEX_CAUGHT => {
 +            // tail call GetSetPokedexFlag(national, FLAG_SET_SEEN / FLAG_SET_CAUGHT)
 +            m.cpu.regs[0] = read16(m, st.game.var_8004) as u32;
@@ -918,6 +948,7 @@ index 0000000..642224c
 +    if !in_battle {
 +        starters(m, st);
 +    }
++    gyms(m, st, in_battle);
 +    if st.shiny_rate == 0 {
 +        return;
 +    }
@@ -1492,4 +1523,628 @@ index 0000000..642224c
 +    }
 +    assert!(a.code.len() + 0x40 <= AREA);
 +    a.code
++}
++
++// ---------------------------------------------------------------- gym rematches
++//
++// Same rules as the Game Boy games (GB Solo Legacy, solo_gym1.cpp): once a
++// Gym Leader is beaten, a reporter waits near the gym entrance. She offers to
++// battle the gym again, at the original levels or 5 ... 25 levels higher (one
++// more step unlocked by each win). During the rematch the gym trainers can be
++// battled again (their trainer flags are cleared), every gym team gets +5
++// levels per step (level and stone / trade evolutions, newly learned moves,
++// stats recomputed), and prize money gets +20 % per step.
++//
++// The reporter is added like the starter aide (map events copy + template in
++// SaveBlock1, ROM script). Her level menu is a `multichoice` list: the last
++// entry of the game's list table points at our list while the menu is open.
++// During a rematch the Leader's template script points at our
++// `trainerbattle ... CONTINUE_SCRIPT` script (the Leader's trainer flag is
++// cleared), so the battle runs without the original badge / TM script.
++//
++// State in three vars unused in all five games: 0x4091 (best step beaten,
++// gyms 0-4, 3 bits each), 0x40DB (gyms 5-7), 0x40DC (gym in rematch + 1,
++// bits 0-3, and its step, bits 4-6).
++
++struct Gym3 {
++    group: u8,
++    num: u8,
++    leader: u16,
++    locals: [u8; 2],
++    double: bool,
++    trainers: &'static [u16],
++    jx: i16,
++    jy: i16,
++    extra: &'static [(u8, u8)],
++    name: &'static str,
++}
++
++struct Gym3Addrs {
++    code: &'static [u8; 4],
++    version: u8,
++    evo: u32,
++    learnsets: u32,
++    base_stats: u32,
++    moves: u32,
++    exp: u32,
++    names: u32,
++    multi: u32,
++    multi_count: u32,
++    outcome: u32,
++    money_off: u32,
++    key_off: u32, // SaveBlock2 encryption key (0: money not encrypted)
++    gfx: u8,
++    gyms: &'static [Gym3],
++}
++
++const GYM3_ADDRS: &[Gym3Addrs] = &[
++    Gym3Addrs { code: b"BPEE", version: 0, evo: 0x0832_531c, learnsets: 0x0832_937c, base_stats: 0x0832_03cc,
++        moves: 0x0831_c898, exp: 0x0831_f72c, names: 0x0831_85c8, multi: 0x0858_b760, multi_count: 114,
++        outcome: 0x0202_433a, money_off: 0x490, key_off: 0xAC, gfx: 68, gyms: GYMS_E },
++    Gym3Addrs { code: b"AXVE", version: 2, evo: 0x0820_3b80, learnsets: 0x0820_7be0, base_stats: 0x081f_ec30,
++        moves: 0x081f_b144, exp: 0x081f_df90, names: 0x081f_7184, multi: 0x083c_de1c, multi_count: 73,
++        outcome: 0x0202_4d26, money_off: 0x490, key_off: 0, gfx: 68, gyms: GYMS_RS },
++    Gym3Addrs { code: b"AXPE", version: 0, evo: 0x0820_3af8, learnsets: 0x0820_7b58, base_stats: 0x081f_eba8,
++        moves: 0x081f_b0bc, exp: 0x081f_df08, names: 0x081f_70fc, multi: 0x083c_de58, multi_count: 73,
++        outcome: 0x0202_4d26, money_off: 0x490, key_off: 0, gfx: 68, gyms: GYMS_RS },
++    Gym3Addrs { code: b"BPRE", version: 0, evo: 0x0825_9754, learnsets: 0x0825_d7b4, base_stats: 0x0825_4784,
++        moves: 0x0825_0c04, exp: 0x0825_3ae4, names: 0x0824_5ee0, multi: 0x083e_04b0, multi_count: 65,
++        outcome: 0x0202_3e8a, money_off: 0x290, key_off: 0xF20, gfx: 29, gyms: GYMS_FRLG },
++    Gym3Addrs { code: b"BPGE", version: 0, evo: 0x0825_9734, learnsets: 0x0825_d794, base_stats: 0x0825_4760,
++        moves: 0x0825_0be0, exp: 0x0825_3ac0, names: 0x0824_5ebc, multi: 0x083e_02ec, multi_count: 65,
++        outcome: 0x0202_3e8a, money_off: 0x290, key_off: 0xF20, gfx: 29, gyms: GYMS_FRLG },
++];
++
++const GYMS_E: &[Gym3] = &[
++    Gym3 { group: 11, num: 3, leader: 265, locals: [1, 0], double: false, trainers: &[320, 321, 571], jx: 7, jy: 19, extra: &[], name: "ROXANNE" },
++    Gym3 { group: 3, num: 3, leader: 266, locals: [1, 0], double: false, trainers: &[179, 425, 426, 572, 573, 574], jx: 7, jy: 25, extra: &[], name: "BRAWLY" },
++    Gym3 { group: 10, num: 0, leader: 267, locals: [1, 0], double: false, trainers: &[191, 194, 323, 649, 802], jx: 2, jy: 20, extra: &[], name: "WATTSON" },
++    Gym3 { group: 4, num: 1, leader: 268, locals: [1, 0], double: false, trainers: &[201, 202, 203, 204, 205, 501, 648, 650], jx: 11, jy: 18, extra: &[(4, 2)], name: "FLANNERY" },
++    Gym3 { group: 8, num: 1, leader: 269, locals: [1, 0], double: false, trainers: &[71, 72, 73, 74, 89, 90, 91], jx: 7, jy: 111, extra: &[], name: "NORMAN" },
++    Gym3 { group: 12, num: 1, leader: 270, locals: [1, 0], double: false, trainers: &[401, 402, 404, 654, 655, 803], jx: 13, jy: 23, extra: &[], name: "WINONA" },
++    Gym3 { group: 14, num: 0, leader: 271, locals: [1, 9], double: true, trainers: &[233, 234, 235, 244, 245, 246, 575, 582, 583, 584, 585, 591], jx: 4, jy: 35, extra: &[], name: "TATE&LIZA" },
++    Gym3 { group: 15, num: 0, leader: 272, locals: [1, 0], double: false, trainers: &[115, 118, 128, 129, 130, 131, 301, 502, 613, 614], jx: 6, jy: 25, extra: &[(15, 1)], name: "JUAN" },
++];
++const GYMS_RS: &[Gym3] = &[
++    Gym3 { group: 11, num: 3, leader: 265, locals: [1, 0], double: false, trainers: &[320, 321], jx: 7, jy: 18, extra: &[], name: "ROXANNE" },
++    Gym3 { group: 3, num: 3, leader: 266, locals: [1, 0], double: false, trainers: &[179, 425, 426], jx: 7, jy: 25, extra: &[], name: "BRAWLY" },
++    Gym3 { group: 10, num: 0, leader: 267, locals: [1, 0], double: false, trainers: &[191, 194, 323, 649], jx: 2, jy: 20, extra: &[], name: "WATTSON" },
++    Gym3 { group: 4, num: 1, leader: 268, locals: [1, 0], double: false, trainers: &[201, 203, 205, 648, 650], jx: 10, jy: 23, extra: &[(4, 2)], name: "FLANNERY" },
++    Gym3 { group: 8, num: 1, leader: 269, locals: [1, 0], double: false, trainers: &[71, 72, 73, 74, 89, 90, 91], jx: 7, jy: 111, extra: &[], name: "NORMAN" },
++    Gym3 { group: 12, num: 1, leader: 270, locals: [1, 0], double: false, trainers: &[401, 404, 654, 655], jx: 4, jy: 23, extra: &[], name: "WINONA" },
++    Gym3 { group: 14, num: 0, leader: 271, locals: [1, 9], double: true, trainers: &[233, 234, 235, 244, 245, 246], jx: 11, jy: 29, extra: &[], name: "TATE&LIZA" },
++    Gym3 { group: 15, num: 0, leader: 272, locals: [1, 0], double: false, trainers: &[118, 128, 129, 130, 131, 301, 613, 614], jx: 6, jy: 25, extra: &[(15, 1)], name: "WALLACE" },
++];
++const GYMS_FRLG: &[Gym3] = &[
++    Gym3 { group: 6, num: 2, leader: 414, locals: [1, 0], double: false, trainers: &[142], jx: 3, jy: 14, extra: &[], name: "BROCK" },
++    Gym3 { group: 7, num: 5, leader: 415, locals: [3, 0], double: false, trainers: &[150, 234], jx: 5, jy: 18, extra: &[], name: "MISTY" },
++    Gym3 { group: 9, num: 6, leader: 416, locals: [1, 0], double: false, trainers: &[141, 220, 423], jx: 2, jy: 19, extra: &[], name: "LT. SURGE" },
++    Gym3 { group: 10, num: 16, leader: 417, locals: [7, 0], double: false, trainers: &[132, 133, 160, 265, 266, 267, 402], jx: 3, jy: 18, extra: &[], name: "ERIKA" },
++    Gym3 { group: 11, num: 3, leader: 418, locals: [7, 0], double: false, trainers: &[288, 289, 292, 293, 294, 295], jx: 4, jy: 21, extra: &[], name: "KOGA" },
++    Gym3 { group: 14, num: 3, leader: 420, locals: [7, 0], double: false, trainers: &[280, 281, 282, 283, 462, 463, 464], jx: 11, jy: 23, extra: &[], name: "SABRINA" },
++    Gym3 { group: 12, num: 0, leader: 419, locals: [8, 0], double: false, trainers: &[177, 178, 179, 180, 213, 214, 215], jx: 22, jy: 23, extra: &[], name: "BLAINE" },
++    Gym3 { group: 5, num: 1, leader: 350, locals: [8, 0], double: false, trainers: &[296, 297, 322, 323, 324, 392, 400, 401], jx: 14, jy: 22, extra: &[], name: "GIOVANNI" },
++];
++
++const GY_BASE: u32 = BASE + 0x2000;
++const GY_AREA: usize = 0x1000;
++const GY_EVENTS: u32 = GY_BASE; // MapEvents copy (20 bytes)
++const GY_TEMPLATES: u32 = GY_BASE + 0x20; // up to 64 templates
++const GY_SCRIPT: u32 = GY_BASE + 0x640; // reporter script and texts
++const GY_LEADER: u32 = GY_BASE + 0xA00; // Leader script and texts
++const GY_MENU: u32 = GY_BASE + 0xD00; // MenuAction list + strings
++const V_BEST_A: u16 = 0x4091;
++const V_BEST_B: u16 = 0x40DB;
++const V_ACTIVE: u16 = 0x40DC;
++const MAX_STEP: u16 = 5;
++const TRAINER_FLAGS_START: u16 = 0x500;
++const MULTI_B_PRESSED: u16 = 127;
++
++fn set_flag(m: &mut Machine, g: &GameAddrs, f: u16, v: bool) {
++    let a = sb1(m, g) + g.flags_off + (f as u32 >> 3);
++    let b = read8(m, a);
++    write8(m, a, if v { b | (1 << (f & 7)) } else { b & !(1 << (f & 7)) });
++}
++fn write32(m: &mut Machine, a: u32, v: u32) {
++    write_bytes(m, a, &v.to_le_bytes());
++}
++fn sb2(m: &mut Machine, g: &GameAddrs) -> u32 {
++    if g.save_block2_is_ptr { read32(m, g.save_block2) } else { g.save_block2 }
++}
++
++fn gym_best(m: &mut Machine, g: &GameAddrs, k: usize) -> u16 {
++    let (v, shift) = if k < 5 { (var(m, g, V_BEST_A), 3 * k) } else { (var(m, g, V_BEST_B), 3 * (k - 5)) };
++    ((v >> shift) & 7).min(MAX_STEP)
++}
++fn set_gym_best(m: &mut Machine, g: &GameAddrs, k: usize, step: u16) {
++    let (vid, shift) = if k < 5 { (V_BEST_A, 3 * k) } else { (V_BEST_B, 3 * (k - 5)) };
++    let v = var(m, g, vid);
++    set_var(m, g, vid, (v & !(7 << shift)) | ((step & 7) << shift));
++}
++fn gym_max_step(m: &mut Machine, g: &GameAddrs, k: usize) -> u16 {
++    (gym_best(m, g, k) + 1).min(MAX_STEP)
++}
++/// Gym in rematch and its step, if any.
++fn gym_active(m: &mut Machine, g: &GameAddrs) -> Option<(usize, u16)> {
++    let v = var(m, g, V_ACTIVE);
++    let k = (v & 0xF) as usize;
++    if k == 0 || k > 8 {
++        return None;
++    }
++    Some((k - 1, ((v >> 4) & 7).min(MAX_STEP)))
++}
++
++fn money_addr(m: &mut Machine, st: &State, ga: &Gym3Addrs) -> u32 {
++    sb1(m, st.game) + ga.money_off
++}
++fn money_key(m: &mut Machine, st: &State, ga: &Gym3Addrs) -> u32 {
++    if ga.key_off == 0 {
++        return 0;
++    }
++    let a = sb2(m, st.game) + ga.key_off;
++    read32(m, a)
++}
++fn get_money(m: &mut Machine, st: &State, ga: &Gym3Addrs) -> u32 {
++    let a = money_addr(m, st, ga);
++    read32(m, a) ^ money_key(m, st, ga)
++}
++fn set_money(m: &mut Machine, st: &State, ga: &Gym3Addrs, v: u32) {
++    let a = money_addr(m, st, ga);
++    let key = money_key(m, st, ga);
++    write32(m, a, v.min(999_999) ^ key);
++}
++
++/// Gym of the current map (main map, or another floor of it if `floors`).
++fn gym_here(m: &mut Machine, st: &State, ga: &Gym3Addrs, floors: bool) -> Option<usize> {
++    let b = sb1(m, st.game);
++    let (grp, num) = (read8(m, b + 4), read8(m, b + 5));
++    ga.gyms.iter().position(|y| {
++        (y.group == grp && y.num == num) || (floors && y.extra.iter().any(|&(eg, en)| eg == grp && en == num))
++    })
++}
++
++/// Every frame (frame()): reporter and Leader on gym maps, battle start / end.
++fn gyms(m: &mut Machine, st: &mut State, in_battle: bool) {
++    let Some(ga) = st.gym else { return };
++    let g = st.game;
++    if sb1(m, g) < 0x0200_0000 {
++        return;
++    }
++    if in_battle != st.gym_in_battle {
++        st.gym_in_battle = in_battle;
++        if in_battle {
++            gym_battle_start(m, st, ga);
++        } else {
++            gym_battle_end(m, st, ga);
++        }
++    }
++    if in_battle {
++        return;
++    }
++    let Some(k) = gym_here(m, st, ga, false) else { return };
++    if !flag(m, g, g.badge0 + k as u16) {
++        return;
++    }
++    let events = read32(m, g.map_header + 4);
++    if events != GY_EVENTS && events >= 0x0800_0000 {
++        place_reporter(m, st, ga, k, events);
++    }
++    if read32(m, g.map_header + 4) == GY_EVENTS {
++        route_leaders(m, st, ga, k);
++    }
++}
++
++fn place_reporter(m: &mut Machine, st: &mut State, ga: &Gym3Addrs, k: usize, events: u32) {
++    let g = st.game;
++    let gy = &ga.gyms[k];
++    let ev = read_bytes(m, events, 20);
++    let count = ev[0] as u32;
++    if count >= 60 {
++        return;
++    }
++    let objs = u32::from_le_bytes([ev[4], ev[5], ev[6], ev[7]]);
++    let mut table = if count > 0 { read_bytes(m, objs, (count * TEMPLATE) as usize) } else { Vec::new() };
++    let local_id = (0..count).map(|i| table[(i * TEMPLATE) as usize]).max().unwrap_or(0) + 1;
++    let mut t = vec![0u8; TEMPLATE as usize];
++    t[0] = local_id;
++    t[1] = ga.gfx;
++    t[4..6].copy_from_slice(&gy.jx.to_le_bytes());
++    t[6..8].copy_from_slice(&gy.jy.to_le_bytes());
++    t[8] = 3; // elevation
++    t[9] = MOVEMENT_FACE_DOWN;
++    t[16..20].copy_from_slice(&GY_SCRIPT.to_le_bytes());
++    let reporter = reporter_script(ga);
++    let leader = leader_script(gy);
++    if reporter.len() > (GY_LEADER - GY_SCRIPT) as usize || leader.len() > (GY_MENU - GY_LEADER) as usize {
++        return;
++    }
++    rom_write(m, GY_SCRIPT, &reporter);
++    rom_write(m, GY_LEADER, &leader);
++    table.extend_from_slice(&t);
++    rom_write(m, GY_TEMPLATES, &table);
++    let mut new_ev = ev[..20].to_vec();
++    new_ev[0] = (count + 1) as u8;
++    new_ev[4..8].copy_from_slice(&GY_TEMPLATES.to_le_bytes());
++    rom_write(m, GY_EVENTS, &new_ev);
++    let b = sb1(m, g);
++    write_bytes(m, b + g.templates_off + count * TEMPLATE, &t);
++    write_bytes(m, g.map_header + 4, &GY_EVENTS.to_le_bytes());
++    st.gym_orig_objects = objs;
++    st.gym_orig_count = count;
++    eprintln!("[SOLO] Gym: the reporter waits in {}'s gym", gy.name);
++}
++
++/// Leader templates (SaveBlock1): our script during a rematch, else the original.
++fn route_leaders(m: &mut Machine, st: &mut State, ga: &Gym3Addrs, k: usize) {
++    let g = st.game;
++    let gy = &ga.gyms[k];
++    let active = matches!(gym_active(m, g), Some((a, _)) if a == k);
++    let count = read8(m, GY_EVENTS) as u32;
++    let b = sb1(m, g) + g.templates_off;
++    for i in 0..count.min(64) {
++        let t = b + i * TEMPLATE;
++        let lid = read8(m, t);
++        if lid == 0 || !gy.locals.contains(&lid) {
++            continue;
++        }
++        let want = if active {
++            GY_LEADER
++        } else {
++            // original template (ROM) with the same local id
++            let mut orig = 0;
++            for j in 0..st.gym_orig_count.min(64) {
++                let o = st.gym_orig_objects + j * TEMPLATE;
++                if read8(m, o) == lid {
++                    orig = read32(m, o + 16);
++                }
++            }
++            orig
++        };
++        if want != 0 && read32(m, t + 16) != want {
++            write32(m, t + 16, want);
++        }
++    }
++}
++
++fn reporter_script(ga: &Gym3Addrs) -> Vec<u8> {
++    let mut a = Asm { code: Vec::new(), labels: Default::default(), fixups: Vec::new(), base: GY_SCRIPT };
++    let list = (ga.multi_count - 1) as u8;
++    a.b(&[0x6A, 0x5A]); // lock, faceplayer
++    a.hookcall(H_GYM_STATUS);
++    a.compare(VAR_RESULT, 1).goto_if(EQ, "cancel");
++    a.message("t_intro").b(&[0x6E, 20, 8]); // yesnobox
++    a.compare(VAR_RESULT, 0).goto_if(EQ, "bye");
++    a.message("t_which");
++    a.hookcall(H_GYM_MENU_ON);
++    a.b(&[0x6F, 19, 0, list, 0]); // multichoice
++    a.hookcall(H_GYM_MENU_OFF);
++    a.compare(VAR_RESULT, MULTI_B_PRESSED).goto_if(EQ, "bye");
++    a.hookcall(H_GYM_START);
++    a.message("t_ready").goto("end");
++    a.label("bye").message("t_bye").goto("end");
++    a.label("cancel").message("t_cancelq").b(&[0x6E, 20, 8]);
++    a.compare(VAR_RESULT, 0).goto_if(EQ, "luck");
++    a.hookcall(H_GYM_STOP);
++    a.message("t_cancelled").goto("end");
++    a.label("luck").message("t_luck");
++    a.label("end").b(&[0x6D, 0x68, 0x6C, 0x02]); // waitbuttonpress, closemessage, release, end
++    let texts: [(&'static str, &str); 7] = [
++        ("t_intro", "Hi! I'm a reporter for\nPOKéMON WEEKLY!\x0cWill you battle this GYM again\nfor my story?"),
++        ("t_which", "Which level do you want?"),
++        ("t_ready", "The GYM is ready for you!\nGood luck!"),
++        ("t_bye", "Come back anytime!"),
++        ("t_cancelq", "A GYM challenge is on.\nDo you want to call it off?"),
++        ("t_cancelled", "OK! Maybe next time!"),
++        ("t_luck", "Good luck!"),
++    ];
++    for (l, t) in texts {
++        a.label(l);
++        let bytes = enc(t);
++        a.b(&bytes);
++    }
++    finish(a)
++}
++
++fn leader_script(gy: &Gym3) -> Vec<u8> {
++    let mut a = Asm { code: Vec::new(), labels: Default::default(), fixups: Vec::new(), base: GY_LEADER };
++    if gy.double {
++        // trainerbattle CONTINUE_SCRIPT_DOUBLE: intro, defeat, not enough mons, script
++        a.b(&[0x5C, 6]).h(gy.leader).h(0).r("t_intro").r("t_defeat").r("t_two").r("after");
++    } else {
++        // trainerbattle CONTINUE_SCRIPT: intro, defeat, script
++        a.b(&[0x5C, 2]).h(gy.leader).h(0).r("t_intro").r("t_defeat").r("after");
++    }
++    // trainer flag set (no rematch): a few words
++    a.b(&[0x6A, 0x5A]).message("t_idle").goto("end");
++    a.label("after").hookcall(H_GYM_WON).message("t_post");
++    a.label("end").b(&[0x6D, 0x68, 0x6C, 0x02]);
++    let texts: [(&'static str, &str); 5] = [
++        ("t_intro", "Back for more, {PLAYER}?\nShow me how strong you've become!"),
++        ("t_defeat", "Amazing! You're even stronger now!"),
++        ("t_two", "You need two POKéMON\nfor a double battle!"),
++        ("t_post", "What a battle! Come back anytime\nfor another challenge!"),
++        ("t_idle", "Good to see you again!"),
++    ];
++    for (l, t) in texts {
++        a.label(l);
++        let bytes = enc(t);
++        a.b(&bytes);
++    }
++    finish(a)
++}
++
++fn finish(mut a: Asm) -> Vec<u8> {
++    for (pos, l) in std::mem::take(&mut a.fixups) {
++        let addr = a.labels[l];
++        a.code[pos..pos + 4].copy_from_slice(&addr.to_le_bytes());
++    }
++    a.code
++}
++
++fn level_label(step: u16) -> String {
++    if step == 0 { "NORMAL".to_string() } else { format!("{} LV UP", 5 * step) }
++}
++
++/// Script hooks of the reporter and the Leader.
++fn gym_hook(m: &mut Machine, st: &mut State, n: u32) {
++    let Some(ga) = st.gym else { return };
++    let g = st.game;
++    match n {
++        H_GYM_STATUS => {
++            let v = gym_active(m, g).is_some() as u16;
++            set_result(m, st, v);
++        }
++        H_GYM_MENU_ON => {
++            let Some(k) = gym_here(m, st, ga, false) else { return };
++            let n_items = gym_max_step(m, g, k) + 1;
++            let mut strings = Vec::new();
++            let mut ptrs = Vec::new();
++            let str_base = GY_MENU + 8 * 8;
++            for s in 0..n_items {
++                ptrs.push(str_base + strings.len() as u32);
++                strings.extend_from_slice(&enc(&level_label(s)));
++            }
++            let mut list = Vec::new();
++            for p in ptrs {
++                list.extend_from_slice(&p.to_le_bytes());
++                list.extend_from_slice(&0u32.to_le_bytes());
++            }
++            rom_write(m, GY_MENU, &list);
++            rom_write(m, str_base, &strings);
++            let entry = ga.multi + (ga.multi_count - 1) * 8;
++            if st.gym_multi_saved.is_none() {
++                st.gym_multi_saved = Some(read_bytes(m, entry, 8));
++            }
++            let mut e = Vec::new();
++            e.extend_from_slice(&GY_MENU.to_le_bytes());
++            e.extend_from_slice(&[n_items as u8, 0, 0, 0]);
++            rom_write(m, entry, &e);
++        }
++        H_GYM_MENU_OFF => {
++            if let Some(saved) = st.gym_multi_saved.take() {
++                let entry = ga.multi + (ga.multi_count - 1) * 8;
++                rom_write(m, entry, &saved);
++            }
++        }
++        H_GYM_START => {
++            let Some(k) = gym_here(m, st, ga, false) else { return };
++            let step = read16(m, g.var_result);
++            if step > gym_max_step(m, g, k) {
++                return;
++            }
++            let gy = &ga.gyms[k];
++            for &t in gy.trainers {
++                set_flag(m, g, TRAINER_FLAGS_START + t, false);
++            }
++            set_flag(m, g, TRAINER_FLAGS_START + gy.leader, false);
++            set_var(m, g, V_ACTIVE, (k as u16 + 1) | (step << 4));
++            route_leaders(m, st, ga, k);
++            eprintln!("[SOLO] Gym: rematch against {} (+{} levels)", gy.name, 5 * step);
++        }
++        H_GYM_STOP => {
++            if let Some((k, _)) = gym_active(m, g) {
++                set_flag(m, g, TRAINER_FLAGS_START + ga.gyms[k].leader, true);
++            }
++            set_var(m, g, V_ACTIVE, 0);
++            if let Some(k) = gym_here(m, st, ga, false) {
++                route_leaders(m, st, ga, k);
++            }
++        }
++        H_GYM_WON => {
++            if let Some((k, step)) = gym_active(m, g) {
++                if step > gym_best(m, g, k) {
++                    set_gym_best(m, g, k, step);
++                }
++                set_var(m, g, V_ACTIVE, 0);
++                eprintln!("[SOLO] Gym: {} beaten at +{} levels", ga.gyms[k].name, 5 * step);
++            }
++        }
++        _ => {}
++    }
++}
++
++fn gym_battle_start(m: &mut Machine, st: &mut State, ga: &Gym3Addrs) {
++    st.gym_battle_step = 0;
++    if read32(m, st.game.battle_flags) & 0x0008 == 0 {
++        return; // not a trainer battle
++    }
++    let Some(k) = gym_here(m, st, ga, true) else { return };
++    let Some((a, step)) = gym_active(m, st.game) else { return };
++    if a != k || step == 0 {
++        return;
++    }
++    st.gym_battle_step = step;
++    st.gym_money_before = get_money(m, st, ga);
++    for i in 0..6u32 {
++        let addr = st.game.enemy_party + i * PARTY_MON;
++        let mon = read_bytes(m, addr, 100);
++        if let Some(out) = scale_mon(m, ga, &mon, 5 * step, step >= 2) {
++            write_bytes(m, addr, &out);
++        }
++    }
++    eprintln!("[SOLO] Gym: team +{} levels", 5 * step);
++}
++
++fn gym_battle_end(m: &mut Machine, st: &mut State, ga: &Gym3Addrs) {
++    let step = std::mem::take(&mut st.gym_battle_step);
++    if step == 0 || read8(m, ga.outcome) != 1 {
++        return; // not won (B_OUTCOME_WON)
++    }
++    let now = get_money(m, st, ga);
++    let won = now.saturating_sub(st.gym_money_before);
++    let bonus = won * 20 * step as u32 / 100;
++    if bonus > 0 {
++        set_money(m, st, ga, now + bonus);
++        eprintln!("[SOLO] Gym: prize money +{} (bonus {})", won, bonus);
++    }
++}
++
++/// One party Pokémon, `bonus` levels higher: species evolved, new moves,
++/// experience and stats recomputed, data re-encrypted with a new checksum.
++fn scale_mon(m: &mut Machine, ga: &Gym3Addrs, mon: &[u8], bonus: u16, others: bool) -> Option<Vec<u8>> {
++    const ORDER: [[u8; 4]; 24] = [
++        [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 3, 1, 2], [0, 2, 3, 1], [0, 3, 2, 1],
++        [1, 0, 2, 3], [1, 0, 3, 2], [2, 0, 1, 3], [3, 0, 1, 2], [2, 0, 3, 1], [3, 0, 2, 1],
++        [1, 2, 0, 3], [1, 3, 0, 2], [2, 1, 0, 3], [3, 1, 0, 2], [2, 3, 0, 1], [3, 2, 0, 1],
++        [1, 2, 3, 0], [1, 3, 2, 0], [2, 1, 3, 0], [3, 1, 2, 0], [2, 3, 1, 0], [3, 2, 1, 0],
++    ];
++    let pid = u32::from_le_bytes(mon[0..4].try_into().unwrap());
++    let otid = u32::from_le_bytes(mon[4..8].try_into().unwrap());
++    let key = pid ^ otid;
++    let crypt = |d: &mut [u8]| {
++        for c in d.chunks_mut(4) {
++            let w = u32::from_le_bytes(c[..4].try_into().unwrap()) ^ key;
++            c.copy_from_slice(&w.to_le_bytes());
++        }
++    };
++    let mut data = mon[32..80].to_vec();
++    crypt(&mut data);
++    let order = ORDER[(pid % 24) as usize];
++    let mut sub = [[0u8; 12]; 4];
++    for (pos, &kind) in order.iter().enumerate() {
++        sub[kind as usize].copy_from_slice(&data[pos * 12..pos * 12 + 12]);
++    }
++    let species = u16::from_le_bytes([sub[0][0], sub[0][1]]);
++    let level = mon[84] as u16;
++    if species == 0 || species > 411 || level == 0 || sub[3][7] & 0x40 != 0 {
++        return None; // empty, unknown or egg
++    }
++    let nl = (level + bonus).min(100);
++    let sp2 = gym_evolve(m, ga, species, nl, pid, others);
++    let base = ga.base_stats + sp2 as u32 * 28;
++    // moves learned between the old and the new level
++    let mut moves = [0u16; 4];
++    for (k, mv) in moves.iter_mut().enumerate() {
++        *mv = u16::from_le_bytes([sub[1][2 * k], sub[1][2 * k + 1]]);
++    }
++    let mut p = read32(m, ga.learnsets + sp2 as u32 * 4);
++    for _ in 0..64 {
++        let e = read16(m, p);
++        if e == 0xFFFF {
++            break;
++        }
++        p += 2;
++        let (lv, mv) = (e >> 9, e & 0x1FF);
++        if lv <= level || lv > nl || moves.contains(&mv) {
++            continue;
++        }
++        match moves.iter().position(|&x| x == 0) {
++            Some(slot) => moves[slot] = mv,
++            None => {
++                moves.rotate_left(1);
++                moves[3] = mv;
++            }
++        }
++    }
++    for (k, &mv) in moves.iter().enumerate() {
++        sub[1][2 * k..2 * k + 2].copy_from_slice(&mv.to_le_bytes());
++        sub[1][8 + k] = if mv == 0 { 0 } else { read8(m, ga.moves + mv as u32 * 12 + 4) };
++    }
++    sub[0][8] = 0; // PP Ups
++    // species and experience for the new level
++    let growth = read8(m, base + 19) as u32;
++    let exp = read32(m, ga.exp + (growth * 101 + nl as u32) * 4);
++    sub[0][0..2].copy_from_slice(&sp2.to_le_bytes());
++    sub[0][4..8].copy_from_slice(&exp.to_le_bytes());
++    let mut out = mon.to_vec();
++    // nickname = old species name -> new species name
++    if sp2 != species {
++        let old = read_bytes(m, ga.names + species as u32 * 11, 11);
++        let len = old.iter().position(|&b| b == 0xFF).unwrap_or(10).min(10);
++        if out[8..8 + len] == old[..len] && (len == 10 || out[8 + len] == 0xFF) {
++            let new = read_bytes(m, ga.names + sp2 as u32 * 11, 11);
++            let nlen = new.iter().position(|&b| b == 0xFF).unwrap_or(10).min(10);
++            for i in 0..10 {
++                out[8 + i] = if i < nlen { new[i] } else { 0xFF };
++            }
++        }
++    }
++    // checksum (decrypted data), re-order, re-encrypt
++    let mut plain = vec![0u8; 48];
++    for (pos, &kind) in order.iter().enumerate() {
++        plain[pos * 12..pos * 12 + 12].copy_from_slice(&sub[kind as usize]);
++    }
++    let sum = plain.chunks(2).fold(0u16, |s, c| s.wrapping_add(u16::from_le_bytes([c[0], c[1]])));
++    out[28..30].copy_from_slice(&sum.to_le_bytes());
++    crypt(&mut plain);
++    out[32..80].copy_from_slice(&plain);
++    // stats: IVs (misc), EVs, nature
++    let ivs = u32::from_le_bytes(sub[3][4..8].try_into().unwrap());
++    let nature = pid % 25;
++    let (up, down) = ((nature / 5) as usize, (nature % 5) as usize);
++    let mut stats = [0u16; 6];
++    for s in 0..6 {
++        let b = read8(m, base + s as u32) as u32;
++        let iv = (ivs >> (5 * s)) & 31;
++        let ev = sub[2][s] as u32;
++        let core = (2 * b + iv + ev / 4) * nl as u32 / 100;
++        let mut v = if s == 0 { core + nl as u32 + 10 } else { core + 5 };
++        if s > 0 && up != down {
++            if s - 1 == up {
++                v = v * 110 / 100;
++            } else if s - 1 == down {
++                v = v * 90 / 100;
++            }
++        }
++        if s == 0 && sp2 == 303 {
++            v = 1; // Shedinja
++        }
++        stats[s] = v as u16;
++    }
++    out[84] = nl as u8;
++    out[86..88].copy_from_slice(&stats[0].to_le_bytes());
++    for s in 0..6 {
++        out[88 + 2 * s..90 + 2 * s].copy_from_slice(&stats[s].to_le_bytes());
++    }
++    Some(out)
++}
++
++/// Level evolutions; friendship, stone and trade ones too from +10.
++fn gym_evolve(m: &mut Machine, ga: &Gym3Addrs, mut species: u16, level: u16, pid: u32, others: bool) -> u16 {
++    for _ in 0..3 {
++        let mut next = 0u16;
++        for e in 0..5u32 {
++            let a = ga.evo + species as u32 * 40 + e * 8;
++            let (method, param, target) = (read16(m, a), read16(m, a + 2), read16(m, a + 4));
++            if method == 0 || target == 0 || target > 411 {
++                continue;
++            }
++            let ok = match method {
++                4 | 8 | 9 | 10 | 13 => level >= param,
++                11 => level >= param && (pid >> 16) % 10 <= 4, // Silcoon
++                12 => level >= param && (pid >> 16) % 10 > 4,  // Cascoon
++                14 => false,                                   // Shedinja
++                _ => others,
++            };
++            if ok {
++                next = target;
++                break;
++            }
++        }
++        if next == 0 {
++            break;
++        }
++        species = next;
++    }
++    species
 +}

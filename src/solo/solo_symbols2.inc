@@ -12,6 +12,8 @@ SoloFar PokemonNames;
 SoloFar MomPhoneLectureScript;
 SoloFar ElmPhoneCallerScript;
 SoloFar PokeBallEffect;
+SoloFar EvosAttacksPointers;
+SoloFar Moves;
 uint16_t PrintText;
 uint16_t YesNoBox;
 uint16_t WaitButton;
@@ -76,6 +78,14 @@ uint16_t wTilemap;
 uint16_t wTempEnemyMonSpecies;
 uint16_t DoItemEffect;
 uint16_t FarCall_hl;
+uint16_t wOTPartyCount;
+uint16_t wOTPartySpecies;
+uint16_t wEnemyTrainerBaseReward;
+uint16_t wBattleReward;
+uint16_t wCurPartyLevel;
+uint16_t wOtherTrainerClass;
+uint16_t wMapScriptsBank;
+uint16_t wMapEventsPointer;
 #else
     /* gold (pokegold.sym) */
     {
@@ -91,6 +101,8 @@ uint16_t FarCall_hl;
         .MomPhoneLectureScript = {0x41, 0x4124},
         .ElmPhoneCallerScript = {0x41, 0x41e1},
         .PokeBallEffect = {0x03, 0x6926},
+        .EvosAttacksPointers = {0x10, 0x67bd},
+        .Moves = {0x10, 0x5afe},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -155,6 +167,14 @@ uint16_t FarCall_hl;
         .wTempEnemyMonSpecies = 0xd0ed,
         .DoItemEffect = 0x3055,
         .FarCall_hl = 0x2e27,
+        .wOTPartyCount = 0xdd55,
+        .wOTPartySpecies = 0xdd56,
+        .wEnemyTrainerBaseReward = 0xcb30,
+        .wBattleReward = 0xcb64,
+        .wCurPartyLevel = 0xd040,
+        .wOtherTrainerClass = 0xd118,
+        .wMapScriptsBank = 0xd08c,
+        .wMapEventsPointer = 0xd08f,
     },
     /* silver (pokesilver.sym) */
     {
@@ -170,6 +190,8 @@ uint16_t FarCall_hl;
         .MomPhoneLectureScript = {0x41, 0x4124},
         .ElmPhoneCallerScript = {0x41, 0x41e1},
         .PokeBallEffect = {0x03, 0x6924},
+        .EvosAttacksPointers = {0x10, 0x67bd},
+        .Moves = {0x10, 0x5afe},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -234,6 +256,14 @@ uint16_t FarCall_hl;
         .wTempEnemyMonSpecies = 0xd0ed,
         .DoItemEffect = 0x3055,
         .FarCall_hl = 0x2e27,
+        .wOTPartyCount = 0xdd55,
+        .wOTPartySpecies = 0xdd56,
+        .wEnemyTrainerBaseReward = 0xcb30,
+        .wBattleReward = 0xcb64,
+        .wCurPartyLevel = 0xd040,
+        .wOtherTrainerClass = 0xd118,
+        .wMapScriptsBank = 0xd08c,
+        .wMapEventsPointer = 0xd08f,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -249,6 +279,8 @@ uint16_t FarCall_hl;
         .MomPhoneLectureScript = {0x2f, 0x4fb1},
         .ElmPhoneCallerScript = {0x2f, 0x5081},
         .PokeBallEffect = {0x03, 0x68a2},
+        .EvosAttacksPointers = {0x10, 0x65b1},
+        .Moves = {0x10, 0x5afb},
         .PrintText = 0x1057,
         .YesNoBox = 0x1dcf,
         .WaitButton = 0x0a46,
@@ -313,5 +345,13 @@ uint16_t FarCall_hl;
         .wTempEnemyMonSpecies = 0xd204,
         .DoItemEffect = 0x2f3f,
         .FarCall_hl = 0x2d63,
+        .wOTPartyCount = 0xd280,
+        .wOTPartySpecies = 0xd281,
+        .wEnemyTrainerBaseReward = 0xc652,
+        .wBattleReward = 0xc686,
+        .wCurPartyLevel = 0xd143,
+        .wOtherTrainerClass = 0xd22f,
+        .wMapScriptsBank = 0xd1a3,
+        .wMapEventsPointer = 0xd1a6,
     },
 #endif

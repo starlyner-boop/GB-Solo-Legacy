@@ -124,6 +124,18 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 - Comme dans les jeux récents, une petite **Poké Ball** apparaît sous le nom
   d'un Pokémon sauvage dont l'espèce est marquée capturée dans ton Pokédex.
 
+### Revanche des arènes (les 11 jeux)
+- Une fois le champion battu, une **journaliste** attend près de l'entrée de
+  l'arène. Si tu acceptes, les dresseurs et le champion te combattent de
+  nouveau, au niveau d'origine ou **de 5 à 25 niveaux au-dessus** : leurs
+  Pokémon évoluent (par niveau, et par pierre ou échange dès « 10 LV UP »),
+  apprennent de nouvelles capacités et ont de nouvelles statistiques.
+- Chaque palier de 5 niveaux donne **20 % d'argent en plus**. « 5 LV UP » est
+  ouvert d'office ; battre le champion à un palier ouvre le suivant. Reparle à
+  la journaliste pour annuler un défi. Ni badge ni CT ne sont redonnés.
+- 8 arènes dans Rouge / Bleu / Jaune, 16 dans Or / Argent / Cristal, 8 dans
+  chaque jeu de 3e génération (Lévy et Tatia : combat double).
+
 ### 2e et 3e starter (tous les jeux)
 - Après le **2e badge**, l'assistant du professeur t'appelle et t'attend devant
   le Centre Pokémon de la ville de la 2e arène ; après le **5e badge**, devant

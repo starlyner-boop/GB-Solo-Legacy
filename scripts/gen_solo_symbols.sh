@@ -7,7 +7,7 @@ OUT="$ROOT/src/solo/solo_symbols.inc"
 
 # Fonctions / données en ROM (banque + adresse)
 FAR=(CableClubNPC PlayIntro InternalClockTradeAnim PokedexOrder MonsterNames BaseStats ChangeBox ItemUseBall
-     UsedCut PrintStrengthText IsSurfingAllowed)
+     UsedCut PrintStrengthText IsSurfingAllowed EvosMovesPointerTable Moves ShowObject)
 # Routines de la banque 0 et variables WRAM/HRAM (adresse seule)
 NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       GBPalWhiteOutWithDelay3 RestoreScreenTilesAndReloadTilePatterns LoadGBPal
@@ -32,12 +32,14 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       wNumSigns wSignTextIDs wPlayerStarter wIsInBattle wEnemyMonSpecies2
       DisplayTextBoxID wTextBoxID wTwoOptionMenuID wBattleType
       CloseTextDisplay UseItem wTileInFrontOfPlayer wCurMapTileset wWalkBikeSurfState wStatusFlags1
-      wCurItem wPseudoItemID wActionResultOrTookBattleTurn wCurPartySpecies wNameBuffer hTextID)
+      wCurItem wPseudoItemID wActionResultOrTookBattleTurn wCurPartySpecies wNameBuffer hTextID wMiscFlags
+      LoadScreenTilesFromBuffer2 wEnemyPartyCount wTrainerBaseMoney wAmountMoneyWon wCurEnemyLevel wTrainerNo
+      wEnemyMonOrTrainerClass wGymLeaderNo wToggleableObjectIndex wSpriteIndex)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
       RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames
-      MomPhoneLectureScript ElmPhoneCallerScript PokeBallEffect)
+      MomPhoneLectureScript ElmPhoneCallerScript PokeBallEffect EvosAttacksPointers Moves)
 NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons
        wPartyCount wPartySpecies wPartyMons wPartyMonOTs wPartyMonNicknames
@@ -52,7 +54,9 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wEnemyMonHP wEnemyMonMaxHP wBaseStats
        wCurMapObjectEventCount wMap1Object wMapGroup wMapNumber wEventFlags
        wCallerContact wSpecialPhoneCallID wCurBox wBoxNames sBox sBox1 sBox8
-       wTilemap wTempEnemyMonSpecies DoItemEffect FarCall_hl)
+       wTilemap wTempEnemyMonSpecies DoItemEffect FarCall_hl
+       wOTPartyCount wOTPartySpecies wEnemyTrainerBaseReward wBattleReward wCurPartyLevel wOtherTrainerClass
+       wMapScriptsBank wMapEventsPointer)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym

@@ -120,6 +120,17 @@ folder and **trading between your own save files**:
 - Like in recent games, a small **Poké Ball** appears under the name of a wild
   Pokémon whose species is marked as caught in your Pokédex.
 
+### Gym rematches (all 11 games)
+- Once you've beaten a Gym Leader, a **reporter** waits near the gym entrance.
+  Accept her offer and the gym trainers and the Leader battle you again, at the
+  original levels or **5 to 25 levels higher**: their Pokémon evolve (by level,
+  and by stone or trade from "10 LV UP"), learn new moves and get new stats.
+- Each extra 5 levels gives **20 % more prize money**. "5 LV UP" is open right
+  away; beating the Leader at a level opens the next one. Talk to the reporter
+  again to call off a challenge. No badge or TM is given again.
+- 8 gyms in Red / Blue / Yellow, 16 in Gold / Silver / Crystal, 8 in each Gen 3
+  game (Tate & Liza's is a double battle).
+
 ### Second and third starter (all games)
 - After the **2nd badge**, the professor's aide calls you and waits by the
   Pokémon Center of the 2nd gym's town; after the **5th badge**, by the one of
