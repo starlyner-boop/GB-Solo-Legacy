@@ -1,5 +1,5 @@
 diff --git a/crates/recomp/src/main.rs b/crates/recomp/src/main.rs
-index 9b511e5..ca343f3 100644
+index 9b511e5..cbcb4ec 100644
 --- a/crates/recomp/src/main.rs
 +++ b/crates/recomp/src/main.rs
 @@ -11,6 +11,7 @@ use recomp_core::{analyze, build_library, labels, Compiler, FileLabels, LabelSou
@@ -57,7 +57,18 @@ index 9b511e5..ca343f3 100644
      let dir = base.join(format!("t{TRANSLATION_REV}"));
      // Sweep superseded revision directories — they can only hold stale
      // translations no current binary will ever load.
-@@ -1224,6 +1245,18 @@ struct Enhanced {
+@@ -1202,6 +1223,10 @@ struct AudioStreams {
+     /// Set by the stream error callback; the play loop's watchdog turns
+     /// it into a loud wall-clock fallback plus periodic retry.
+     dead: bool,
++    /// GB Solo Legacy: fast-forward. The play loop feeds whole frames in
++    /// chunks and skips the rest; the consumers stop steering their rate
++    /// on the ring fill, so the sound keeps its normal pitch.
++    solo_ff: bool,
+ }
+ 
+ /// The premium path's consumer state: one interpolator per Direct Sound
+@@ -1224,6 +1249,18 @@ struct Enhanced {
  /// failure path says what broke and that the session falls back to
  /// silent, wall-clock-paced play (the loop also retries after a
  /// mid-session device death).
@@ -76,7 +87,7 @@ index 9b511e5..ca343f3 100644
  fn start_audio(streams: std::sync::Arc<std::sync::Mutex<AudioStreams>>) -> Option<cpal::Stream> {
      use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
      let Some(device) = cpal::default_host().default_output_device() else {
-@@ -1334,6 +1367,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+@@ -1334,15 +1371,17 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
          .build_output_stream(
              &cfg.config(),
              move |out: &mut [T], _| {
@@ -84,7 +95,42 @@ index 9b511e5..ca343f3 100644
                  let mut st = streams.lock().unwrap();
                  // Liveness signal for the play loop's device watchdog.
                  st.consumed += (out.len() / channels.max(1)) as u64;
-@@ -1435,8 +1469,9 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
++                let steer = if st.solo_ff { 0.0 } else { 0.02 };
+                 for frame in out.chunks_mut(channels) {
+                     // Enhanced output (always computed so the ring stays
+                     // drained and the path is warm for a live switch).
+                     let (el, er) = {
+                         let e = &mut eng;
+-                        let (pl, pr) = e.psg.next(&mut st.psg);
++                        let (pl, pr) = e.psg.next(&mut st.psg, steer);
+                         let mut l = pl;
+                         let mut r = pr;
+                         {
+@@ -1352,11 +1391,11 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+                             // ish crossfade moves between them, so an
+                             // HLE engage or pause is never an audible
+                             // seam (both render the same music).
+-                            let a = e.fifo[0].next(&mut st.fifo[0])
++                            let a = e.fifo[0].next(&mut st.fifo[0], steer)
+                                 * if st.vol_half[0] { 0.5 } else { 1.0 };
+-                            let b = e.fifo[1].next(&mut st.fifo[1])
++                            let b = e.fifo[1].next(&mut st.fifo[1], steer)
+                                 * if st.vol_half[1] { 0.5 } else { 1.0 };
+-                            let (hl, hr) = e.hle.next(&mut st.hle);
++                            let (hl, hr) = e.hle.next(&mut st.hle, steer);
+                             let hr = hr * if st.vol_half[0] { 0.5 } else { 1.0 };
+                             let hl = hl * if st.vol_half[1] { 0.5 } else { 1.0 };
+                             let target = if st.hle_on { 1.0 } else { 0.0 };
+@@ -1407,7 +1446,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
+                         // into a burst-drop buzz at the cap.
+                         let pairs = (st.mixed.len() / 2) as f64;
+                         let err = (pairs - RING_TARGET as f64) / RING_TARGET as f64;
+-                        frac += step * (1.0 + 0.02 * err.clamp(-1.0, 1.0));
++                        frac += step * (1.0 + steer * err.clamp(-1.0, 1.0));
+                         while frac >= 1.0 {
+                             frac -= 1.0;
+                             match (st.mixed.pop_front(), st.mixed.pop_front()) {
+@@ -1435,8 +1474,9 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                      // path's soft knee. The clamp is a safety net for
                      // DC-block overshoot — faithful content was already
                      // rail-clipped at the mix (the canon hard clip).
@@ -96,7 +142,36 @@ index 9b511e5..ca343f3 100644
                      match frame {
                          [m] => *m = T::from_sample((l + r) * 0.5),
                          [fl, fr, rest @ ..] => {
-@@ -2229,6 +2264,7 @@ fn run_frame_native(
+@@ -1567,12 +1607,12 @@ impl SincResampler {
+         }
+     }
+ 
+-    fn next(&mut self, q: &mut std::collections::VecDeque<f32>) -> (f32, f32) {
++    fn next(&mut self, q: &mut std::collections::VecDeque<f32>, steer: f64) -> (f32, f32) {
+         // Steer consumption toward the target fill; an underrun repeats
+         // the newest pair (a one-sample ZOH the DC blocker smooths).
+         let pairs = (q.len() / 2) as f64;
+         let err = (pairs - RING_TARGET as f64) / RING_TARGET as f64;
+-        self.frac += self.ratio * (1.0 + 0.02 * err.clamp(-1.0, 1.0));
++        self.frac += self.ratio * (1.0 + steer * err.clamp(-1.0, 1.0));
+         while self.frac >= 1.0 {
+             self.frac -= 1.0;
+             let (l, r) = match (q.pop_front(), q.pop_front()) {
+@@ -1643,11 +1683,11 @@ impl FifoInterp {
+         }
+     }
+ 
+-    fn next(&mut self, q: &mut std::collections::VecDeque<(i8, u32)>) -> f32 {
++    fn next(&mut self, q: &mut std::collections::VecDeque<(i8, u32)>, steer: f64) -> f32 {
+         // Steer toward ~62 ms queued at the channel's current rate.
+         let target = ((1u64 << 24) as f64 / self.period / 16.0).max(64.0);
+         let err = (q.len() as f64 - target) / target;
+-        let stepc = self.out_step * (1.0 + 0.02 * err.clamp(-1.0, 1.0));
++        let stepc = self.out_step * (1.0 + steer * err.clamp(-1.0, 1.0));
+ 
+         self.t_next -= stepc;
+         while self.t_next <= 0.0 {
+@@ -2229,6 +2269,7 @@ fn run_frame_native(
      max_steps: u64,
  ) -> (u64, u64) {
      use gba_core::capi::RT_API;
@@ -104,7 +179,7 @@ index 9b511e5..ca343f3 100644
      m.bus.frame_ready = false;
      let mut native = 0u64;
      let mut fallback = 0u64;
-@@ -2278,6 +2314,9 @@ fn run_frame_native(
+@@ -2278,6 +2319,9 @@ fn run_frame_native(
                  m.bus.rdrv_frame_hook(key);
              }
          }
@@ -114,8 +189,44 @@ index 9b511e5..ca343f3 100644
          match table.get(key) {
              Some(f) => {
                  // Diagnostic: census of executed IWRAM natives.
+@@ -3046,7 +3090,7 @@ mod tests {
+         }
+         let out: Vec<f32> = (0..40000)
+             .map(|_| {
+-                let (l, r2) = r.next(&mut q);
++                let (l, r2) = r.next(&mut q, 0.02);
+                 (l + r2) * 0.5
+             })
+             .collect();
+@@ -3076,7 +3120,7 @@ mod tests {
+         // source amplitude.
+         let mut f = FifoInterp::new(48000.0);
+         let mut q = fifo_sine(1254, 1000.0, 40000);
+-        let out: Vec<f32> = (0..96000).map(|_| f.next(&mut q)).collect();
++        let out: Vec<f32> = (0..96000).map(|_| f.next(&mut q, 0.02)).collect();
+         let rms = (out[2000..90000].iter().map(|v| v * v).sum::<f32>() / 88000.0).sqrt();
+         let expect = (100.0 * 64.0 / 32768.0) / 2f32.sqrt();
+         assert!(
+@@ -3092,7 +3136,7 @@ mod tests {
+         let mut f = FifoInterp::new(48000.0);
+         let mut q = fifo_sine(1254, 1000.0, 4000);
+         q.extend(fifo_sine(512, 1000.0, 8000));
+-        let out: Vec<f32> = (0..40000).map(|_| f.next(&mut q)).collect();
++        let out: Vec<f32> = (0..40000).map(|_| f.next(&mut q, 0.02)).collect();
+         assert!(out.iter().all(|v| v.abs() < 0.5));
+         let tail_rms = (out[30000..40000].iter().map(|v| v * v).sum::<f32>() / 10000.0).sqrt();
+         assert!(tail_rms > 0.05, "went silent after rate change: {tail_rms}");
+@@ -3104,7 +3148,7 @@ mod tests {
+         // is sample-and-hold; output must stay bounded.
+         let mut f = FifoInterp::new(48000.0);
+         let mut q = fifo_sine(256, 1000.0, 16384);
+-        let out: Vec<f32> = (0..8000).map(|_| f.next(&mut q)).collect();
++        let out: Vec<f32> = (0..8000).map(|_| f.next(&mut q, 0.02)).collect();
+         assert!(out.iter().all(|v| v.abs() < 0.5));
+     }
+ 
 diff --git a/crates/recomp/src/play.rs b/crates/recomp/src/play.rs
-index 32db16d..768be7a 100644
+index 32db16d..281e1c4 100644
 --- a/crates/recomp/src/play.rs
 +++ b/crates/recomp/src/play.rs
 @@ -111,6 +111,17 @@ fn winit_key(name: &str) -> Option<KeyCode> {
@@ -136,7 +247,7 @@ index 32db16d..768be7a 100644
          _ => return None,
      })
  }
-@@ -129,7 +140,50 @@ fn reset_audio_counters(streams: &Arc<Mutex<AudioStreams>>) {
+@@ -129,7 +140,55 @@ fn reset_audio_counters(streams: &Arc<Mutex<AudioStreams>>) {
  /// in; the window, GPU presenter, and software-blit surface are created in
  /// [`ApplicationHandler::resumed`] (window creation is only valid once the
  /// event loop is active).
@@ -184,10 +295,15 @@ index 32db16d..768be7a 100644
 +    solo_speed_prev: (bool, bool),
 +    /// GB Solo Legacy: audio taps are discarded while fast-forwarding.
 +    solo_mute: bool,
++    /// GB Solo Legacy: fast-forward sound. Skipping frames until the rings
++    /// drain back to target; fade to apply to the next fed frame (1 = in,
++    /// 2 = out, 0 = none).
++    solo_ff_drop: bool,
++    solo_ff_fade: u8,
      // Core machine + persistence.
      machine: Machine,
      sav_path: String,
-@@ -303,6 +357,16 @@ impl PlayApp {
+@@ -303,6 +362,16 @@ impl PlayApp {
              cancel: self.held.contains(&KeyCode::Escape),
              open: self.held.contains(&KeyCode::Escape),
          };
@@ -204,7 +320,7 @@ index 32db16d..768be7a 100644
          if let Some(g) = self.pad.as_mut() {
              while g.next_event().is_some() {}
              let chosen = g
-@@ -356,6 +420,38 @@ impl PlayApp {
+@@ -356,6 +425,38 @@ impl PlayApp {
                  // too.) A chord like Start+Select is deliberately NOT a
                  // default: those are real in-game buttons.
                  nav.open |= gp.is_pressed(Gb::Mode);
@@ -243,7 +359,7 @@ index 32db16d..768be7a 100644
              }
          }
          (keys, nav)
-@@ -461,7 +557,7 @@ impl PlayApp {
+@@ -461,7 +562,7 @@ impl PlayApp {
      /// can't overflow into permanent DEGRADED spam.
      fn handoff_audio(&mut self) {
          let bus = &mut self.machine.bus;
@@ -252,7 +368,40 @@ index 32db16d..768be7a 100644
              bus.audio_buf.clear();
              bus.psg_tap.clear();
              bus.hle_tap.clear();
-@@ -614,10 +710,19 @@ impl ApplicationHandler for PlayApp {
+@@ -469,6 +570,32 @@ impl PlayApp {
+             bus.fifo_tap[1].clear();
+             return;
+         }
++        // GB Solo Legacy: fast-forward chunk edge — fade this frame in/out.
++        let fade = std::mem::take(&mut self.solo_ff_fade);
++        if fade != 0 {
++            let g = |k: usize, n: usize| {
++                let t = k as f32 / n.max(1) as f32;
++                if fade == 1 { t } else { 1.0 - t }
++            };
++            let n = bus.audio_buf.len() / 2;
++            for (k, s) in bus.audio_buf.iter_mut().enumerate() {
++                *s = (*s as f32 * g(k / 2, n)) as i16;
++            }
++            let n = bus.psg_tap.len() / 2;
++            for (k, s) in bus.psg_tap.iter_mut().enumerate() {
++                *s = (*s as f32 * g(k / 2, n)) as i16;
++            }
++            let n = bus.hle_tap.len() / 2;
++            for (k, s) in bus.hle_tap.iter_mut().enumerate() {
++                *s *= g(k / 2, n);
++            }
++            for f in 0..2 {
++                let n = bus.fifo_tap[f].len();
++                for (k, e) in bus.fifo_tap[f].iter_mut().enumerate() {
++                    e.0 = (e.0 as f32 * g(k, n)) as i8;
++                }
++            }
++        }
+         let cnt_h = bus.read16(0x0400_0082);
+         let mut st = self.streams.lock().unwrap();
+         st.route = [(cnt_h >> 8 & 3) as u8, (cnt_h >> 12 & 3) as u8];
+@@ -614,10 +741,19 @@ impl ApplicationHandler for PlayApp {
          // Self-paced: poll continuously and produce frames as the audio ring
          // needs them. Never Wait (would block the emulator on an OS event).
          event_loop.set_control_flow(ControlFlow::Poll);
@@ -274,12 +423,17 @@ index 32db16d..768be7a 100644
          let window = match event_loop.create_window(attrs) {
              Ok(w) => Arc::new(w),
              Err(e) => {
-@@ -838,9 +943,11 @@ impl ApplicationHandler for PlayApp {
+@@ -838,9 +974,16 @@ impl ApplicationHandler for PlayApp {
          // consumption, immune to display refresh rate (ProMotion) and window-
          // server throttling. Without a device, wall-clock pace at the hardware
          // frame rate (handled below).
 +        let speed = SOLO_SPEEDS[self.solo_speed];
 +        let audio_paced = self.stream.is_some() && speed == 1;
++        self.streams.lock().unwrap().solo_ff = speed != 1;
++        if speed == 1 {
++            self.solo_ff_drop = false;
++            self.solo_ff_fade = 0;
++        }
          let mut ran = 0u32;
          while ran < 4 {
 -            if self.stream.is_some() {
@@ -287,7 +441,7 @@ index 32db16d..768be7a 100644
                  // Both rings are live (the menu can crossfade between them), so
                  // pace on the emptier one — neither faithful nor enhanced may
                  // be allowed to starve.
-@@ -855,7 +962,17 @@ impl ApplicationHandler for PlayApp {
+@@ -855,7 +998,36 @@ impl ApplicationHandler for PlayApp {
                  break;
              }
              ran += 1;
@@ -295,10 +449,29 @@ index 32db16d..768be7a 100644
 +            if speed == 1 {
 +                self.run_one_frame();
 +            } else {
-+                // Fast-forward: `speed` emulated frames per tick, sound muted.
-+                self.solo_mute = true;
++                // Fast-forward: `speed` emulated frames per tick. The sound
++                // keeps its normal pitch: whole frames are fed in ~0.12 s
++                // chunks, the frames in between are skipped (faded edges).
++                const FRAME_PAIRS: usize = 1100;
++                const FF_HIGH: usize = RING_TARGET + 7864;
 +                for _ in 0..speed {
++                    let fill = {
++                        let st = self.streams.lock().unwrap();
++                        (st.mixed.len() / 2).min(st.psg.len() / 2)
++                    };
++                    if self.solo_ff_drop && fill <= RING_TARGET {
++                        self.solo_ff_drop = false;
++                        self.solo_ff_fade = 1;
++                    }
++                    let last = !self.solo_ff_drop && fill + FRAME_PAIRS >= FF_HIGH;
++                    if last {
++                        self.solo_ff_fade = 2;
++                    }
++                    self.solo_mute = self.solo_ff_drop;
 +                    self.run_one_frame();
++                    if last {
++                        self.solo_ff_drop = true;
++                    }
 +                }
 +                self.solo_mute = false;
 +                reset_audio_counters(&self.streams);
@@ -306,7 +479,7 @@ index 32db16d..768be7a 100644
          }
  
          // Once both rings first reach target, the buffer has primed: discard
-@@ -877,7 +994,7 @@ impl ApplicationHandler for PlayApp {
+@@ -877,7 +1049,7 @@ impl ApplicationHandler for PlayApp {
              std::thread::sleep(Duration::from_millis(2));
              return;
          }
@@ -315,7 +488,7 @@ index 32db16d..768be7a 100644
              self.next_frame += Duration::from_nanos(16_742_706); // 59.7275 Hz
              let now = Instant::now();
              if self.next_frame > now {
-@@ -1085,6 +1202,7 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1085,6 +1257,7 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
          machine.bus.load_save_data(&sav);
          eprintln!("loaded {sav_path}");
      }
@@ -323,7 +496,7 @@ index 32db16d..768be7a 100644
  
      // Triage (RECOMP_RECORD_INPUT=<path>): record this session's input as a
      // replayable script (frames/runc/verify --input). The save state at
-@@ -1148,10 +1266,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1148,10 +1321,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
              (key, b.bit())
          })
          .collect();
@@ -339,13 +512,15 @@ index 32db16d..768be7a 100644
  
      // Screen simulation (see crates/screen): temporal response on the emulated-
      // frame stream, color LUT to the display's colorspace, and a GPU grid pass.
-@@ -1238,6 +1357,9 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1238,6 +1412,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
          menu_enabled,
          menu: menu::Menu::new(true, false),
          paused: false,
 +        solo_speed: 0,
 +        solo_speed_prev: (false, false),
 +        solo_mute: false,
++        solo_ff_drop: false,
++        solo_ff_fade: 0,
          // Starts visible (windowed); the loop reconciles against fullscreen.
          cursor_visible: true,
          suppress: 0,

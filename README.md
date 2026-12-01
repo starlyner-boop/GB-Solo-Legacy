@@ -175,6 +175,9 @@ folder and **trading between your own save files**:
 | Auto-fire A / B (while held) | C / V | X / Y |
 | Settings menu, back to the launcher | Esc or F10 | Xbox button, or L3 + R3 |
 
+When sped up, the sound keeps its normal pitch: you hear it in short chunks
+at the original speed while the game runs ahead.
+
 Every key and button can be rebound in **Options**, along with the volume and
 the window size (up to fullscreen).
 

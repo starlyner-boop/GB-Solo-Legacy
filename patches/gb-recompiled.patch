@@ -91,7 +91,7 @@ index cb01b84..f8545a8 100644
              if (!(joyp & 0x10)) res &= dpad;
              if (!(joyp & 0x20)) res &= buttons;
 diff --git a/runtime/src/platform_sdl.cpp b/runtime/src/platform_sdl.cpp
-index 9e4eeb7..a53e60e 100644
+index 9e4eeb7..f92109d 100644
 --- a/runtime/src/platform_sdl.cpp
 +++ b/runtime/src/platform_sdl.cpp
 @@ -11,6 +11,8 @@
@@ -544,7 +544,59 @@ index 9e4eeb7..a53e60e 100644
  /* ============================================================================
   * Audio - Simple Push Mode with SDL_QueueAudio
   * ========================================================================== */
-@@ -3128,6 +3418,11 @@ bool gb_platform_test_audio_concurrency(uint32_t frames,
+@@ -2877,7 +3167,7 @@ static bool audio_output_should_run(void) {
+            g_audio_output_enabled &&
+            !g_benchmark_mode &&
+            !g_app_suspended &&
+-           effective_speed_percent() == 100;
++           effective_speed_percent() >= 100; /* GB Solo Legacy : son gardé en accéléré */
+ }
+ 
+ static uint32_t audio_ring_fill_samples(void) {
+@@ -3046,9 +3336,42 @@ static bool enqueue_audio_sample(int16_t left, int16_t right) {
+     return true;
+ }
+ 
++/* GB Solo Legacy : en accéléré, le son garde sa vitesse et sa hauteur normales.
++ * Le jeu produit plusieurs fois trop d'échantillons : on en garde des morceaux
++ * continus (~0,15 s) tant que la file n'est pas trop pleine, on jette le reste
++ * jusqu'à ce qu'elle redescende au niveau de latence, avec un fondu court à
++ * chaque coupure pour éviter les clics. */
++static constexpr uint32_t FF_FADE = 256;
++static bool g_ff_dropping = false;
++static uint32_t g_ff_fade_in = 0, g_ff_fade_out = 0;
++
+ static void on_audio_sample(GBContext* ctx, int16_t left, int16_t right) {
+     (void)ctx;
+     if (!audio_output_should_run()) return;
++    if (effective_speed_percent() > 100) {
++        const uint32_t fill = audio_ring_fill_samples() + g_audio_pending_write_frames;
++        uint32_t high = g_audio_start_threshold + AUDIO_SAMPLE_RATE * 15u / 100u;
++        if (high > AUDIO_RING_SIZE - 2048u) high = AUDIO_RING_SIZE - 2048u;
++        if (g_ff_dropping) {
++            if (fill > g_audio_start_threshold) return;
++            g_ff_dropping = false;
++            g_ff_fade_in = FF_FADE;
++        }
++        if (!g_ff_fade_out && fill >= high) g_ff_fade_out = FF_FADE;
++        int32_t gain = 256;
++        if (g_ff_fade_out) {
++            gain = (int32_t)(g_ff_fade_out * 256u / FF_FADE);
++            if (--g_ff_fade_out == 0) g_ff_dropping = true;
++        } else if (g_ff_fade_in) {
++            gain = (int32_t)((FF_FADE - g_ff_fade_in) * 256u / FF_FADE);
++            g_ff_fade_in--;
++        }
++        left = (int16_t)((int32_t)left * gain / 256);
++        right = (int16_t)((int32_t)right * gain / 256);
++    } else {
++        g_ff_dropping = false;
++        g_ff_fade_in = g_ff_fade_out = 0;
++    }
+     (void)enqueue_audio_sample(left, right);
+ }
+ 
+@@ -3128,6 +3451,11 @@ bool gb_platform_test_audio_concurrency(uint32_t frames,
  
  bool gb_platform_init(int scale) {
      g_benchmark_mode = g_benchmark_mode || env_flag_enabled("GBRECOMP_BENCHMARK");
@@ -556,7 +608,7 @@ index 9e4eeb7..a53e60e 100644
      g_scale = scale;
      if (g_scale < 1) g_scale = 1;
      if (g_scale > 8) g_scale = 8;
-@@ -3140,7 +3435,7 @@ bool gb_platform_init(int scale) {
+@@ -3140,7 +3468,7 @@ bool gb_platform_init(int scale) {
      g_manual_joypad_dpad = 0xFF;
      g_script_joypad_buttons = 0xFF;
      g_script_joypad_dpad = 0xFF;
@@ -565,7 +617,7 @@ index 9e4eeb7..a53e60e 100644
      g_app_suspended = false;
      g_renderer_reset_pending = false;
      g_show_overlay = false;
-@@ -3328,6 +3623,18 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
+@@ -3328,6 +3656,18 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
          return true;
      }
  
@@ -584,7 +636,7 @@ index 9e4eeb7..a53e60e 100644
      switch (event->type) {
          case SDL_APP_WILLENTERBACKGROUND:
              set_app_suspended(true);
-@@ -3414,6 +3721,16 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
+@@ -3414,6 +3754,16 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
                  return true;
              }
  
@@ -601,7 +653,17 @@ index 9e4eeb7..a53e60e 100644
              for (int action = 0; action < GB_INPUT_ACTION_COUNT; action++) {
                  for (int slot = 0; slot < 2; slot++) {
                      if (binding_matches_controller_button(g_controller_bindings[action][slot], event->cbutton.button)) {
-@@ -3836,6 +4153,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
+@@ -3667,7 +4017,8 @@ void gb_platform_vsync(uint32_t frame_cycles) {
+     uint64_t target_frame_time = next_frame_time;
+ 
+     uint32_t audio_fill = audio_ring_fill_samples();
+-    bool audio_starved = audio_output_should_run() && g_audio_started && audio_fill < g_audio_low_watermark;
++    bool audio_starved = speed_percent == 100 && audio_output_should_run() && g_audio_started &&
++                         audio_fill < g_audio_low_watermark;
+ 
+     if (!audio_starved && now < target_frame_time) {
+         for (;;) {
+@@ -3836,6 +4187,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
  }
  
  static bool save_savestate_slot(GBContext* ctx, int slot) {
@@ -609,7 +671,7 @@ index 9e4eeb7..a53e60e 100644
      if (!ctx) {
          set_savestate_status("Save", slot, false, "No active game context");
          return false;
-@@ -3849,6 +4167,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
+@@ -3849,6 +4201,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
  }
  
  static bool load_savestate_slot(GBContext* ctx, int slot) {
@@ -617,7 +679,7 @@ index 9e4eeb7..a53e60e 100644
      if (!ctx) {
          set_savestate_status("Load", slot, false, "No active game context");
          return false;
-@@ -4140,10 +4459,18 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
+@@ -4140,10 +4493,18 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
      (void)enabled;
  }
  

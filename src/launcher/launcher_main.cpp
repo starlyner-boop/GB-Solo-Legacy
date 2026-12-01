@@ -87,6 +87,7 @@ bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const 
 #include "confirm.h"
 #include "../third_party/stb_image.h"
 #include "shader.h"
+#include "version.h"
 
 #if defined(__ANDROID__)
 /* Point d'entrée appelé par SDLActivity : seul symbole exporté de libmain.so
@@ -1448,6 +1449,12 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
             /* titre */
             dl->AddText(solo::font_for(ImGui::GetFontSize() * 1.5f), ImGui::GetFontSize() * 1.5f, ImVec2(wp.x + margin, wp.y + 30.0f), text,
                         "GB SOLO LEGACY");
+            /* version installée, en bas à droite */
+            {
+                const char* ver = "v" GBSOLO_VERSION;
+                const ImVec2 vs = ImGui::CalcTextSize(ver);
+                dl->AddText(ImVec2(wp.x + ws.x - margin - vs.x, wp.y + ws.y - 40.0f - vs.y), dim, ver);
+            }
 
             /* grille */
             const float tile = 116.0f, gap = 20.0f, label_h = 28.0f, row_gap = 14.0f;

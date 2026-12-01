@@ -183,6 +183,9 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 | Tir automatique A / B (maintenu) | C / V | X / Y |
 | Menu des paramètres, retour au lanceur | Échap ou F10 | Bouton Xbox, ou L3 + R3 |
 
+En accéléré, le son garde sa hauteur normale : il est joué par courts
+morceaux à la vitesse d'origine pendant que le jeu avance plus vite.
+
 Toutes les touches sont réassignables dans les **Options**, avec le volume et
 la taille de fenêtre (jusqu'au plein écran).
 

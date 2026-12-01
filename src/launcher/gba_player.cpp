@@ -153,6 +153,9 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
     SDL_AudioDeviceID audio = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (audio) SDL_PauseAudioDevice(audio, 0);
     const Uint32 bytes_per_frame = (Uint32)(want.freq / 60) * 4u;
+    /* son en accéléré : file entre ff_low et ff_high (morceaux de ~0,15 s) */
+    const Uint32 ff_low = bytes_per_frame * 3, ff_high = ff_low + (Uint32)(want.freq * 15 / 100) * 4u;
+    bool ff_drop = false, ff_fade_in = false;
 
     IMGUI_CHECKVERSION();
     ImGuiContext* ictx = ImGui::CreateContext();
@@ -403,6 +406,7 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
                 if (q > bytes_per_frame * 6 && todo > 0) todo--;
                 if (q < bytes_per_frame * 2) todo++;
             }
+            if (mult == 1) ff_drop = ff_fade_in = false;
             for (int i = 0; i < todo * mult; i++) {
                 run(gba, keys);
                 frame++;
@@ -411,6 +415,27 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
                     if (vol < 0.999f)
                         for (size_t k = 0; k < n; k++) samples[k] = (int16_t)(samples[k] * vol);
                     SDL_QueueAudio(audio, samples.data(), (Uint32)(n * sizeof(int16_t)));
+                } else if (audio && n >= 2) {
+                    /* accéléré : le son garde sa hauteur normale. On garde des
+                     * images entières à la suite (~0,15 s) puis on jette jusqu'à
+                     * ce que la file redescende, avec un fondu à chaque coupure. */
+                    const Uint32 q = SDL_GetQueuedAudioSize(audio);
+                    if (ff_drop && q <= ff_low) {
+                        ff_drop = false;
+                        ff_fade_in = true;
+                    }
+                    if (!ff_drop) {
+                        const bool last = q + (Uint32)(n * sizeof(int16_t)) >= ff_high;
+                        const size_t pairs = n / 2;
+                        for (size_t k = 0; k < pairs * 2; k++) {
+                            const float t = (float)(k / 2) / (float)pairs;
+                            const float g = vol * (ff_fade_in ? t : last ? 1.0f - t : 1.0f);
+                            samples[k] = (int16_t)(samples[k] * g);
+                        }
+                        SDL_QueueAudio(audio, samples.data(), (Uint32)(pairs * 2 * sizeof(int16_t)));
+                        ff_fade_in = false;
+                        if (last) ff_drop = true;
+                    }
                 }
             }
             if (frame % 120 == 0) flush(gba); /* sauvegarde du jeu -> fichier */
