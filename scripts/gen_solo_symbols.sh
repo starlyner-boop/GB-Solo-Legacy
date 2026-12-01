@@ -41,7 +41,7 @@ FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
       RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames
       MomPhoneLectureScript ElmPhoneCallerScript PokeBallEffect EvosAttacksPointers Moves)
 NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
-       wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons
+       wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons wOTPartyMonNicknames
        wPartyCount wPartySpecies wPartyMons wPartyMonOTs wPartyMonNicknames
        wPokedexCaught wPokedexSeen wPlayerName wPlayerID wPlayerData wPokemonData
        wPlayerTrademonSpecies wPlayerTrademonSenderName wPlayerTrademonOTName

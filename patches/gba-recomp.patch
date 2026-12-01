@@ -526,10 +526,10 @@ index 32db16d..281e1c4 100644
          suppress: 0,
 diff --git a/crates/recomp/src/solo_trade.rs b/crates/recomp/src/solo_trade.rs
 new file mode 100644
-index 0000000..3ae030a
+index 0000000..c0da16c
 --- /dev/null
 +++ b/crates/recomp/src/solo_trade.rs
-@@ -0,0 +1,1793 @@
+@@ -0,0 +1,1895 @@
 +//! GB Solo Legacy — Exchange Room receptionist for the Gen 3 games.
 +//!
 +//! At boot the cable-club attendant's script is redirected (in memory only,
@@ -1750,24 +1750,31 @@ index 0000000..3ae030a
 +    key_off: u32, // SaveBlock2 encryption key (0: money not encrypted)
 +    gfx: u8,
 +    gyms: &'static [Gym3],
++    opponent: u32,    // gTrainerBattleOpponent(_A)
++    party_count: u32, // gEnemyPartyCount
 +}
 +
 +const GYM3_ADDRS: &[Gym3Addrs] = &[
 +    Gym3Addrs { code: b"BPEE", version: 0, evo: 0x0832_531c, learnsets: 0x0832_937c, base_stats: 0x0832_03cc,
 +        moves: 0x0831_c898, exp: 0x0831_f72c, names: 0x0831_85c8, multi: 0x0858_b760, multi_count: 114,
-+        outcome: 0x0202_433a, money_off: 0x490, key_off: 0xAC, gfx: 68, gyms: GYMS_E },
++        outcome: 0x0202_433a, money_off: 0x490, key_off: 0xAC, gfx: 68, gyms: GYMS_E,
++        opponent: 0x0203_8bca, party_count: 0x0202_44ea },
 +    Gym3Addrs { code: b"AXVE", version: 2, evo: 0x0820_3b80, learnsets: 0x0820_7be0, base_stats: 0x081f_ec30,
 +        moves: 0x081f_b144, exp: 0x081f_df90, names: 0x081f_7184, multi: 0x083c_de1c, multi_count: 73,
-+        outcome: 0x0202_4d26, money_off: 0x490, key_off: 0, gfx: 68, gyms: GYMS_RS },
++        outcome: 0x0202_4d26, money_off: 0x490, key_off: 0, gfx: 68, gyms: GYMS_RS,
++        opponent: 0x0202_ff5e, party_count: 0x0300_45b8 },
 +    Gym3Addrs { code: b"AXPE", version: 0, evo: 0x0820_3af8, learnsets: 0x0820_7b58, base_stats: 0x081f_eba8,
 +        moves: 0x081f_b0bc, exp: 0x081f_df08, names: 0x081f_70fc, multi: 0x083c_de58, multi_count: 73,
-+        outcome: 0x0202_4d26, money_off: 0x490, key_off: 0, gfx: 68, gyms: GYMS_RS },
++        outcome: 0x0202_4d26, money_off: 0x490, key_off: 0, gfx: 68, gyms: GYMS_RS,
++        opponent: 0x0202_ff5e, party_count: 0x0300_45b8 },
 +    Gym3Addrs { code: b"BPRE", version: 0, evo: 0x0825_9754, learnsets: 0x0825_d7b4, base_stats: 0x0825_4784,
 +        moves: 0x0825_0c04, exp: 0x0825_3ae4, names: 0x0824_5ee0, multi: 0x083e_04b0, multi_count: 65,
-+        outcome: 0x0202_3e8a, money_off: 0x290, key_off: 0xF20, gfx: 29, gyms: GYMS_FRLG },
++        outcome: 0x0202_3e8a, money_off: 0x290, key_off: 0xF20, gfx: 29, gyms: GYMS_FRLG,
++        opponent: 0x0203_86ae, party_count: 0x0202_402a },
 +    Gym3Addrs { code: b"BPGE", version: 0, evo: 0x0825_9734, learnsets: 0x0825_d794, base_stats: 0x0825_4760,
 +        moves: 0x0825_0be0, exp: 0x0825_3ac0, names: 0x0824_5ebc, multi: 0x083e_02ec, multi_count: 65,
-+        outcome: 0x0202_3e8a, money_off: 0x290, key_off: 0xF20, gfx: 29, gyms: GYMS_FRLG },
++        outcome: 0x0202_3e8a, money_off: 0x290, key_off: 0xF20, gfx: 29, gyms: GYMS_FRLG,
++        opponent: 0x0203_86ae, party_count: 0x0202_402a },
 +];
 +
 +const GYMS_E: &[Gym3] = &[
@@ -1799,6 +1806,32 @@ index 0000000..3ae030a
 +    Gym3 { group: 14, num: 3, leader: 420, locals: [7, 0], double: false, trainers: &[280, 281, 282, 283, 462, 463, 464], jx: 11, jy: 23, extra: &[], name: "SABRINA" },
 +    Gym3 { group: 12, num: 0, leader: 419, locals: [8, 0], double: false, trainers: &[177, 178, 179, 180, 213, 214, 215], jx: 22, jy: 23, extra: &[], name: "BLAINE" },
 +    Gym3 { group: 5, num: 1, leader: 350, locals: [8, 0], double: false, trainers: &[296, 297, 322, 323, 324, 392, 400, 401], jx: 14, jy: 22, extra: &[], name: "GIOVANNI" },
++];
++
++// Top step (+25): the Leader gets a (semi-)legendary of the gym's type, the
++// gym trainers a strong Pokémon of that type (picked from their team), one
++// level above their strongest; a full team loses its weakest. Species ids.
++const LEGEND_HOENN: [&[u16]; 8] = [&[401], &[336], &[243], &[250], &[366], &[406], &[408, 407], &[404]];
++const EXTRA_HOENN: [[u16; 4]; 8] = [
++    [384, 391, 389, 76],  // Rock: Aggron, Armaldo, Cradily, Golem
++    [68, 307, 357, 237],  // Fighting: Machamp, Breloom, Medicham, Hitmontop
++    [338, 82, 101, 181],  // Electric: Manectric, Magneton, Electrode, Ampharos
++    [340, 321, 282, 59],  // Fire: Camerupt, Torkoal, Blaziken, Arcanine
++    [380, 372, 217, 143], // Normal: Zangoose, Exploud, Ursaring, Snorlax
++    [359, 227, 305, 310], // Flying: Altaria, Skarmory, Swellow, Pelipper
++    [400, 394, 65, 319],  // Psychic: Metagross, Gardevoir, Alakazam, Claydol
++    [329, 130, 331, 343], // Water: Milotic, Gyarados, Sharpedo, Walrein
++];
++const LEGEND_KANTO: [&[u16]; 8] = [&[142], &[245], &[145], &[251], &[94], &[150], &[146], &[405]];
++const EXTRA_KANTO: [[u16; 4]; 8] = [
++    [76, 139, 141, 112], // Rock
++    [130, 121, 91, 134], // Water
++    [26, 125, 135, 82],  // Electric
++    [45, 71, 103, 114],  // Grass
++    [34, 31, 89, 110],   // Poison
++    [65, 97, 80, 122],   // Psychic
++    [59, 6, 38, 136],    // Fire
++    [51, 34, 105, 28],   // Ground
 +];
 +
 +const GY_BASE: u32 = BASE + 0x2000;
@@ -2157,7 +2190,51 @@ index 0000000..3ae030a
 +            write_bytes(m, addr, &out);
 +        }
 +    }
++    if step >= 5 {
++        let kanto = std::ptr::eq(ga.gyms, GYMS_FRLG);
++        let leader = read16(m, ga.opponent) == ga.gyms[k].leader;
++        let first = read8(m, st.game.enemy_party + 84) as u16; // level of the first Pokémon
++        let pick: Vec<u16> = if leader {
++            (if kanto { LEGEND_KANTO[k] } else { LEGEND_HOENN[k] }).to_vec()
++        } else {
++            let list = if kanto { EXTRA_KANTO[k] } else { EXTRA_HOENN[k] };
++            vec![list[(first as usize + read8(m, ga.party_count) as usize) % 4]]
++        };
++        for sp in pick {
++            add_top_mon(m, st, ga, sp);
++        }
++    }
 +    eprintln!("[SOLO] Gym: team +{} levels", 5 * step);
++}
++
++/// Top step: `species` joins the enemy team (or replaces its weakest), one
++/// level above its strongest.
++fn add_top_mon(m: &mut Machine, st: &State, ga: &Gym3Addrs, species: u16) {
++    let addr = |i: u32| st.game.enemy_party + i * PARTY_MON;
++    let mut n = 0u32;
++    while n < 6 && read8(m, addr(n) + 84) != 0 {
++        n += 1;
++    }
++    if n == 0 {
++        return;
++    }
++    let (mut strongest, mut weakest) = (0u16, 0u32);
++    for i in 0..n {
++        let lv = read8(m, addr(i) + 84);
++        strongest = strongest.max(lv as u16);
++        if lv < read8(m, addr(weakest) + 84) {
++            weakest = i;
++        }
++    }
++    let slot = if n < 6 { n } else { weakest };
++    let template = read_bytes(m, addr(if n < 6 { n - 1 } else { slot }), 100);
++    if let Some(out) = build_mon(m, ga, &template, 0, false, Some((species, strongest + 1))) {
++        write_bytes(m, addr(slot), &out);
++        if n < 6 {
++            write8(m, ga.party_count, (n + 1) as u8);
++        }
++        eprintln!("[SOLO] Gym: top step, species {} level {}", species, strongest + 1);
++    }
 +}
 +
 +fn gym_battle_end(m: &mut Machine, st: &mut State, ga: &Gym3Addrs) {
@@ -2177,6 +2254,14 @@ index 0000000..3ae030a
 +/// One party Pokémon, `bonus` levels higher: species evolved, new moves,
 +/// experience and stats recomputed, data re-encrypted with a new checksum.
 +fn scale_mon(m: &mut Machine, ga: &Gym3Addrs, mon: &[u8], bonus: u16, others: bool) -> Option<Vec<u8>> {
++    build_mon(m, ga, mon, bonus, others, None)
++}
++
++/// `scale_mon`, or with `force` = (species, level): that Pokémon built on
++/// the template `mon` (same personality, IVs, EVs), moves learned from
++/// scratch, no held item, species name.
++fn build_mon(m: &mut Machine, ga: &Gym3Addrs, mon: &[u8], bonus: u16, others: bool,
++             force: Option<(u16, u16)>) -> Option<Vec<u8>> {
 +    const ORDER: [[u8; 4]; 24] = [
 +        [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 3, 1, 2], [0, 2, 3, 1], [0, 3, 2, 1],
 +        [1, 0, 2, 3], [1, 0, 3, 2], [2, 0, 1, 3], [3, 0, 1, 2], [2, 0, 3, 1], [3, 0, 2, 1],
@@ -2204,13 +2289,24 @@ index 0000000..3ae030a
 +    if species == 0 || species > 411 || level == 0 || sub[3][7] & 0x40 != 0 {
 +        return None; // empty, unknown or egg
 +    }
-+    let nl = (level + bonus).min(100);
-+    let sp2 = gym_evolve(m, ga, species, nl, pid, others);
++    let fresh = force.is_some();
++    let (sp2, nl) = match force {
++        Some((sp, lv)) => (sp, lv.clamp(1, 100)),
++        None => {
++            let nl = (level + bonus).min(100);
++            (gym_evolve(m, ga, species, nl, pid, others), nl)
++        }
++    };
 +    let base = ga.base_stats + sp2 as u32 * 28;
 +    // moves learned between the old and the new level
 +    let mut moves = [0u16; 4];
-+    for (k, mv) in moves.iter_mut().enumerate() {
-+        *mv = u16::from_le_bytes([sub[1][2 * k], sub[1][2 * k + 1]]);
++    if !fresh {
++        for (k, mv) in moves.iter_mut().enumerate() {
++            *mv = u16::from_le_bytes([sub[1][2 * k], sub[1][2 * k + 1]]);
++        }
++    } else {
++        sub[0][2..4].copy_from_slice(&0u16.to_le_bytes()); // held item
++        sub[3][7] &= 0x7F; // first ability
 +    }
 +    let mut p = read32(m, ga.learnsets + sp2 as u32 * 4);
 +    for _ in 0..64 {
@@ -2220,7 +2316,7 @@ index 0000000..3ae030a
 +        }
 +        p += 2;
 +        let (lv, mv) = (e >> 9, e & 0x1FF);
-+        if lv <= level || lv > nl || moves.contains(&mv) {
++        if (!fresh && lv <= level) || lv > nl || moves.contains(&mv) {
 +            continue;
 +        }
 +        match moves.iter().position(|&x| x == 0) {
@@ -2243,7 +2339,13 @@ index 0000000..3ae030a
 +    sub[0][4..8].copy_from_slice(&exp.to_le_bytes());
 +    let mut out = mon.to_vec();
 +    // nickname = old species name -> new species name
-+    if sp2 != species {
++    if fresh {
++        let new = read_bytes(m, ga.names + sp2 as u32 * 11, 11);
++        let nlen = new.iter().position(|&b| b == 0xFF).unwrap_or(10).min(10);
++        for i in 0..10 {
++            out[8 + i] = if i < nlen { new[i] } else { 0xFF };
++        }
++    } else if sp2 != species {
 +        let old = read_bytes(m, ga.names + species as u32 * 11, 11);
 +        let len = old.iter().position(|&b| b == 0xFF).unwrap_or(10).min(10);
 +        if out[8..8 + len] == old[..len] && (len == 10 || out[8 + len] == 0xFF) {

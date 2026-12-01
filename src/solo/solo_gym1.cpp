@@ -172,6 +172,9 @@ void write16be(GBContext* ctx, uint16_t a, unsigned v) {
     gb_write8(ctx, (uint16_t)(a + 1), (uint8_t)v);
 }
 
+void write_mon(GBContext* ctx, int game, const Symbols& s, const Rom& r, int i, uint8_t sp2, int nl,
+               const uint8_t moves[4]);
+
 /* Un Pokémon de l'équipe adverse, +bonus niveaux. */
 void scale_mon(GBContext* ctx, int game, const Symbols& s, const Rom& r, int i, int bonus, bool stones) {
     const uint16_t mon = (uint16_t)(s.wEnemyMons + i * PARTYMON_LENGTH);
@@ -188,7 +191,16 @@ void scale_mon(GBContext* ctx, int game, const Symbols& s, const Rom& r, int i, 
     natural_moves(game, s, r, sp2, nl, moves);
     for (int k = 0; k < 4; k++) /* coup spécial (champions) : gardé à sa place */
         if (old_moves[k] && !knows_naturally(game, s, r, sp, level, old_moves[k])) moves[k] = old_moves[k];
+    write_mon(ctx, game, s, r, i, sp2, nl, moves);
+}
 
+/* Écrit le Pokémon i de l'équipe adverse : espèce, niveau, types, capacités
+ * et PP, statistiques (DV et exp. stat gardés). */
+void write_mon(GBContext* ctx, int game, const Symbols& s, const Rom& r, int i, uint8_t sp2, int nl,
+               const uint8_t moves[4]) {
+    const uint16_t mon = (uint16_t)(s.wEnemyMons + i * PARTYMON_LENGTH);
+    const size_t base = base_of(game, s, r, sp2);
+    if (!base) return;
     gb_write8(ctx, mon, sp2);
     gb_write8(ctx, (uint16_t)(s.wEnemyPartyCount + 1 + i), sp2);
     gb_write8(ctx, (uint16_t)(mon + MON_BOX_LEVEL), (uint8_t)nl);
@@ -214,6 +226,57 @@ void scale_mon(GBContext* ctx, int game, const Symbols& s, const Rom& r, int i, 
         write16be(ctx, (uint16_t)(mon + MON_MAXHP + 2 * k), v);
         if (k == 0) write16be(ctx, (uint16_t)(mon + MON_HP), v);
     }
+}
+
+/* --- Palier maximal : un Pokémon de plus ------------------------------------
+ * Champion : un (semi-)légendaire de son type ; dresseurs : un Pokémon fort du
+ * type de l'arène (choisi selon l'équipe). Niveau : le plus fort de l'équipe + 1.
+ * Équipe pleine : il remplace le plus faible. Numéros du Pokédex. */
+const uint8_t kLegend1[GYM1_COUNT] = {142, 131, 145, 3, 94, 150, 146, 112};
+const uint8_t kExtra1[GYM1_COUNT][4] = {
+    {76, 139, 141, 112}, /* Roche : Grolem, Amonistar, Kabutops, Rhinoféros */
+    {130, 121, 91, 134}, /* Eau : Léviator, Staross, Crustabri, Aquali */
+    {26, 125, 135, 82},  /* Électrik : Raichu, Élektek, Voltali, Magnéton */
+    {45, 71, 103, 114},  /* Plante : Rafflesia, Empiflor, Noadkoko, Saquedeneu */
+    {34, 31, 89, 110},   /* Poison : Nidoking, Nidoqueen, Grotadmorv, Smogogo */
+    {65, 97, 80, 122},   /* Psy : Alakazam, Hypnomade, Flagadoss, M. Mime */
+    {59, 6, 38, 136},    /* Feu : Arcanin, Dracaufeu, Feunard, Pyroli */
+    {51, 34, 105, 28},   /* Sol : Triopikeur, Nidoking, Ossatueur, Sablaireau */
+};
+
+uint8_t internal_of(int game, const Rom& r, int dex) {
+    for (int sp = 1; sp <= 190; sp++)
+        if (pokedex_number(game, r.p, r.n, (uint8_t)sp) == dex) return (uint8_t)sp;
+    return 0;
+}
+
+/* Ajoute (ou met à la place du plus faible) le Pokémon du palier maximal. */
+void add_top_tier_mon(GBContext* ctx, int game, const Symbols& s, const Rom& r, int g, bool leader) {
+    const int n = gb_read8(ctx, s.wEnemyPartyCount);
+    if (n < 1 || n > PARTY_LENGTH) return;
+    int strongest = 0, weakest = 0;
+    for (int i = 0; i < n; i++) {
+        const int lv = gb_read8(ctx, (uint16_t)(s.wEnemyMons + i * PARTYMON_LENGTH + MON_LEVEL));
+        if (lv > strongest) strongest = lv;
+        if (lv < gb_read8(ctx, (uint16_t)(s.wEnemyMons + weakest * PARTYMON_LENGTH + MON_LEVEL))) weakest = i;
+    }
+    const int first = gb_read8(ctx, (uint16_t)(s.wEnemyPartyCount + 1));
+    const uint8_t sp = internal_of(game, r, leader ? kLegend1[g] : kExtra1[g][(first + n) % 4]);
+    if (!sp || !base_of(game, s, r, sp)) return;
+    int slot = weakest;
+    if (n < PARTY_LENGTH) {
+        slot = n;
+        for (int b = 0; b < PARTYMON_LENGTH; b++) /* DV, exp. stat, etc. du dernier */
+            gb_write8(ctx, (uint16_t)(s.wEnemyMons + n * PARTYMON_LENGTH + b),
+                      gb_read8(ctx, (uint16_t)(s.wEnemyMons + (n - 1) * PARTYMON_LENGTH + b)));
+        gb_write8(ctx, s.wEnemyPartyCount, (uint8_t)(n + 1));
+        gb_write8(ctx, (uint16_t)(s.wEnemyPartyCount + 2 + n), 0xFF);
+    }
+    const int nl = strongest + 1 > 100 ? 100 : strongest + 1;
+    uint8_t moves[4];
+    natural_moves(game, s, r, sp, nl, moves);
+    write_mon(ctx, game, s, r, slot, sp, nl, moves);
+    fprintf(stderr, "[SOLO] Arène : palier max, %s n°%d niv. %d\n", leader ? "légendaire" : "renfort", sp, nl);
 }
 
 int bcd_get(GBContext* ctx, uint16_t a, int n) {
@@ -311,8 +374,11 @@ extern "C" GBNativeStatus solo_trainer_read(GBNativeCall* call, int game) {
     const int n = gb_read8(ctx, s.wEnemyPartyCount);
     if (n < 1 || n > PARTY_LENGTH) return GB_NATIVE_STATUS_OK;
     for (int i = 0; i < n; i++) scale_mon(ctx, game, s, r, i, 5 * tier, tier >= 2);
+    if (tier >= GYM1_MAX_TIER)
+        add_top_tier_mon(ctx, game, s, r, g, gb_read8(ctx, s.wCurOpponent) == kGyms1[g].opp);
     /* argent : base x niveau du dernier Pokémon, +20 % par palier */
-    const int last = gb_read8(ctx, (uint16_t)(s.wEnemyMons + (n - 1) * PARTYMON_LENGTH + MON_LEVEL));
+    const int n2 = gb_read8(ctx, s.wEnemyPartyCount);
+    const int last = gb_read8(ctx, (uint16_t)(s.wEnemyMons + (n2 - 1) * PARTYMON_LENGTH + MON_LEVEL));
     gb_write8(ctx, s.wCurEnemyLevel, (uint8_t)last);
     long money = (long)bcd_get(ctx, s.wTrainerBaseMoney, 2) * last * (100 + 20 * tier) / 100;
     if (money > 999999) money = 999999;

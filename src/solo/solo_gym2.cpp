@@ -448,6 +448,8 @@ void write16be(GBContext* ctx, uint16_t a, unsigned v) {
     gb_write8(ctx, (uint16_t)(a + 1), (uint8_t)v);
 }
 
+void write_mon(GBContext* ctx, const Symbols2& s, const Rom& r, int i, uint8_t sp2, int nl, const uint8_t mv[4]);
+
 void scale_mon(GBContext* ctx, const Symbols2& s, const Rom& r, int i, int bonus, bool others) {
     const uint16_t mon = (uint16_t)(s.wOTPartyMons + i * PARTYMON2_LENGTH_);
     const uint8_t sp = gb_read8(ctx, mon);
@@ -476,6 +478,14 @@ void scale_mon(GBContext* ctx, const Symbols2& s, const Rom& r, int i, int bonus
         }
         mv[slot] = m;
     }
+    write_mon(ctx, s, r, i, sp2, nl, mv);
+}
+
+/* Écrit le Pokémon i de l'équipe adverse : espèce, niveau, capacités et PP,
+ * statistiques (DV et exp. stat gardés). */
+void write_mon(GBContext* ctx, const Symbols2& s, const Rom& r, int i, uint8_t sp2, int nl, const uint8_t mv[4]) {
+    const uint16_t mon = (uint16_t)(s.wOTPartyMons + i * PARTYMON2_LENGTH_);
+    const size_t base = rom_offset(s.BaseData) + (size_t)(sp2 - 1) * BASE2_SIZE;
     gb_write8(ctx, mon, sp2);
     gb_write8(ctx, (uint16_t)(s.wOTPartySpecies + i), sp2);
     gb_write8(ctx, (uint16_t)(mon + M_LEVEL), (uint8_t)nl);
@@ -498,6 +508,81 @@ void scale_mon(GBContext* ctx, const Symbols2& s, const Rom& r, int i, int bonus
         if (k == 0) write16be(ctx, (uint16_t)(mon + M_HP), v);
     }
     (void)BASE2_TYPES;
+}
+
+/* --- Palier maximal : un Pokémon de plus (voir solo_gym1.cpp) ------------- */
+const uint8_t kLegend2[GYM2_COUNT] = {249, 212, 143, 94, 237, 227, 144, 149,
+                                      142, 245, 243, 251, 169, 150, 244, 248};
+const uint8_t kExtra2[GYM2_COUNT][4] = {
+    {18, 22, 164, 85},    /* Vol : Roucarnage, Rapasdepic, Noarfang, Dodrio */
+    {214, 123, 127, 168}, /* Insecte : Scarhino, Insécateur, Scarabrute, Migalos */
+    {241, 128, 217, 115}, /* Normal : Écrémeuh, Tauros, Ursaring, Kangourex */
+    {94, 200, 93, 200},   /* Spectre : Ectoplasma, Feuforêve, Spectrum */
+    {68, 106, 107, 62},   /* Combat : Mackogneur, Kicklee, Tygnon, Tartard */
+    {208, 227, 82, 205},  /* Acier (pas de dresseurs) */
+    {131, 87, 91, 221},   /* Glace : Lokhlass, Lamantine, Crustabri, Cochignon */
+    {230, 148, 130, 148}, /* Dragon : Hyporoi, Draco, Léviator */
+    {76, 139, 141, 112},  /* Roche */
+    {130, 121, 171, 195}, /* Eau : Léviator, Staross, Lanturn, Maraiste */
+    {125, 135, 181, 82},  /* Électrik : Élektek, Voltali, Pharamp, Magnéton */
+    {45, 71, 182, 189},   /* Plante : Rafflesia, Empiflor, Joliflor, Cotovol */
+    {34, 89, 110, 168},   /* Poison : Nidoking, Grotadmorv, Smogogo, Migalos */
+    {65, 196, 178, 199},  /* Psy : Alakazam, Mentali, Xatu, Roigada */
+    {59, 6, 157, 136},    /* Feu (pas de dresseurs) */
+    {130, 103, 59, 65},   /* Blue (pas de dresseurs) */
+};
+
+void natural_moves(const Symbols2& s, const Rom& r, uint8_t sp, int level, uint8_t mv[4]) {
+    memset(mv, 0, 4);
+    size_t o = learnset_of(s, r, sp);
+    for (int guard = 0; guard < 64 && r.at(o) != 0; guard++, o += 2) {
+        if (r.at(o) > level) continue;
+        const uint8_t m = r.at(o + 1);
+        bool known = false;
+        for (int k = 0; k < 4; k++) known = known || mv[k] == m;
+        if (known) continue;
+        int slot = -1;
+        for (int k = 0; k < 4 && slot < 0; k++)
+            if (mv[k] == 0) slot = k;
+        if (slot < 0) {
+            memmove(mv, mv + 1, 3);
+            slot = 3;
+        }
+        mv[slot] = m;
+    }
+}
+
+void add_top_tier_mon(GBContext* ctx, const Symbols2& s, const Rom& r, int g, bool leader) {
+    const int n = gb_read8(ctx, s.wOTPartyCount);
+    if (n < 1 || n > PARTY_LENGTH) return;
+    auto level_of = [&](int i) { return (int)gb_read8(ctx, (uint16_t)(s.wOTPartyMons + i * PARTYMON2_LENGTH_ + M_LEVEL)); };
+    int strongest = 0, weakest = 0;
+    for (int i = 0; i < n; i++) {
+        if (level_of(i) > strongest) strongest = level_of(i);
+        if (level_of(i) < level_of(weakest)) weakest = i;
+    }
+    const uint8_t first = gb_read8(ctx, s.wOTPartySpecies);
+    const uint8_t sp = leader ? kLegend2[g] : kExtra2[g][(first + n) % 4];
+    int slot = weakest;
+    if (n < PARTY_LENGTH) {
+        slot = n;
+        for (int b = 0; b < PARTYMON2_LENGTH_; b++) /* DV, exp. stat, etc. du dernier */
+            gb_write8(ctx, (uint16_t)(s.wOTPartyMons + n * PARTYMON2_LENGTH_ + b),
+                      gb_read8(ctx, (uint16_t)(s.wOTPartyMons + (n - 1) * PARTYMON2_LENGTH_ + b)));
+        gb_write8(ctx, s.wOTPartyCount, (uint8_t)(n + 1));
+        gb_write8(ctx, (uint16_t)(s.wOTPartySpecies + n + 1), 0xFF);
+    }
+    gb_write8(ctx, (uint16_t)(s.wOTPartyMons + slot * PARTYMON2_LENGTH_ + 1), 0); /* pas d'objet */
+    const int nl = strongest + 1 > 100 ? 100 : strongest + 1;
+    uint8_t mv[4];
+    natural_moves(s, r, sp, nl, mv);
+    write_mon(ctx, s, r, slot, sp, nl, mv);
+    /* surnom = nom de l'espèce (10 caractères, fin $50) */
+    const size_t name = rom_offset(s.PokemonNames) + (size_t)(sp - 1) * 10;
+    const uint16_t nick = (uint16_t)(s.wOTPartyMonNicknames + slot * 11);
+    for (int k = 0; k < 10; k++) gb_write8(ctx, (uint16_t)(nick + k), r.at(name + k));
+    gb_write8(ctx, (uint16_t)(nick + 10), 0x50);
+    fprintf(stderr, "[SOLO] Arène : palier max, %s n°%d niv. %d\n", leader ? "légendaire" : "renfort", sp, nl);
 }
 
 }  // namespace
@@ -554,7 +639,9 @@ void gym2_trainer_read(GBContext* ctx, int game) {
     const int n = gb_read8(ctx, s.wOTPartyCount);
     if (n < 1 || n > PARTY_LENGTH) return;
     for (int i = 0; i < n; i++) scale_mon(ctx, s, r, i, 5 * tier, tier >= 2);
-    const int last = gb_read8(ctx, (uint16_t)(s.wOTPartyMons + (n - 1) * PARTYMON2_LENGTH_ + M_LEVEL));
+    if (tier >= MAX_TIER) add_top_tier_mon(ctx, s, r, g, gb_read8(ctx, s.wOtherTrainerClass) == kGyms2[g].cls);
+    const int n2 = gb_read8(ctx, s.wOTPartyCount);
+    const int last = gb_read8(ctx, (uint16_t)(s.wOTPartyMons + (n2 - 1) * PARTYMON2_LENGTH_ + M_LEVEL));
     gb_write8(ctx, s.wCurPartyLevel, (uint8_t)last);
     long money = (long)gb_read8(ctx, s.wEnemyTrainerBaseReward) * last * (100 + 20 * tier) / 100;
     if (money > 999999) money = 999999;

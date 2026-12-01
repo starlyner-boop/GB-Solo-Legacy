@@ -128,6 +128,10 @@ folder and **trading between your own save files**:
 - Each extra 5 levels gives **20 % more prize money**. "5 LV UP" is open right
   away; beating the Leader at a level opens the next one. Talk to the reporter
   again to call off a challenge. No badge or TM is given again.
+- At the top level ("25 LV UP"), the Leader brings a **(semi-)legendary of the
+  gym's type** (Zapdos for Lt. Surge, Kyogre for Juan, Latios and Latias for
+  Tate & Liza...) and every gym trainer a strong Pokémon of that type, one
+  level above their strongest. A full team swaps out its weakest Pokémon.
 - 8 gyms in Red / Blue / Yellow, 16 in Gold / Silver / Crystal, 8 in each Gen 3
   game (Tate & Liza's is a double battle).
 

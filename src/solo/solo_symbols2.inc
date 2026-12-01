@@ -23,6 +23,7 @@ uint16_t wScriptPos;
 uint16_t wCurPartyMon;
 uint16_t wPokemonWithdrawDepositParameter;
 uint16_t wOTPartyMons;
+uint16_t wOTPartyMonNicknames;
 uint16_t wPartyCount;
 uint16_t wPartySpecies;
 uint16_t wPartyMons;
@@ -112,6 +113,7 @@ uint16_t wMapEventsPointer;
         .wCurPartyMon = 0xd005,
         .wPokemonWithdrawDepositParameter = 0xd008,
         .wOTPartyMons = 0xdd5d,
+        .wOTPartyMonNicknames = 0xdebf,
         .wPartyCount = 0xda22,
         .wPartySpecies = 0xda23,
         .wPartyMons = 0xda2a,
@@ -201,6 +203,7 @@ uint16_t wMapEventsPointer;
         .wCurPartyMon = 0xd005,
         .wPokemonWithdrawDepositParameter = 0xd008,
         .wOTPartyMons = 0xdd5d,
+        .wOTPartyMonNicknames = 0xdebf,
         .wPartyCount = 0xda22,
         .wPartySpecies = 0xda23,
         .wPartyMons = 0xda2a,
@@ -290,6 +293,7 @@ uint16_t wMapEventsPointer;
         .wCurPartyMon = 0xd109,
         .wPokemonWithdrawDepositParameter = 0xd10b,
         .wOTPartyMons = 0xd288,
+        .wOTPartyMonNicknames = 0xd3ea,
         .wPartyCount = 0xdcd7,
         .wPartySpecies = 0xdcd8,
         .wPartyMons = 0xdcdf,

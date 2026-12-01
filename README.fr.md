@@ -133,6 +133,11 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 - Chaque palier de 5 niveaux donne **20 % d'argent en plus**. « 5 LV UP » est
   ouvert d'office ; battre le champion à un palier ouvre le suivant. Reparle à
   la journaliste pour annuler un défi. Ni badge ni CT ne sont redonnés.
+- Au palier maximal (« 25 LV UP »), le champion aligne un **(semi-)légendaire
+  du type de l'arène** (Électhor pour Major Bob, Kyogre pour Marc, Latios et
+  Latias pour Lévy et Tatia...) et chaque dresseur de l'arène un Pokémon fort
+  de ce type, un niveau au-dessus de son meilleur. Une équipe pleine laisse sa
+  place au plus faible.
 - 8 arènes dans Rouge / Bleu / Jaune, 16 dans Or / Argent / Cristal, 8 dans
   chaque jeu de 3e génération (Lévy et Tatia : combat double).
 
