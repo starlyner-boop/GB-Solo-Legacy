@@ -96,6 +96,7 @@ target_sources(GBSoloLegacy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_ball.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gym1.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gym2.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_soundpace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_home.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_convert.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen3.cpp
