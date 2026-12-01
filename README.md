@@ -141,7 +141,7 @@ folder and **trading between your own save files**:
   once all five are done.
 - Red / Blue / Yellow: beat the first four gyms at the top level and the
   Pokémon League calls you to PROF.OAK's lab, where **Jessica** wants to see who
-  this unknown trainer is. Her varied team is 5 levels above your best Pokémon.
+  this unknown trainer is. Her varied team is level 50.
 - 8 gyms in Red / Blue / Yellow, 16 in Gold / Silver / Crystal, 8 in each Gen 3
   game (Tate & Liza's is a double battle).
 

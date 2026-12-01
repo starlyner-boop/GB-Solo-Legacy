@@ -315,16 +315,11 @@ void draw_badge_stars(GBContext* ctx, int game) {
 int bcd_get(GBContext* ctx, uint16_t a, int n);
 void bcd_put(GBContext* ctx, uint16_t a, int n, int v);
 
-/* Équipe de Jessica : 6 Pokémon variés au niveau du meilleur du joueur + 5. */
+/* Équipe de Jessica : 6 Pokémon variés au niveau 50 (le niveau du joueur + 5
+ * était beaucoup trop fort, choix de l'utilisateur). */
 void jessica_team(GBContext* ctx, int game, const Symbols& s, const Rom& r) {
     static const uint8_t kDex[6] = {130, 65, 59, 143, 135, 149}; /* Léviator, Alakazam, Arcanin, Ronflex, Voltali, Dracolosse */
-    int best = 5;
-    const int pc = gb_read8(ctx, s.wPartyCount);
-    for (int i = 0; i < pc && i < PARTY_LENGTH; i++) {
-        const int lv = gb_read8(ctx, (uint16_t)(s.wPartyMons + i * PARTYMON_LENGTH + MON_LEVEL));
-        if (lv > best) best = lv;
-    }
-    const int nl = best + 5 > 100 ? 100 : best + 5;
+    const int nl = 50;
     const int n = gb_read8(ctx, s.wEnemyPartyCount);
     if (n < 1) return;
     for (int i = 1; i < PARTY_LENGTH; i++) /* données (DV...) du premier */

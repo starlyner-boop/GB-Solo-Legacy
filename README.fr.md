@@ -146,8 +146,7 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   paires de petites quand les cinq sont faits.
 - Rouge / Bleu / Jaune : bats les quatre premières arènes au palier maximal et
   la Ligue Pokémon t'appelle au labo du Prof. Chen, où **Jessica** veut voir qui
-  est ce dresseur inconnu. Son équipe variée a 5 niveaux de plus que ton
-  meilleur Pokémon.
+  est ce dresseur inconnu. Son équipe variée est au niveau 50.
 - 8 arènes dans Rouge / Bleu / Jaune, 16 dans Or / Argent / Cristal, 8 dans
   chaque jeu de 3e génération (Lévy et Tatia : combat double).
 

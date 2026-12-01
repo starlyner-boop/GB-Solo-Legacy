@@ -1781,7 +1781,7 @@ namespace {
  * Les 4 premières arènes battues au palier maximal : la Ligue appelle et envoie
  * le joueur au labo du Prof. Chen. Jessica y attend (case 6,8) et veut se
  * mesurer à ce dresseur inconnu qui a battu 4 champions à pleine puissance.
- * Équipe variée au niveau du meilleur Pokémon du joueur + 5 (solo_gym1.cpp).
+ * Équipe variée au niveau 50 (solo_gym1.cpp).
  * Drapeaux libres : $7C0 appel reçu, $7C1 Jessica battue. */
 constexpr uint8_t MAP_OAKS_LAB = 0x28, JESS_SPRITE = 0x06 /* SPRITE_COOLTRAINER_F */, JESS_X = 6, JESS_Y = 8;
 constexpr int FLAG_LEAGUE_CALL = 0x7C0, FLAG_JESSICA = 0x7C1;
