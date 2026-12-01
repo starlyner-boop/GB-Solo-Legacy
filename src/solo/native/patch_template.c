@@ -91,6 +91,18 @@ GB_NATIVE_REPLACEMENT(solo_@ID@_victory) {
     return solo_victory(call, @GAME@);
 }
 
+GBNativeReplaceResult solo_palette_cmd(GBNativeCall* call, int game);
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_palette_cmd) {
+    return solo_palette_cmd(call, @GAME@);
+}
+
+GBNativeReplaceResult solo_win_text(GBNativeCall* call, int game);
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_win_text) {
+    return solo_win_text(call, @GAME@);
+}
+
 GBNativeReplaceResult solo_sound_engine(GBNativeCall* call, int game);
 GBNativeReplaceResult solo_sound_fade(GBNativeCall* call, int game);
 

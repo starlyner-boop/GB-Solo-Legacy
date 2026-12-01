@@ -329,6 +329,7 @@ Layout write_scripts(GBContext* ctx, int game, const Symbols2& s, int g) {
 struct State {
     int game = -1, gym = -1;
     Layout lay;
+    int won_gym = -1, won_tier = 0; /* champion battu à l'instant (texte de victoire) */
 } g_st;
 
 /* Champion : dresseur à notre en-tête (revanche) ou objet d'origine. */
@@ -608,6 +609,7 @@ void gym2_frame(GBContext* ctx, int game) {
     const int g = g_st.gym;
     if (gym_of_map(ctx, s, false) != g) return;
     if (cmd == 0xFF) { /* revanche annulée */
+        for (int k = 0; k < kGyms2[g].ntrainers; k++) set_flag(ctx, s, kGyms2[g].trainers[k], true);
         set_flag(ctx, s, FLAG_ON, false);
         set_flag(ctx, s, FLAG_DONE, true);
         put_bits(ctx, s, FLAG_ACTIVE_GYM, 5, 0);
@@ -659,12 +661,46 @@ void gym2_trainer_won(GBContext* ctx, int game) {
     const int tier = active_tier(ctx, s, g);
     if (tier < 0 || gb_read8(ctx, s.wOtherTrainerClass) != kGyms2[g].cls) return;
     if (tier > best(ctx, s, g)) put_bits(ctx, s, FLAG_BEST + 3 * g, 3, tier);
+    /* dresseurs de l'arène hors jeu jusqu'à la prochaine revanche */
+    for (int k = 0; k < kGyms2[g].ntrainers; k++) set_flag(ctx, s, kGyms2[g].trainers[k], true);
     set_flag(ctx, s, FLAG_ON, false);
     set_flag(ctx, s, FLAG_DONE, true);
     set_flag(ctx, s, FLAG_WON, true);
     put_bits(ctx, s, FLAG_ACTIVE_GYM, 5, 0);
     route_leader(ctx, s, g, false); /* le script d'après-combat en cours continue */
+    g_st.won_gym = g;
+    g_st.won_tier = tier;
     fprintf(stderr, "[SOLO] Arène : %s battu à +%d niveaux\n", kGyms2[g].leader, 5 * tier);
+}
+
+/* Avant PrintWinLossText, champion d'une revanche battu à l'instant : le texte
+ * de victoire de notre en-tête est dans wOTPartyMons, écrasé par l'équipe
+ * adverse pendant le combat. Le combat est fini : on y réécrit le texte (celui
+ * du palier maximal parle du légendaire) et on y fait pointer le jeu. */
+void gym2_win_text(GBContext* ctx, int game) {
+    if (game_gen(game) != 2 || g_st.won_gym < 0) return;
+    const int g = g_st.won_gym, tier = g_st.won_tier;
+    g_st.won_gym = -1;
+    const Symbols2& s = symbols2(game);
+    static const char* const kMon[GYM2_COUNT] = {"LUGIA", "SCIZOR", "SNORLAX", "GENGAR", "HITMONTOP", "SKARMORY",
+                                                 "ARTICUNO", "DRAGONITE", "AERODACTYL", "SUICUNE", "RAIKOU",
+                                                 "CELEBI", "CROBAT", "MEWTWO", "ENTEI", "TYRANITAR"};
+    static const bool kLegendary[GYM2_COUNT] = {true, false, false, false, false, false, true, false,
+                                                false, true, true, true, false, true, true, false};
+    uint8_t player[11];
+    for (int k = 0; k < 11; k++) player[k] = gb_read8(ctx, (uint16_t)(s.wPlayerName + k));
+    TextBuilder t;
+    if (tier >= MAX_TIER && kLegendary[g]) {
+        t.text("I can't believe").line("you beat my").para(std::string(kMon[g]) + "!").line("You're the real").cont("deal, ").name(player).text("!");
+    } else if (tier >= MAX_TIER) {
+        t.text("Even my full").line("power wasn't").para("enough... You're").line("incredible,").cont("").name(player).text("!");
+    } else {
+        t.text("Well done!");
+    }
+    const std::vector<uint8_t> text = t.done();
+    for (size_t k = 0; k < text.size(); k++) gb_write8(ctx, (uint16_t)(s.wOTPartyMons + k), text[k]);
+    gb_write8(ctx, s.wWinTextPointer, (uint8_t)s.wOTPartyMons);
+    gb_write8(ctx, (uint16_t)(s.wWinTextPointer + 1), (uint8_t)(s.wOTPartyMons >> 8));
 }
 
 }  // namespace solo

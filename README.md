@@ -132,6 +132,16 @@ folder and **trading between your own save files**:
   gym's type** (Zapdos for Lt. Surge, Kyogre for Juan, Latios and Latias for
   Tate & Liza...) and every gym trainer a strong Pokémon of that type, one
   level above their strongest. A full team swaps out its weakest Pokémon.
+  Beat a Leader at that level and they have a few words for you (about their
+  legendary, for those who have one).
+- Once the Leader is beaten (or the challenge called off), the other gym
+  trainers leave you alone again until the next rematch.
+- Red / Blue / Yellow: the trainer card shows a small star per level beaten
+  next to each badge number, and a big star between two pairs of small ones
+  once all five are done.
+- Red / Blue / Yellow: beat the first four gyms at the top level and the
+  Pokémon League calls you to PROF.OAK's lab, where **Jessica** wants to see who
+  this unknown trainer is. Her varied team is 5 levels above your best Pokémon.
 - 8 gyms in Red / Blue / Yellow, 16 in Gold / Silver / Crystal, 8 in each Gen 3
   game (Tate & Liza's is a double battle).
 

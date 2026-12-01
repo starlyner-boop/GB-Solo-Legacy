@@ -279,6 +279,75 @@ void add_top_tier_mon(GBContext* ctx, int game, const Symbols& s, const Rom& r, 
     fprintf(stderr, "[SOLO] Arène : palier max, %s n°%d niv. %d\n", leader ? "légendaire" : "renfort", sp, nl);
 }
 
+/* --- Étoiles des paliers sur la carte de dresseur (Rouge / Bleu / Jaune) ---
+ * Juste avant la palette de la carte (RunPaletteCommand, SET_PAL_TRAINER_CARD),
+ * les badges sont déjà dans wTileMap. À côté du numéro de chaque badge, trois
+ * cases libres : une petite étoile par palier battu (deux par case) ; les cinq
+ * paliers : une grosse étoile entre deux paires de petites. Motifs écrits dans
+ * les tuiles $70-$72 (noms des champions effacés, inutilisés). */
+constexpr uint8_t SET_PAL_TRAINER_CARD = 0x0D, STAR_TILE = 0x70;
+const uint8_t kStarTiles[3 * 16] = {0x00, 0x00, 0x00, 0x00, 0x40, 0x40, 0xE0, 0xE0, 0xA0, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0xEE, 0xEE, 0xAA, 0xAA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x10, 0x10, 0xFE, 0xFE, 0x7C, 0x7C, 0x38, 0x38, 0x6C, 0x6C, 0xC6, 0xC6, 0x00, 0x00};
+
+void draw_badge_stars(GBContext* ctx, int game) {
+    const Symbols& s = symbols(game);
+    if (!ctx->vram) return;
+    for (int b = 0; b < 3 * 16; b++) /* tuiles $70-$72 : vChars2 ($9000 + n x 16) */
+        ctx->vram[0x1000 + (STAR_TILE & 0x7F) * 16 + b] = kStarTiles[b];
+    for (int g = 0; g < GYM1_COUNT; g++) {
+        const int best = gym1_best(ctx, game, g);
+        if (best <= 0) continue;
+        const int row = g < 4 ? 11 : 14, x = 2 + 4 * (g % 4);
+        uint8_t t[3] = {0, 0, 0};
+        if (best >= GYM1_MAX_TIER) {
+            t[0] = STAR_TILE + 1; t[1] = STAR_TILE + 2; t[2] = STAR_TILE + 1;
+        } else {
+            for (int k = 0; k < 3; k++) {
+                const int n = best - 2 * k; /* étoiles restantes pour cette case */
+                if (n >= 2) t[k] = STAR_TILE + 1;
+                else if (n == 1) t[k] = STAR_TILE;
+            }
+        }
+        for (int k = 0; k < 3; k++)
+            if (t[k]) gb_write8(ctx, (uint16_t)(s.wTileMap + row * 20 + x + 1 + k), t[k]);
+    }
+}
+
+int bcd_get(GBContext* ctx, uint16_t a, int n);
+void bcd_put(GBContext* ctx, uint16_t a, int n, int v);
+
+/* Équipe de Jessica : 6 Pokémon variés au niveau du meilleur du joueur + 5. */
+void jessica_team(GBContext* ctx, int game, const Symbols& s, const Rom& r) {
+    static const uint8_t kDex[6] = {130, 65, 59, 143, 135, 149}; /* Léviator, Alakazam, Arcanin, Ronflex, Voltali, Dracolosse */
+    int best = 5;
+    const int pc = gb_read8(ctx, s.wPartyCount);
+    for (int i = 0; i < pc && i < PARTY_LENGTH; i++) {
+        const int lv = gb_read8(ctx, (uint16_t)(s.wPartyMons + i * PARTYMON_LENGTH + MON_LEVEL));
+        if (lv > best) best = lv;
+    }
+    const int nl = best + 5 > 100 ? 100 : best + 5;
+    const int n = gb_read8(ctx, s.wEnemyPartyCount);
+    if (n < 1) return;
+    for (int i = 1; i < PARTY_LENGTH; i++) /* données (DV...) du premier */
+        for (int b = 0; b < PARTYMON_LENGTH; b++)
+            gb_write8(ctx, (uint16_t)(s.wEnemyMons + i * PARTYMON_LENGTH + b), gb_read8(ctx, (uint16_t)(s.wEnemyMons + b)));
+    gb_write8(ctx, s.wEnemyPartyCount, PARTY_LENGTH);
+    gb_write8(ctx, (uint16_t)(s.wEnemyPartyCount + 1 + PARTY_LENGTH), 0xFF);
+    for (int i = 0; i < PARTY_LENGTH; i++) {
+        const uint8_t sp = internal_of(game, r, kDex[i]);
+        if (!sp) continue;
+        uint8_t moves[4];
+        natural_moves(game, s, r, sp, nl, moves);
+        write_mon(ctx, game, s, r, i, sp, nl, moves);
+    }
+    gb_write8(ctx, s.wCurEnemyLevel, (uint8_t)nl);
+    long money = (long)bcd_get(ctx, s.wTrainerBaseMoney, 2) * nl;
+    if (money > 999999) money = 999999;
+    bcd_put(ctx, s.wAmountMoneyWon, 3, (int)money);
+    static const uint8_t kName[8] = {0x89, 0x84, 0x92, 0x92, 0x88, 0x82, 0x80, 0x50}; /* JESSICA@ */
+    for (int k = 0; k < 8; k++) gb_write8(ctx, (uint16_t)(s.wTrainerName + k), kName[k]);
+    fprintf(stderr, "[SOLO] Jessica : 6 Pokémon niv. %d\n", nl);
+}
+
 int bcd_get(GBContext* ctx, uint16_t a, int n) {
     int v = 0;
     for (int k = 0; k < n; k++) {
@@ -341,6 +410,11 @@ bool gym1_start(GBContext* ctx, int game, int g, int tier) {
 
 void gym1_stop(GBContext* ctx, int game) {
     const Symbols& s = symbols(game);
+    /* fin du défi (victoire ou annulation) : dresseurs de l'arène de nouveau
+     * « battus », jusqu'à la prochaine revanche */
+    const int a = get_bits(ctx, s, FLAG_ACTIVE_GYM, 4);
+    if (a >= 1 && a <= GYM1_COUNT)
+        for (int k = 0; k < kGyms1[a - 1].trainer_count; k++) set_flag(ctx, s, kGyms1[a - 1].trainer_first + k, true);
     put_bits(ctx, s, FLAG_ACTIVE_GYM, 4, 0);
     put_bits(ctx, s, FLAG_ACTIVE_TIER, 3, 0);
 }
@@ -352,7 +426,9 @@ uint8_t gym1_giovanni_toggle(int game) { return game == GAME_YELLOW ? 31 : 32; }
 using namespace solo;
 
 namespace solo {
-void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g); /* solo_npc.cpp */
+void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g, int tier); /* solo_npc.cpp */
+bool jessica_battle(GBContext* ctx, int game);                                 /* solo_npc.cpp */
+void jessica_won(GBContext* ctx, int game);
 void gym2_trainer_read(GBContext* ctx, int game);                    /* solo_gym2.cpp */
 void gym2_trainer_won(GBContext* ctx, int game);
 }
@@ -363,6 +439,10 @@ extern "C" GBNativeStatus solo_trainer_read(GBNativeCall* call, int game) {
     GBContext* ctx = gb_native_context(call);
     if (game_gen(game) == 2) {
         gym2_trainer_read(ctx, game);
+        return GB_NATIVE_STATUS_OK;
+    }
+    if (ctx->rom && jessica_battle(ctx, game)) {
+        jessica_team(ctx, game, symbols(game), Rom{ctx->rom, ctx->rom_size});
         return GB_NATIVE_STATUS_OK;
     }
     const int g = gym1_here(ctx, game);
@@ -395,6 +475,10 @@ extern "C" GBNativeStatus solo_trainer_won(GBNativeCall* call, int game) {
         gym2_trainer_won(ctx, game);
         return GB_NATIVE_STATUS_OK;
     }
+    if (jessica_battle(ctx, game)) {
+        jessica_won(ctx, game);
+        return GB_NATIVE_STATUS_OK;
+    }
     const int g = gym1_here(ctx, game);
     if (g < 0) return GB_NATIVE_STATUS_OK;
     const int tier = gym1_active_tier(ctx, game, g);
@@ -403,7 +487,7 @@ extern "C" GBNativeStatus solo_trainer_won(GBNativeCall* call, int game) {
     if (tier > gym1_best(ctx, game, g)) put_bits(ctx, s, FLAG_TIERS + 3 * g, 3, tier);
     gym1_stop(ctx, game);
     gb_write8(ctx, s.wGymLeaderNo, 0);
-    gym1_leader_beaten_in_rematch(ctx, game, g);
+    gym1_leader_beaten_in_rematch(ctx, game, g, tier);
     fprintf(stderr, "[SOLO] Arène : %s battu à +%d niveaux\n", kGyms1[g].leader, 5 * tier);
     return GB_NATIVE_STATUS_OK;
 }
@@ -414,5 +498,23 @@ extern "C" GBNativeStatus solo_trainer_won(GBNativeCall* call, int game) {
  * recompilateur en fait un saut interne et un crochet posé dessus ne part jamais. */
 extern "C" GBNativeReplaceResult solo_victory(GBNativeCall* call, int game) {
     (void)solo_trainer_won(call, game);
+    return gb_native_call_original(call);
+}
+
+namespace solo {
+void gym2_win_text(GBContext* ctx, int game); /* solo_gym2.cpp */
+}
+
+/* Gen 1 : avant RunPaletteCommand ; carte de dresseur -> étoiles des paliers. */
+extern "C" GBNativeReplaceResult solo_palette_cmd(GBNativeCall* call, int game) {
+    GBContext* ctx = gb_native_context(call);
+    if (game >= 0 && game < GB_GAME_COUNT && game_gen(game) == 1 && ctx->b == SET_PAL_TRAINER_CARD)
+        draw_badge_stars(ctx, game);
+    return gb_native_call_original(call);
+}
+
+/* Gen 2 : avant PrintWinLossText (texte du dresseur battu, dans le combat). */
+extern "C" GBNativeReplaceResult solo_win_text(GBNativeCall* call, int game) {
+    if (game >= 0 && game < GB_GAME_COUNT) gym2_win_text(gb_native_context(call), game);
     return gb_native_call_original(call);
 }

@@ -143,7 +143,7 @@ index cb01b84..49b53cc 100644
              if (!(joyp & 0x10)) res &= dpad;
              if (!(joyp & 0x20)) res &= buttons;
 diff --git a/runtime/src/platform_sdl.cpp b/runtime/src/platform_sdl.cpp
-index 9e4eeb7..103cf7a 100644
+index 9e4eeb7..1bdb170 100644
 --- a/runtime/src/platform_sdl.cpp
 +++ b/runtime/src/platform_sdl.cpp
 @@ -11,6 +11,8 @@
@@ -719,16 +719,62 @@ index 9e4eeb7..103cf7a 100644
              for (int action = 0; action < GB_INPUT_ACTION_COUNT; action++) {
                  for (int slot = 0; slot < 2; slot++) {
                      if (binding_matches_controller_button(g_controller_bindings[action][slot], event->cbutton.button)) {
-@@ -3649,6 +4006,8 @@ void gb_platform_vsync(uint32_t frame_cycles) {
+@@ -3647,8 +4004,54 @@ void gb_platform_vsync(uint32_t frame_cycles) {
+     const uint64_t gb_frame_cycles = (frame_cycles > 0) ? (uint64_t)frame_cycles : 70224ull;
+     const uint64_t gb_cpu_hz = 4194304;
      uint64_t freq = SDL_GetPerformanceFrequency();
++    {   /* GB Solo Legacy : tests automatisés, appareil lent simulé (ms par image) */
++        static int slow_ms = -1;
++        if (slow_ms < 0) {
++            const char* e = SDL_getenv("GBSOLO_TEST_SLOW_MS");
++            slow_ms = e ? atoi(e) : 0;
++        }
++        if (slow_ms > 0) SDL_Delay((Uint32)slow_ms);
++    }
      uint64_t now = SDL_GetPerformanceCounter();
      uint32_t speed_percent = (uint32_t)effective_speed_percent();
-+    /* GB Solo Legacy : en accéléré, son au rythme réel (puce et moteur sonore ralentis) */
-+    g_solo_audio_slowdown = speed_percent > 100u ? speed_percent : 100u;
++    /* GB Solo Legacy : en accéléré, son au rythme réel (puce et moteur sonore
++     * ralentis). On divise par la vitesse VRAIMENT atteinte (mesurée toutes les
++     * 0,2 s) : un appareil qui n'arrive pas à tenir x5 / x10 ferait sinon
++     * manquer de son la file (craquements). Petite correction selon le
++     * remplissage de la file pour la garder au niveau de latence. */
++    {
++        static uint64_t meas_t0 = 0, meas_cycles = 0;
++        static double achieved = 100.0;
++        if (speed_percent <= 100u) {
++            meas_t0 = 0;
++            meas_cycles = 0;
++            achieved = 100.0;
++            g_solo_audio_slowdown = 100u;
++        } else {
++            if (meas_t0 == 0) {
++                meas_t0 = now;
++                achieved = (double)speed_percent;
++            }
++            meas_cycles += gb_frame_cycles;
++            if (now - meas_t0 >= freq / 5u) {
++                const double a = (double)meas_cycles * 100.0 * (double)freq /
++                                 ((double)gb_cpu_hz * (double)(now - meas_t0));
++                achieved = achieved * 0.5 + a * 0.5;
++                meas_t0 = now;
++                meas_cycles = 0;
++            }
++            double sd = achieved < (double)speed_percent ? achieved : (double)speed_percent;
++            if (g_audio_started && g_audio_start_threshold > 0) {
++                double err = ((double)audio_ring_fill_samples() - (double)g_audio_start_threshold) /
++                             (double)g_audio_start_threshold;
++                if (err < -1.0) err = -1.0;
++                if (err > 1.0) err = 1.0;
++                sd *= 1.0 + 0.03 * err; /* file trop pleine : produire moins */
++            }
++            if (sd < 100.0) sd = 100.0;
++            g_solo_audio_slowdown = (uint32_t)(sd + 0.5);
++        }
++    }
      uint64_t frame_ticks_num = (freq * gb_frame_cycles * 100ull) + frame_remainder;
      uint64_t frame_ticks_den = gb_cpu_hz * (uint64_t)speed_percent;
      uint64_t frame_ticks = frame_ticks_num / frame_ticks_den;
-@@ -3836,6 +4195,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
+@@ -3836,6 +4239,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
  }
  
  static bool save_savestate_slot(GBContext* ctx, int slot) {
@@ -736,7 +782,7 @@ index 9e4eeb7..103cf7a 100644
      if (!ctx) {
          set_savestate_status("Save", slot, false, "No active game context");
          return false;
-@@ -3849,6 +4209,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
+@@ -3849,6 +4253,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
  }
  
  static bool load_savestate_slot(GBContext* ctx, int slot) {
@@ -744,7 +790,7 @@ index 9e4eeb7..103cf7a 100644
      if (!ctx) {
          set_savestate_status("Load", slot, false, "No active game context");
          return false;
-@@ -4140,10 +4501,18 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
+@@ -4140,10 +4545,18 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
      (void)enabled;
  }
  

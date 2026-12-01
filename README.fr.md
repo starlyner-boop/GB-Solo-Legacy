@@ -137,7 +137,17 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   du type de l'arène** (Électhor pour Major Bob, Kyogre pour Marc, Latios et
   Latias pour Lévy et Tatia...) et chaque dresseur de l'arène un Pokémon fort
   de ce type, un niveau au-dessus de son meilleur. Une équipe pleine laisse sa
-  place au plus faible.
+  place au plus faible. Battu à ce palier, le champion a quelques mots pour toi
+  (sur son légendaire, pour ceux qui en ont un).
+- Une fois le champion battu (ou le défi annulé), les autres dresseurs de
+  l'arène te laissent tranquille jusqu'à la prochaine revanche.
+- Rouge / Bleu / Jaune : la carte de dresseur affiche une petite étoile par
+  palier battu à côté du numéro de chaque badge, et une grosse étoile entre deux
+  paires de petites quand les cinq sont faits.
+- Rouge / Bleu / Jaune : bats les quatre premières arènes au palier maximal et
+  la Ligue Pokémon t'appelle au labo du Prof. Chen, où **Jessica** veut voir qui
+  est ce dresseur inconnu. Son équipe variée a 5 niveaux de plus que ton
+  meilleur Pokémon.
 - 8 arènes dans Rouge / Bleu / Jaune, 16 dans Or / Argent / Cristal, 8 dans
   chaque jeu de 3e génération (Lévy et Tatia : combat double).
 

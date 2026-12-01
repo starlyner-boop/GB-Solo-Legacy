@@ -129,6 +129,7 @@ uint16_t wEnemyMonOrTrainerClass;
 uint16_t wGymLeaderNo;
 uint16_t wToggleableObjectIndex;
 uint16_t wSpriteIndex;
+uint16_t wTrainerName;
 #else
     /* red (pokered.sym) */
     {
@@ -261,6 +262,7 @@ uint16_t wSpriteIndex;
         .wGymLeaderNo = 0xd05c,
         .wToggleableObjectIndex = 0xcc4d,
         .wSpriteIndex = 0xcf13,
+        .wTrainerName = 0xd04a,
     },
     /* blue (pokeblue.sym) */
     {
@@ -393,6 +395,7 @@ uint16_t wSpriteIndex;
         .wGymLeaderNo = 0xd05c,
         .wToggleableObjectIndex = 0xcc4d,
         .wSpriteIndex = 0xcf13,
+        .wTrainerName = 0xd04a,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -525,5 +528,6 @@ uint16_t wSpriteIndex;
         .wGymLeaderNo = 0xd05b,
         .wToggleableObjectIndex = 0xcc4d,
         .wSpriteIndex = 0xcf13,
+        .wTrainerName = 0xd049,
     },
 #endif

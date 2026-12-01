@@ -34,14 +34,14 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       CloseTextDisplay UseItem wTileInFrontOfPlayer wCurMapTileset wWalkBikeSurfState wStatusFlags1
       wCurItem wPseudoItemID wActionResultOrTookBattleTurn wCurPartySpecies wNameBuffer hTextID wMiscFlags
       LoadScreenTilesFromBuffer2 wEnemyPartyCount wTrainerBaseMoney wAmountMoneyWon wCurEnemyLevel wTrainerNo
-      wEnemyMonOrTrainerClass wGymLeaderNo wToggleableObjectIndex wSpriteIndex)
+      wEnemyMonOrTrainerClass wGymLeaderNo wToggleableObjectIndex wSpriteIndex wTrainerName)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
       RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames
       MomPhoneLectureScript ElmPhoneCallerScript PokeBallEffect EvosAttacksPointers Moves)
 NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
-       wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons wOTPartyMonNicknames
+       wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons wOTPartyMonNicknames wWinTextPointer
        wPartyCount wPartySpecies wPartyMons wPartyMonOTs wPartyMonNicknames
        wPokedexCaught wPokedexSeen wPlayerName wPlayerID wPlayerData wPokemonData
        wPlayerTrademonSpecies wPlayerTrademonSenderName wPlayerTrademonOTName

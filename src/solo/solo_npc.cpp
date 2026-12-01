@@ -543,7 +543,7 @@ constexpr uint8_t PHONE_TEXT_ID = 0x40;
 constexpr uint16_t PHONE_ROUTINE = 0x140; /* fin de la zone de texte (textes < 0xE0) */
 constexpr uint16_t PHONE_PTR = 0x158;     /* pointeur de texte, puis octet de script */
 
-enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3, CALL_HM };
+enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3, CALL_HM, CALL_GYMWIN, CALL_LEAGUE, CALL_JESSWIN };
 struct Phone {
     bool pending = false;     /* message programmé, pas encore affiché */
     uint16_t saved_text_ptr = 0;
@@ -564,11 +564,21 @@ void set_event(GBContext* ctx, const Symbols& s, int ev) {
  * retour de la fonction, comme une conversation normale. */
 bool starter_call_due(GBContext* ctx, const Symbols& s, int stage);
 
-void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+int gym_pending_win(); /* plus bas, avec g_gym */
+bool league_call_due(GBContext* ctx, int game, const Symbols& s);
+bool jessica_win_pending();
+
+void phone_check(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
     if (g_phone.pending) return;
     if (gb_read8(ctx, s.wJoyIgnore) || gb_read8(ctx, s.wCurOpponent)) return;
     if (gb_read8(ctx, s.wStatusFlags5) & 0x80) return; /* déplacement scripté */
-    if (starter_call_due(ctx, s, 2)) {
+    if (gym_pending_win() >= 0) {
+        g_phone.kind = CALL_GYMWIN;
+    } else if (jessica_win_pending()) {
+        g_phone.kind = CALL_JESSWIN;
+    } else if (league_call_due(ctx, game, s)) {
+        g_phone.kind = CALL_LEAGUE;
+    } else if (starter_call_due(ctx, s, 2)) {
         g_phone.kind = CALL_STARTER2;
     } else if (starter_call_due(ctx, s, 3)) {
         g_phone.kind = CALL_STARTER3;
@@ -598,6 +608,11 @@ void phone_check(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
 
 void starter_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int stage);
 void hm_begin(Session& ses);
+void gym_win_message(Session& ses, GBContext* ctx, const Symbols& s);
+void jessica_phone_show(Session& ses, GBContext* ctx, const Symbols& s, bool league_call);
+void jessica_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram);
+bool jessica_talking(GBContext* ctx, const Symbols& s);
+void jessica_begin(Session& ses, GBContext* ctx, const Symbols& s);
 
 /* Texte de la carte redirigé vers notre script (même mécanique que l'appel :
  * DisplayTextID(PHONE_TEXT_ID) -> réceptionniste du Cable Club -> nous). */
@@ -615,6 +630,14 @@ void phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
     g_phone.pending = false;
     if (g_phone.kind == CALL_HM) {
         hm_begin(ses);
+        return;
+    }
+    if (g_phone.kind == CALL_GYMWIN) {
+        gym_win_message(ses, ctx, s);
+        return;
+    }
+    if (g_phone.kind == CALL_LEAGUE || g_phone.kind == CALL_JESSWIN) {
+        jessica_phone_show(ses, ctx, s, g_phone.kind == CALL_LEAGUE);
         return;
     }
     if (g_phone.kind != CALL_MOM) {
@@ -827,8 +850,11 @@ struct GymNpc {
     int game = -1, gym = -1;
     GymPhase phase = GP_IDLE;
     int won_gym = -1, won_tier = 0; /* dernière revanche gagnée (félicitations) */
+    int win_msg = -1;               /* champion battu au palier maximal : message à afficher */
     uint8_t orig[2 * GYM_TEXT_ID] = {}; /* entrées d'origine de la table de textes */
 } g_gym;
+
+int gym_pending_win() { return g_gym.win_msg; }
 
 std::string levels_label(int tier) { return tier == 0 ? "NORMAL" : std::to_string(5 * tier) + " LV UP"; }
 
@@ -937,6 +963,38 @@ void gym_draw_menu(GBContext* ctx, const Symbols& s, int max_tier) {
 }
 
 std::vector<uint8_t> t_come_back() { return TextBuilder().text("Come back anytime!").done(); }
+
+/* Champion battu au palier maximal : il parle dès le retour sur la carte.
+ * Ceux qui alignent un vrai légendaire en parlent. */
+void gym_win_message(Session& ses, GBContext* ctx, const Symbols& s) {
+    static const char* const kMon[GYM1_COUNT] = {"AERODACTYL", "LAPRAS", "ZAPDOS", "VENUSAUR",
+                                                 "GENGAR", "MEWTWO", "MOLTRES", "RHYDON"};
+    static const bool kLegendary[GYM1_COUNT] = {false, false, true, false, false, true, true, false};
+    const int g = g_gym.win_msg;
+    g_gym.win_msg = -1;
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    g_npc.first_step = true;
+    TextBuilder t;
+    if (g >= 0 && g < GYM1_COUNT && kLegendary[g]) {
+        t.text(std::string(gym1(g).leader) + ": I can't")
+            .line("believe you beat")
+            .cont("my " + std::string(kMon[g]) + "!")
+            .para("You're the real")
+            .line("deal, ")
+            .name(player)
+            .text("!");
+    } else {
+        t.text(std::string(g >= 0 && g < GYM1_COUNT ? gym1(g).leader : "LEADER") + ": Even")
+            .line("my full power")
+            .cont("wasn't enough...")
+            .para("You're incredible,")
+            .line("")
+            .name(player)
+            .text("!");
+    }
+    ses.step_end(t.done());
+}
 
 void gym_begin(Session& ses, GBContext* ctx, int game, const Symbols& s) {
     g_npc.first_step = true;
@@ -1547,6 +1605,15 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
         gb_tick(ctx, 24);
         return GB_NATIVE_REPLACE_HANDLED;
     }
+    if (game_gen(game) == 1 && caller_ret != ses.ram().loop_ret && jessica_talking(ctx, symbols(game))) {
+        /* Jessica, au labo du Prof. Chen */
+        ses.install_loop();
+        jessica_begin(ses, ctx, symbols(game));
+        gb_ret(ctx);
+        gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
     if (game_gen(game) == 1 && (aide_stage_here(ctx, symbols(game)) || g_aide.phase != AI_IDLE) &&
         !in_reds_house(ctx, symbols(game))) {
         /* assistant du Prof. Chen : même mécanique, autre dialogue */
@@ -1661,6 +1728,7 @@ extern "C" GBNativeStatus solo_map_loaded(GBNativeCall* call, int game) {
     marina_inject(ctx, s, layout(s));
     aide_inject(ctx, s, layout(s));
     gym_inject(ctx, game, s, layout(s));
+    jessica_inject(ctx, s, layout(s));
     return GB_NATIVE_STATUS_OK;
 }
 
@@ -1674,7 +1742,7 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
             gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
             g_phone.pending = false;
         }
-        phone_check(ctx, s, layout(s));
+        phone_check(ctx, game, s, layout(s));
     }
     return gb_native_call_original(call);
 }
@@ -1708,11 +1776,170 @@ namespace solo {
 /* Revanche gagnée (solo_gym1.cpp) : la table redonne son texte au champion
  * (elle est aussi reconstruite au retour sur la carte) ; la journaliste
  * félicitera le joueur. */
-void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g) {
+namespace {
+/* --- Jessica (Rouge / Bleu / Jaune) -----------------------------------------
+ * Les 4 premières arènes battues au palier maximal : la Ligue appelle et envoie
+ * le joueur au labo du Prof. Chen. Jessica y attend (case 6,8) et veut se
+ * mesurer à ce dresseur inconnu qui a battu 4 champions à pleine puissance.
+ * Équipe variée au niveau du meilleur Pokémon du joueur + 5 (solo_gym1.cpp).
+ * Drapeaux libres : $7C0 appel reçu, $7C1 Jessica battue. */
+constexpr uint8_t MAP_OAKS_LAB = 0x28, JESS_SPRITE = 0x06 /* SPRITE_COOLTRAINER_F */, JESS_X = 6, JESS_Y = 8;
+constexpr int FLAG_LEAGUE_CALL = 0x7C0, FLAG_JESSICA = 0x7C1;
+constexpr uint8_t OPP_JESSICA = 200 + 0x20; /* classe COOLTRAINER_F */
+
+struct Jessica {
+    bool win_msg = false;
+} g_jess;
+
+bool jessica_win_pending() { return g_jess.win_msg; }
+
+bool league_call_due(GBContext* ctx, int game, const Symbols& s) {
+    if (event_set(ctx, s, FLAG_LEAGUE_CALL) || gb_read8(ctx, s.wCurMap) == MAP_OAKS_LAB) return false;
+    for (int g = 0; g < 4; g++)
+        if (gym1_best(ctx, game, g) < GYM1_MAX_TIER) return false;
+    return true;
+}
+
+bool is_jessica(GBContext* ctx, const Symbols& s, int i) {
+    return gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16)) == JESS_SPRITE &&
+           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4)) == JESS_Y + 4 &&
+           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5)) == JESS_X + 4;
+}
+
+/* Après LoadMapHeader : Jessica dans le labo (ou déjà là au retour du combat). */
+void jessica_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+    if (gb_read8(ctx, s.wCurMap) != MAP_OAKS_LAB || !event_set(ctx, s, FLAG_LEAGUE_CALL)) return;
+    const uint8_t n = gb_read8(ctx, s.wNumSprites);
+    int idx = 0;
+    for (uint8_t i = 1; i <= n; i++)
+        if (is_jessica(ctx, s, i)) idx = i;
+    if (!idx && event_set(ctx, s, FLAG_JESSICA)) return; /* battue : elle est partie */
+    uint8_t text_id = 0;
+    for (uint8_t i = 1; i <= n; i++) {
+        if ((int)i == idx) continue;
+        const uint8_t t = gb_read8(ctx, (uint16_t)(s.wMapSpriteData + (i - 1) * 2 + 1));
+        if (t > text_id) text_id = t;
+    }
+    for (uint8_t i = 0; i < gb_read8(ctx, s.wNumSigns); i++) {
+        const uint8_t t = gb_read8(ctx, (uint16_t)(s.wSignTextIDs + i));
+        if (t > text_id) text_id = t;
+    }
+    text_id++;
+    if (text_id > 30) return;
+    if (!idx) {
+        if (n >= 15) return;
+        idx = n + 1;
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), JESS_SPRITE);
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(JESS_Y + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(JESS_X + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 6), 0xFF); /* STAY */
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), 0xD0);   /* face vers le bas */
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2), 0);
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
+        gb_write8(ctx, s.wNumSprites, (uint8_t)idx);
+    }
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), text_id);
+    const uint16_t table = (uint16_t)(ram.loop + AIDE_TABLE); /* l'assistant n'est jamais dans le labo */
+    const uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
+    if (orig == table) return;
+    for (int i = 0; i < 2 * (text_id - 1); i++)
+        gb_write8(ctx, (uint16_t)(table + i), gb_read8(ctx, (uint16_t)(orig + i)));
+    const uint16_t script = (uint16_t)(table + 2 * text_id);
+    gb_write16(ctx, (uint16_t)(table + 2 * (text_id - 1)), script);
+    gb_write8(ctx, script, 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+    gb_write16(ctx, s.wCurMapTextPtr, table);
+}
+
+bool jessica_talking(GBContext* ctx, const Symbols& s) {
+    if (gb_read8(ctx, s.wCurMap) != MAP_OAKS_LAB || !event_set(ctx, s, FLAG_LEAGUE_CALL)) return false;
+    const int who = gb_read8(ctx, s.wSpriteIndex);
+    return who > 0 && is_jessica(ctx, s, who);
+}
+
+void jessica_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    g_npc.first_step = true;
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    if (event_set(ctx, s, FLAG_JESSICA)) {
+        ses.step_end(TextBuilder().text("JESSICA: You're").line("the real deal.").para("See you at the").line("#MON LEAGUE!").done());
+        return;
+    }
+    gb_write8(ctx, s.wCurOpponent, OPP_JESSICA);
+    gb_write8(ctx, s.wEnemyMonOrTrainerClass, OPP_JESSICA);
+    gb_write8(ctx, s.wTrainerNo, 1);
+    gb_write8(ctx, s.wGymLeaderNo, 0);
+    ses.step_end(TextBuilder()
+                     .text("JESSICA: So you're")
+                     .line("")
+                     .name(player)
+                     .text("?")
+                     .para("You beat 4 GYM")
+                     .line("LEADERS at their")
+                     .cont("full strength?")
+                     .para("I can't believe a")
+                     .line("nobody like you")
+                     .cont("pulled that off!")
+                     .para("Show me what")
+                     .line("you've got!")
+                     .done());
+}
+
+/* Appel de la Ligue, ou mots de Jessica après sa défaite. */
+void jessica_phone_show(Session& ses, GBContext* ctx, const Symbols& s, bool league_call) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    g_npc.first_step = true;
+    if (league_call) {
+        set_event(ctx, s, FLAG_LEAGUE_CALL);
+        ses.step_end(TextBuilder()
+                         .text("...Ring! Ring!")
+                         .para("This is the")
+                         .line("#MON LEAGUE")
+                         .cont("office!")
+                         .para("")
+                         .name(player)
+                         .text(", please")
+                         .line("go to PROF.OAK's")
+                         .cont("LAB right away!")
+                         .para("Someone there")
+                         .line("wants to meet you!")
+                         .done());
+        return;
+    }
+    g_jess.win_msg = false;
+    ses.step_end(TextBuilder()
+                     .text("JESSICA: I can't")
+                     .line("believe it...")
+                     .para("You really are")
+                     .line("the real deal!")
+                     .para("I'll be watching")
+                     .line("you, ")
+                     .name(player)
+                     .text("!")
+                     .done());
+}
+
+}  // namespace
+}  // namespace solo
+
+namespace solo {
+/* Combat contre Jessica (solo_gym1.cpp : équipe et victoire). */
+bool jessica_battle(GBContext* ctx, int game) {
+    const Symbols& s = symbols(game);
+    return game_gen(game) == 1 && gb_read8(ctx, s.wCurMap) == MAP_OAKS_LAB &&
+           gb_read8(ctx, s.wCurOpponent) == OPP_JESSICA;
+}
+void jessica_won(GBContext* ctx, int game) {
+    set_event(ctx, symbols(game), FLAG_JESSICA);
+    g_jess.win_msg = true;
+}
+
+void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g, int tier) {
     const Symbols& s = symbols(game);
     gym_route_leader(ctx, s, layout(s), g, false);
     g_gym.won_gym = g;
     g_gym.won_tier = gym1_best(ctx, game, g);
+    if (tier >= GYM1_MAX_TIER) g_gym.win_msg = g; /* le champion parle au retour sur la carte */
 }
 
 }  // namespace solo
