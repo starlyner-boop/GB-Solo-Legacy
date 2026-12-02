@@ -148,7 +148,8 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   la Ligue Pokémon t'appelle au labo du Prof. Chen, où **Jessica** veut voir qui
   est ce dresseur inconnu. Son équipe variée est au niveau 50 ; si tu gagnes,
   elle te donne un **Évoli** (niveau 5). Une fois les huit arènes battues à
-  3 étoiles ou plus, la Ligue rappelle : Jessica veut une revanche, au niveau 70.
+  3 étoiles ou plus, la Ligue rappelle : Jessica veut une revanche, au niveau 70,
+  et te donne un second Évoli si tu gagnes.
 - 8 arènes dans Rouge / Bleu / Jaune, 16 dans Or / Argent / Cristal, 8 dans
   chaque jeu de 3e génération (Lévy et Tatia : combat double).
 

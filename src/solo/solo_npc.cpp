@@ -1791,12 +1791,13 @@ namespace {
  * la Ligue -> Jessica au labo du Prof. Chen (case 6,8), équipe niveau 50 ; si
  * on gagne, elle donne un Évoli niveau 5.
  * 2e événement : Jessica battue et les 8 arènes battues au palier 3 ou plus
- * (3 étoiles) -> nouvel appel -> revanche au labo, équipe niveau 70.
+ * (3 étoiles) -> nouvel appel -> revanche au labo, équipe niveau 70 ; si on
+ * gagne, un second Évoli niveau 5.
  * Drapeaux libres : $7C0 / $7C1 appel et victoire (1er), $7C2 / $7C3 (2e),
- * $7C4 Évoli reçu. */
+ * $7C4 / $7C5 Évoli reçu (1er / 2e). */
 constexpr uint8_t MAP_OAKS_LAB = 0x28, JESS_SPRITE = 0x06 /* SPRITE_COOLTRAINER_F */, JESS_X = 6, JESS_Y = 8;
 constexpr int FLAG_LEAGUE_CALL = 0x7C0, FLAG_JESSICA = 0x7C1, FLAG_LEAGUE_CALL2 = 0x7C2, FLAG_JESSICA2 = 0x7C3,
-              FLAG_EEVEE = 0x7C4;
+              FLAG_EEVEE = 0x7C4, FLAG_EEVEE2 = 0x7C5;
 constexpr uint8_t OPP_JESSICA = 200 + 0x20; /* classe COOLTRAINER_F */
 constexpr uint8_t EEVEE = 0x66, EEVEE_LEVEL = 5;
 
@@ -1820,9 +1821,13 @@ bool jessica_session() { return g_jess.phase != JP_IDLE; }
 bool second_event(GBContext* ctx, const Symbols& s) {
     return event_set(ctx, s, FLAG_LEAGUE_CALL2) && !event_set(ctx, s, FLAG_JESSICA2);
 }
-bool gift_pending(GBContext* ctx, const Symbols& s) {
-    return event_set(ctx, s, FLAG_JESSICA) && !event_set(ctx, s, FLAG_EEVEE);
+/* Évoli à donner : drapeau « reçu » correspondant, 0 si aucun. */
+int gift_flag(GBContext* ctx, const Symbols& s) {
+    if (event_set(ctx, s, FLAG_JESSICA) && !event_set(ctx, s, FLAG_EEVEE)) return FLAG_EEVEE;
+    if (event_set(ctx, s, FLAG_JESSICA2) && !event_set(ctx, s, FLAG_EEVEE2)) return FLAG_EEVEE2;
+    return 0;
 }
+bool gift_pending(GBContext* ctx, const Symbols& s) { return gift_flag(ctx, s) != 0; }
 
 /* Appel de la Ligue à passer : 1 (1er événement), 2 (2e), 0 sinon. */
 int league_call_due(GBContext* ctx, int game, const Symbols& s) {
@@ -1977,7 +1982,7 @@ void jessica_resume(Session& ses, GBContext* ctx, const Symbols& s) {
                              gb_read8(ctx, s.wBoxDataStart) > g_jess.box_before;
             g_jess.phase = JP_IDLE;
             if (got) {
-                set_event(ctx, s, FLAG_EEVEE);
+                if (const int f = gift_flag(ctx, s)) set_event(ctx, s, f);
                 ses.step_end(TextBuilder()
                                  .text("Take good care")
                                  .line("of EEVEE!")
@@ -2037,15 +2042,19 @@ void jessica_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int what
     const int which = g_jess.win_msg;
     g_jess.win_msg = 0;
     if (which == 2) {
-        ses.step_end(TextBuilder()
-                         .text("JESSICA: Amazing!")
-                         .line("I gave it my all!")
-                         .para("You're ready for")
-                         .line("the LEAGUE,")
-                         .cont("")
-                         .name(player)
-                         .text("!")
-                         .done());
+        g_jess.phase = JP_GIFT;
+        ses.step_text(TextBuilder()
+                          .text("JESSICA: Amazing!")
+                          .line("I gave it my all!")
+                          .para("You're ready for")
+                          .line("the LEAGUE,")
+                          .cont("")
+                          .name(player)
+                          .text("!")
+                          .para("Take another")
+                          .line("EEVEE as a")
+                          .cont("parting gift!")
+                          .prompt());
         return;
     }
     g_jess.phase = JP_GIFT;
