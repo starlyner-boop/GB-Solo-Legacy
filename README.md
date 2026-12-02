@@ -141,7 +141,9 @@ folder and **trading between your own save files**:
   once all five are done.
 - Red / Blue / Yellow: beat the first four gyms at the top level and the
   Pokémon League calls you to PROF.OAK's lab, where **Jessica** wants to see who
-  this unknown trainer is. Her varied team is level 50.
+  this unknown trainer is. Her varied team is level 50; beat her and she gives
+  you an **Eevee** (level 5). Once all eight gyms are beaten at 3 stars or
+  more, the League calls again: Jessica wants a rematch, at level 70.
 - 8 gyms in Red / Blue / Yellow, 16 in Gold / Silver / Crystal, 8 in each Gen 3
   game (Tate & Liza's is a double battle).
 

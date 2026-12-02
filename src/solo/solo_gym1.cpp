@@ -37,6 +37,8 @@ extern "C" {
 
 namespace solo {
 
+int jessica_level(GBContext* ctx, int game); /* solo_npc.cpp : 50, ou 70 au 2e événement */
+
 const Gym1 kGyms1[GYM1_COUNT] = {
     {0x36, 200 + 0x22, 119, 114, 1, 2, 10, "BROCK"},
     {0x41, 200 + 0x23, 191, 186, 2, 2, 12, "MISTY"},
@@ -315,11 +317,11 @@ void draw_badge_stars(GBContext* ctx, int game) {
 int bcd_get(GBContext* ctx, uint16_t a, int n);
 void bcd_put(GBContext* ctx, uint16_t a, int n, int v);
 
-/* Équipe de Jessica : 6 Pokémon variés au niveau 50 (le niveau du joueur + 5
- * était beaucoup trop fort, choix de l'utilisateur). */
+/* Équipe de Jessica : 6 Pokémon variés, niveau 50 au 1er événement (le niveau
+ * du joueur + 5 était beaucoup trop fort), 70 au 2e (choix de l'utilisateur). */
 void jessica_team(GBContext* ctx, int game, const Symbols& s, const Rom& r) {
     static const uint8_t kDex[6] = {130, 65, 59, 143, 135, 149}; /* Léviator, Alakazam, Arcanin, Ronflex, Voltali, Dracolosse */
-    const int nl = 50;
+    const int nl = jessica_level(ctx, game);
     const int n = gb_read8(ctx, s.wEnemyPartyCount);
     if (n < 1) return;
     for (int i = 1; i < PARTY_LENGTH; i++) /* données (DV...) du premier */
@@ -423,6 +425,7 @@ using namespace solo;
 namespace solo {
 void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g, int tier); /* solo_npc.cpp */
 bool jessica_battle(GBContext* ctx, int game);                                 /* solo_npc.cpp */
+int jessica_level(GBContext* ctx, int game);
 void jessica_won(GBContext* ctx, int game);
 void gym2_trainer_read(GBContext* ctx, int game);                    /* solo_gym2.cpp */
 void gym2_trainer_won(GBContext* ctx, int game);
