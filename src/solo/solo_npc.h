@@ -21,6 +21,12 @@ struct TradeAnimRequest {
     uint8_t right_otid[2] = {};
     uint8_t left_dvs[2] = {};       /* Gen 2 : couleurs / chromatique */
     uint8_t right_dvs[2] = {};
+    /* Évolutions par échange montrées après l'animation (espèces au format du
+     * jeu qui joue l'animation ; from = 0 : aucune). */
+    struct Evo {
+        uint8_t from = 0, to = 0;
+        uint8_t nick[11] = {};
+    } evo[2];
 };
 
 void request_trade_animation(const TradeAnimRequest& req);

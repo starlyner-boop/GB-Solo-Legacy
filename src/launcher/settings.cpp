@@ -237,7 +237,7 @@ void settings_defaults(Settings* s) {
         SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK,
         SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT,
         SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
-        SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y, -1, -1,
+        SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_X, -1, -1,
     };
     for (int a = 0; a < ACT_COUNT; a++) {
         s->key[a] = keys[a];
@@ -252,22 +252,31 @@ void settings_load(Settings* s) {
     settings_defaults(s);
     std::ifstream in(settings_path());
     std::string l;
+    int controls = 1;
     while (std::getline(in, l)) {
         if (!l.empty() && l.back() == '\r') l.pop_back();
         const size_t eq = l.find('=');
         if (eq == std::string::npos) continue;
         const std::string k = l.substr(0, eq), v = l.substr(eq + 1);
         const int n = atoi(v.c_str());
-        if (k == "shader") s->shader = v;
+        if (k == "controls") controls = n;
+        else if (k == "shader") s->shader = v;
         else if (k == "volume") s->volume = n < 0 ? 0 : n > 100 ? 100 : n;
         else if (k == "window") s->window = (n >= 0 && n < WIN_COUNT) ? n : WIN_LARGE;
         else if (k == "shiny") s->shiny = (n >= 0 && n < SHINY_COUNT) ? n : 0;
+        else if (k == "autosave") s->autosave = n != 0;
         for (int a = 0; a < ACT_COUNT; a++) {
             const std::string id = kActionId[a];
             if (k == "key." + id) s->key[a] = n;
             else if (k == "pad." + id) s->pad[a].button = n;
             else if (k == "axis." + id) s->pad[a].axis = n;
         }
+    }
+    /* v1.0.10 : tirs automatiques A/B échangés entre X et Y (anciens réglages par défaut) */
+    if (controls < 2 && s->pad[ACT_TURBO_A].button == SDL_CONTROLLER_BUTTON_X &&
+        s->pad[ACT_TURBO_B].button == SDL_CONTROLLER_BUTTON_Y) {
+        s->pad[ACT_TURBO_A].button = SDL_CONTROLLER_BUTTON_Y;
+        s->pad[ACT_TURBO_B].button = SDL_CONTROLLER_BUTTON_X;
     }
 }
 
@@ -277,10 +286,12 @@ bool settings_save(const Settings& s) {
     std::ofstream out(settings_path(), std::ios::trunc);
     if (!out) return false;
     out << "# GB Solo Legacy settings\n";
+    out << "controls=2\n";
     out << "volume=" << s.volume << "\n";
     out << "window=" << s.window << "\n";
     out << "shader=" << s.shader << "\n";
     out << "shiny=" << s.shiny << "\n";
+    out << "autosave=" << (s.autosave ? 1 : 0) << "\n";
     for (int a = 0; a < ACT_COUNT; a++) {
         out << "key." << kActionId[a] << "=" << s.key[a] << "\n";
         out << "pad." << kActionId[a] << "=" << s.pad[a].button << "\n";
@@ -298,6 +309,8 @@ void settings_apply(const Settings& s, bool gba) {
     set_env("GBSOLO_WINDOW_SCALE", std::to_string(gba ? kGbaScale[s.window] : kGbScale[s.window]));
     set_env("GBSOLO_FULLSCREEN", s.window == WIN_FULLSCREEN ? "1" : "0");
     set_env("GBSOLO_SHINY_RATE", std::to_string(kShinyRate[s.shiny < 0 || s.shiny >= SHINY_COUNT ? 0 : s.shiny]));
+    set_env("GBSOLO_AUTOSAVE", s.autosave ? "1" : "0");
+    autosave_init(s.autosave);
     /* shaders : SDL dessine avec OpenGL (OpenGL ES sur Android) */
     shader::select(s.shader);
 #if !defined(__ANDROID__)
@@ -325,11 +338,12 @@ constexpr int ROW_VOLUME = 0;
 constexpr int ROW_WINDOW = 1;
 constexpr int ROW_SHADER = 2;      /* shader RetroArch */
 constexpr int ROW_SHINY = 3;       /* taux de chromatiques */
-constexpr int ROW_CLOUD = 4;       /* sauvegarde en ligne : connexion / synchroniser */
-constexpr int ROW_CLOUD_OUT = 5;   /* se déconnecter */
-constexpr int ROW_DEXSYNC = 6;     /* synchroniser les Pokédex */
-constexpr int ROW_DELETE_ALL = 7;  /* supprimer toutes les sauvegardes */
-constexpr int ROW_FIRST_ACTION = 8;
+constexpr int ROW_AUTOSAVE = 4;    /* sauvegarde automatique au changement de carte */
+constexpr int ROW_CLOUD = 5;       /* sauvegarde en ligne : connexion / synchroniser */
+constexpr int ROW_CLOUD_OUT = 6;   /* se déconnecter */
+constexpr int ROW_DEXSYNC = 7;     /* synchroniser les Pokédex */
+constexpr int ROW_DELETE_ALL = 8;  /* supprimer toutes les sauvegardes */
+constexpr int ROW_FIRST_ACTION = 9;
 
 bool cloud_online(const cloud::Status& cs) {
     return cs.state == cloud::State::Idle || cs.state == cloud::State::Syncing || cs.state == cloud::State::Conflict;
@@ -765,6 +779,7 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
         if (row_ == ROW_SHINY && (nav.left || nav.right)) {
             s.shiny = (s.shiny + (nav.right ? 1 : SHINY_COUNT - 1)) % SHINY_COUNT;
         }
+        if (row_ == ROW_AUTOSAVE && (nav.left || nav.right || nav.accept)) s.autosave = !s.autosave;
         if (row_ == ROW_CLOUD && nav.right && cs.state == cloud::State::Idle) { /* modifier le serveur */
             form_ = true;
             cloud_action(cloud::Status());
@@ -851,6 +866,10 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
                 v1 = "<  " + shader::display_name(s.shader) + "  >";
                 v2 = "Enter: browse all " + std::to_string(presets_.size());
             }
+        } else if (r == ROW_AUTOSAVE) {
+            label = "Auto-save";
+            v1 = s.autosave ? "<  On  >" : "<  Off  >";
+            v2 = "Saves on every map change (also in the game menu)";
         } else if (r == ROW_SHINY) {
             label = "Shiny rate";
             v1 = std::string("<  ") + kShinyLabel[s.shiny] + "  >";
@@ -902,6 +921,8 @@ bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale)
             open_delete_all(cs);
         } else if (tapped == ROW_DEXSYNC) {
             open_dex_sync();
+        } else if (tapped == ROW_AUTOSAVE) {
+            s.autosave = !s.autosave;
         } else if (tapped == ROW_VOLUME || tapped == ROW_WINDOW || tapped == ROW_SHINY) {
             /* moitié gauche de la valeur : diminuer, moitié droite : augmenter */
             const bool up = tap_x >= col_key + 70.0f;

@@ -36,6 +36,7 @@ struct Settings {
     PadBind pad[ACT_COUNT];
     std::string shader;        /* preset RetroArch (relatif à shaders/), "" = aucun */
     int shiny = 0;             /* taux de chromatiques (index de kShinyRate), 0 = jeu d'origine */
+    bool autosave = false;     /* sauvegarde automatique à chaque changement de carte */
 };
 
 void settings_defaults(Settings* s);

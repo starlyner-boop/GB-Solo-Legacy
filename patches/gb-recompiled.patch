@@ -46,7 +46,7 @@ index 4c588b9..328b53b 100644
  extern bool gbrt_dispatch_fallback_tracking_enabled;
  extern bool gbrt_rgb_framebuffer_enabled;
 diff --git a/runtime/include/platform_sdl.h b/runtime/include/platform_sdl.h
-index 504e246..e6a2a21 100644
+index 504e246..8496c0c 100644
 --- a/runtime/include/platform_sdl.h
 +++ b/runtime/include/platform_sdl.h
 @@ -16,6 +16,8 @@ extern "C" {
@@ -58,7 +58,7 @@ index 504e246..e6a2a21 100644
  
  typedef struct GBContext GBContext;
  typedef struct GBPortFrame GBPortFrame;
-@@ -65,6 +67,21 @@ void gb_platform_set_benchmark_mode(bool enabled);
+@@ -65,6 +67,35 @@ void gb_platform_set_benchmark_mode(bool enabled);
   */
  void gb_platform_set_launcher_return_enabled(bool enabled);
  
@@ -71,6 +71,20 @@ index 504e246..e6a2a21 100644
 +typedef bool (*GBPlatformPresentHook)(struct SDL_Renderer* renderer, const void* pixels, int pitch, int w, int h,
 +                                      const struct SDL_Rect* viewport);
 +void gb_platform_set_present_hook(GBPlatformPresentHook hook);
++
++/**
++ * @brief GB Solo Legacy: draw over the game frame (ARGB8888, stride in pixels)
++ * before it is shown (icons such as the auto-save Poke Ball).
++ */
++typedef void (*GBPlatformFrameOverlayHook)(uint32_t* pixels, int stride, int w, int h);
++void gb_platform_set_frame_overlay_hook(GBPlatformFrameOverlayHook hook);
++
++/**
++ * @brief GB Solo Legacy: extra settings drawn (ImGui) at the top of the
++ * in-game settings menu.
++ */
++typedef void (*GBPlatformMenuExtraHook)(void);
++void gb_platform_set_menu_extra_hook(GBPlatformMenuExtraHook hook);
 +
 +/**
 + * @brief GB Solo Legacy: request the running game to exit with an action.
@@ -143,7 +157,7 @@ index cb01b84..49b53cc 100644
              if (!(joyp & 0x10)) res &= dpad;
              if (!(joyp & 0x20)) res &= buttons;
 diff --git a/runtime/src/platform_sdl.cpp b/runtime/src/platform_sdl.cpp
-index 9e4eeb7..3bfdc87 100644
+index 9e4eeb7..140ab93 100644
 --- a/runtime/src/platform_sdl.cpp
 +++ b/runtime/src/platform_sdl.cpp
 @@ -11,6 +11,8 @@
@@ -155,15 +169,17 @@ index 9e4eeb7..3bfdc87 100644
  #include <SDL.h>
  #include <atomic>
  #include <cerrno>
-@@ -43,6 +45,7 @@ namespace fs = std::filesystem;
+@@ -43,6 +45,9 @@ namespace fs = std::filesystem;
  static SDL_Window* g_window = NULL;
  static SDL_Renderer* g_renderer = NULL;
  static SDL_Texture* g_texture = NULL;
 +static GBPlatformPresentHook g_present_hook = NULL; /* GB Solo Legacy: RetroArch shaders */
++static GBPlatformFrameOverlayHook g_frame_overlay_hook = NULL; /* GB Solo Legacy: icons over the frame */
++static GBPlatformMenuExtraHook g_menu_extra_hook = NULL;       /* GB Solo Legacy: extra settings */
  static int g_scale = 5;
  static int g_windowed_width = GB_SCREEN_WIDTH * 5;
  static int g_windowed_height = GB_SCREEN_HEIGHT * 5;
-@@ -151,6 +154,15 @@ static constexpr int GB_SAVESTATE_SLOT_COUNT = 10;
+@@ -151,6 +156,15 @@ static constexpr int GB_SAVESTATE_SLOT_COUNT = 10;
  static constexpr int GB_JOYPAD_ACTION_COUNT = 8;
  static constexpr int GB_FAST_FORWARD_SPEED_PERCENT = 250;
  static constexpr int GB_MAX_SHORTCUT_SPEED_PERCENT = 500;
@@ -179,7 +195,7 @@ index 9e4eeb7..3bfdc87 100644
  static int g_savestate_slot = 0;
  static std::string g_savestate_status;
  static const char* g_render_scaling_mode_names[] = {
-@@ -198,10 +210,10 @@ static const char* g_input_action_names[GB_INPUT_ACTION_COUNT] = {
+@@ -198,10 +212,10 @@ static const char* g_input_action_names[GB_INPUT_ACTION_COUNT] = {
      "Game Boy B",
      "Select",
      "Start",
@@ -194,7 +210,7 @@ index 9e4eeb7..3bfdc87 100644
      "Previous State Slot",
      "Next State Slot",
      "Toggle Overlay",
-@@ -365,6 +377,13 @@ static bool input_action_is_runtime(GBInputAction action) {
+@@ -365,6 +379,13 @@ static bool input_action_is_runtime(GBInputAction action) {
  }
  
  static int effective_speed_percent(void) {
@@ -208,7 +224,7 @@ index 9e4eeb7..3bfdc87 100644
      int speed_percent = (g_speed_percent > 0) ? g_speed_percent : 100;
      if (g_max_speed_mode) {
          return GB_MAX_SHORTCUT_SPEED_PERCENT;
-@@ -935,8 +954,8 @@ static void set_default_input_bindings(void) {
+@@ -935,8 +956,8 @@ static void set_default_input_bindings(void) {
      g_keyboard_bindings[GB_INPUT_ACTION_START][0] = make_binding(GB_INPUT_BINDING_KEY, SDL_SCANCODE_RETURN);
      g_keyboard_bindings[GB_INPUT_ACTION_FAST_FORWARD][0] = make_binding(GB_INPUT_BINDING_KEY, SDL_SCANCODE_TAB);
      g_keyboard_bindings[GB_INPUT_ACTION_TOGGLE_MAX_SPEED][0] = make_binding(GB_INPUT_BINDING_KEY, SDL_SCANCODE_GRAVE);
@@ -219,7 +235,7 @@ index 9e4eeb7..3bfdc87 100644
      g_keyboard_bindings[GB_INPUT_ACTION_PREVIOUS_STATE_SLOT][0] = make_binding(GB_INPUT_BINDING_KEY, SDL_SCANCODE_F6);
      g_keyboard_bindings[GB_INPUT_ACTION_NEXT_STATE_SLOT][0] = make_binding(GB_INPUT_BINDING_KEY, SDL_SCANCODE_F7);
      g_keyboard_bindings[GB_INPUT_ACTION_TOGGLE_OVERLAY][0] = make_binding(GB_INPUT_BINDING_KEY, SDL_SCANCODE_F1);
-@@ -1275,8 +1294,27 @@ static void update_runtime_action_state(GBContext* ctx) {
+@@ -1275,8 +1296,27 @@ static void update_runtime_action_state(GBContext* ctx) {
          if (pressed && !was_pressed) {
              switch ((GBInputAction)action) {
                  case GB_INPUT_ACTION_TOGGLE_MAX_SPEED:
@@ -248,7 +264,7 @@ index 9e4eeb7..3bfdc87 100644
  
                  case GB_INPUT_ACTION_SAVE_STATE:
                      save_savestate_slot(ctx, g_savestate_slot);
-@@ -1320,7 +1358,6 @@ static void update_runtime_action_state(GBContext* ctx) {
+@@ -1320,7 +1360,6 @@ static void update_runtime_action_state(GBContext* ctx) {
                      }
                      break;
  
@@ -256,7 +272,7 @@ index 9e4eeb7..3bfdc87 100644
                  case GB_INPUT_ACTION_RIGHT:
                  case GB_INPUT_ACTION_LEFT:
                  case GB_INPUT_ACTION_UP:
-@@ -1338,13 +1375,212 @@ static void update_runtime_action_state(GBContext* ctx) {
+@@ -1338,13 +1377,212 @@ static void update_runtime_action_state(GBContext* ctx) {
          g_runtime_action_pressed[action] = pressed;
      }
  
@@ -470,7 +486,7 @@ index 9e4eeb7..3bfdc87 100644
  static void rebuild_manual_joypad_state_from_bindings(void) {
      g_manual_joypad_dpad = 0xFF;
      g_manual_joypad_buttons = 0xFF;
-@@ -1357,6 +1593,14 @@ static void rebuild_manual_joypad_state_from_bindings(void) {
+@@ -1357,6 +1595,14 @@ static void rebuild_manual_joypad_state_from_bindings(void) {
      if (input_action_is_pressed(GB_INPUT_ACTION_B)) g_manual_joypad_buttons &= (uint8_t)~0x02;
      if (input_action_is_pressed(GB_INPUT_ACTION_SELECT)) g_manual_joypad_buttons &= (uint8_t)~0x04;
      if (input_action_is_pressed(GB_INPUT_ACTION_START)) g_manual_joypad_buttons &= (uint8_t)~0x08;
@@ -485,7 +501,7 @@ index 9e4eeb7..3bfdc87 100644
  }
  
  static void update_effective_joypad_state(void) {
-@@ -2217,24 +2461,37 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
+@@ -2217,24 +2463,39 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
  
      /* Update texture */
      double upload_start_ms = sdl_now_ms();
@@ -498,6 +514,7 @@ index 9e4eeb7..3bfdc87 100644
 +    const bool use_hook = g_present_hook != NULL;
 +    if (use_hook) {
 +        copy_display_frame(s_hook_frame, GB_SCREEN_WIDTH * 4, framebuffer, g_palette_idx, g_registered_ctx);
++        if (g_frame_overlay_hook) g_frame_overlay_hook(s_hook_frame, GB_SCREEN_WIDTH, GB_SCREEN_WIDTH, GB_SCREEN_HEIGHT);
 +    } else {
 +        void* pixels;
 +        int pitch;
@@ -505,6 +522,7 @@ index 9e4eeb7..3bfdc87 100644
  
 -    copy_display_frame(pixels, pitch, framebuffer, g_palette_idx, g_registered_ctx);
 +        copy_display_frame(pixels, pitch, framebuffer, g_palette_idx, g_registered_ctx);
++        if (g_frame_overlay_hook) g_frame_overlay_hook((uint32_t*)pixels, pitch / 4, GB_SCREEN_WIDTH, GB_SCREEN_HEIGHT);
  
 -    SDL_UnlockTexture(g_texture);
 +        SDL_UnlockTexture(g_texture);
@@ -529,7 +547,18 @@ index 9e4eeb7..3bfdc87 100644
      ImGuiIO& imgui_io = ImGui::GetIO();
      imgui_io.FontGlobalScale = settings_ui_scale_for_size(imgui_io.DisplaySize);
  
-@@ -2433,6 +2690,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
+@@ -2274,6 +2535,10 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
+ #endif
+         ImGui::Separator();
+         ImGui::BeginChild("SettingsScroll", ImVec2(0.0f, -footer_height), false);
++        if (g_menu_extra_hook) {
++            g_menu_extra_hook();
++            ImGui::Separator();
++        }
+         ImGui::Text("Performance: %.1f FPS", ImGui::GetIO().Framerate);
+ 
+         int window_w = 0;
+@@ -2433,6 +2698,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
              reset_runtime_audio_defaults();
          }
  
@@ -537,7 +566,7 @@ index 9e4eeb7..3bfdc87 100644
          ImGui::Separator();
          ImGui::TextDisabled("Savestates");
          int savestate_slot = g_savestate_slot + 1;
-@@ -2460,6 +2718,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
+@@ -2460,6 +2726,7 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
          if (!g_savestate_status.empty()) {
              ImGui::TextWrapped("%s", g_savestate_status.c_str());
          }
@@ -545,7 +574,7 @@ index 9e4eeb7..3bfdc87 100644
  
          ImGui::Separator();
          ImGui::TextDisabled("Controls");
-@@ -2622,6 +2881,31 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
+@@ -2622,6 +2889,31 @@ static void render_frame_internal(const uint32_t* framebuffer, bool count_guest_
          }
      }
  
@@ -577,12 +606,20 @@ index 9e4eeb7..3bfdc87 100644
      if (g_port_frame_valid &&
          g_port_frame.abi_version == GB_PORT_ABI_VERSION &&
          g_port_frame.canvas_width > 0 &&
-@@ -2713,10 +2997,23 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
+@@ -2713,10 +3005,31 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
      g_launcher_return_enabled = enabled;
  }
  
 +void gb_platform_set_present_hook(GBPlatformPresentHook hook) {
 +    g_present_hook = hook;
++}
++
++void gb_platform_set_frame_overlay_hook(GBPlatformFrameOverlayHook hook) {
++    g_frame_overlay_hook = hook;
++}
++
++void gb_platform_set_menu_extra_hook(GBPlatformMenuExtraHook hook) {
++    g_menu_extra_hook = hook;
 +}
 +
  GBPlatformExitAction gb_platform_get_exit_action(void) {
@@ -601,7 +638,7 @@ index 9e4eeb7..3bfdc87 100644
  /* ============================================================================
   * Audio - Simple Push Mode with SDL_QueueAudio
   * ========================================================================== */
-@@ -2877,7 +3174,7 @@ static bool audio_output_should_run(void) {
+@@ -2877,7 +3190,7 @@ static bool audio_output_should_run(void) {
             g_audio_output_enabled &&
             !g_benchmark_mode &&
             !g_app_suspended &&
@@ -610,7 +647,7 @@ index 9e4eeb7..3bfdc87 100644
  }
  
  static uint32_t audio_ring_fill_samples(void) {
-@@ -3046,9 +3343,42 @@ static bool enqueue_audio_sample(int16_t left, int16_t right) {
+@@ -3046,9 +3359,42 @@ static bool enqueue_audio_sample(int16_t left, int16_t right) {
      return true;
  }
  
@@ -653,7 +690,7 @@ index 9e4eeb7..3bfdc87 100644
      (void)enqueue_audio_sample(left, right);
  }
  
-@@ -3128,6 +3458,11 @@ bool gb_platform_test_audio_concurrency(uint32_t frames,
+@@ -3128,6 +3474,11 @@ bool gb_platform_test_audio_concurrency(uint32_t frames,
  
  bool gb_platform_init(int scale) {
      g_benchmark_mode = g_benchmark_mode || env_flag_enabled("GBRECOMP_BENCHMARK");
@@ -665,7 +702,7 @@ index 9e4eeb7..3bfdc87 100644
      g_scale = scale;
      if (g_scale < 1) g_scale = 1;
      if (g_scale > 8) g_scale = 8;
-@@ -3140,7 +3475,7 @@ bool gb_platform_init(int scale) {
+@@ -3140,7 +3491,7 @@ bool gb_platform_init(int scale) {
      g_manual_joypad_dpad = 0xFF;
      g_script_joypad_buttons = 0xFF;
      g_script_joypad_dpad = 0xFF;
@@ -674,7 +711,7 @@ index 9e4eeb7..3bfdc87 100644
      g_app_suspended = false;
      g_renderer_reset_pending = false;
      g_show_overlay = false;
-@@ -3328,6 +3663,18 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
+@@ -3328,6 +3679,18 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
          return true;
      }
  
@@ -693,7 +730,7 @@ index 9e4eeb7..3bfdc87 100644
      switch (event->type) {
          case SDL_APP_WILLENTERBACKGROUND:
              set_app_suspended(true);
-@@ -3414,6 +3761,16 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
+@@ -3414,6 +3777,16 @@ static bool handle_runtime_event(const SDL_Event* event, GBContext* ctx) {
                  return true;
              }
  
@@ -710,7 +747,7 @@ index 9e4eeb7..3bfdc87 100644
              for (int action = 0; action < GB_INPUT_ACTION_COUNT; action++) {
                  for (int slot = 0; slot < 2; slot++) {
                      if (binding_matches_controller_button(g_controller_bindings[action][slot], event->cbutton.button)) {
-@@ -3647,8 +4004,54 @@ void gb_platform_vsync(uint32_t frame_cycles) {
+@@ -3647,8 +4020,54 @@ void gb_platform_vsync(uint32_t frame_cycles) {
      const uint64_t gb_frame_cycles = (frame_cycles > 0) ? (uint64_t)frame_cycles : 70224ull;
      const uint64_t gb_cpu_hz = 4194304;
      uint64_t freq = SDL_GetPerformanceFrequency();
@@ -765,7 +802,7 @@ index 9e4eeb7..3bfdc87 100644
      uint64_t frame_ticks_num = (freq * gb_frame_cycles * 100ull) + frame_remainder;
      uint64_t frame_ticks_den = gb_cpu_hz * (uint64_t)speed_percent;
      uint64_t frame_ticks = frame_ticks_num / frame_ticks_den;
-@@ -3836,6 +4239,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
+@@ -3836,6 +4255,7 @@ static bool savestate_slot_exists(const GBContext* ctx, int slot, std::string* o
  }
  
  static bool save_savestate_slot(GBContext* ctx, int slot) {
@@ -773,7 +810,7 @@ index 9e4eeb7..3bfdc87 100644
      if (!ctx) {
          set_savestate_status("Save", slot, false, "No active game context");
          return false;
-@@ -3849,6 +4253,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
+@@ -3849,6 +4269,7 @@ static bool save_savestate_slot(GBContext* ctx, int slot) {
  }
  
  static bool load_savestate_slot(GBContext* ctx, int slot) {
@@ -781,11 +818,19 @@ index 9e4eeb7..3bfdc87 100644
      if (!ctx) {
          set_savestate_status("Load", slot, false, "No active game context");
          return false;
-@@ -4140,10 +4545,18 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
+@@ -4140,10 +4561,26 @@ void gb_platform_set_launcher_return_enabled(bool enabled) {
      (void)enabled;
  }
  
 +void gb_platform_set_present_hook(GBPlatformPresentHook hook) {
++    (void)hook;
++}
++
++void gb_platform_set_frame_overlay_hook(GBPlatformFrameOverlayHook hook) {
++    (void)hook;
++}
++
++void gb_platform_set_menu_extra_hook(GBPlatformMenuExtraHook hook) {
 +    (void)hook;
 +}
 +
@@ -800,3 +845,20 @@ index 9e4eeb7..3bfdc87 100644
  bool gb_platform_poll_events(GBContext* ctx) {
      (void)ctx;
      return true;
+diff --git a/runtime/vendor/imgui/backends/imgui_impl_sdl2.cpp b/runtime/vendor/imgui/backends/imgui_impl_sdl2.cpp
+index 7abeb0e..2f49856 100644
+--- a/runtime/vendor/imgui/backends/imgui_impl_sdl2.cpp
++++ b/runtime/vendor/imgui/backends/imgui_impl_sdl2.cpp
+@@ -678,9 +678,10 @@ static void ImGui_ImplSDL2_UpdateGamepads()
+     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadStart,       SDL_CONTROLLER_BUTTON_START);
+     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadBack,        SDL_CONTROLLER_BUTTON_BACK);
+     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceLeft,    SDL_CONTROLLER_BUTTON_X);              // Xbox X, PS Square
+-    ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceRight,   SDL_CONTROLLER_BUTTON_B);              // Xbox B, PS Circle
++    /* GB Solo Legacy: Nintendo layout like the games, right face = A = activate, bottom = B = back */
++    ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceRight,   SDL_CONTROLLER_BUTTON_A);
+     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceUp,      SDL_CONTROLLER_BUTTON_Y);              // Xbox Y, PS Triangle
+-    ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceDown,    SDL_CONTROLLER_BUTTON_A);              // Xbox A, PS Cross
++    ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceDown,    SDL_CONTROLLER_BUTTON_B);
+     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadLeft,    SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadRight,   SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+     ImGui_ImplSDL2_UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadUp,      SDL_CONTROLLER_BUTTON_DPAD_UP);

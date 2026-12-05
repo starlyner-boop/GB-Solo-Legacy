@@ -23,6 +23,7 @@ typedef uint32_t (*RateFn)(void);
 typedef size_t (*AudioFn)(void*, int16_t*, size_t);
 typedef int (*FlushFn)(void*);
 typedef void (*CloseFn)(void*);
+typedef void (*SetAutosaveFn)(int);
 
 /* registre KEYINPUT (bit à 0 = appuyé) */
 enum : uint16_t {
@@ -90,6 +91,10 @@ struct Finger {
 
 }  // namespace
 
+/* sauvegarde automatique (solo_autosave.cpp) */
+bool autosave_enabled();
+void autosave_set(bool on);
+
 bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
     /* --- cœur GBA ------------------------------------------------------ */
     void* core = SDL_LoadObject(g.core_lib.c_str());
@@ -104,6 +109,7 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
     auto take_audio = (AudioFn)SDL_LoadFunction(core, "gbasolo_take_audio");
     auto flush = (FlushFn)SDL_LoadFunction(core, "gbasolo_flush_save");
     auto close = (CloseFn)SDL_LoadFunction(core, "gbasolo_close");
+    auto set_autosave = (SetAutosaveFn)SDL_LoadFunction(core, "gbasolo_set_autosave"); /* facultatif */
     if (!open || !run || !fb || !rate || !take_audio || !flush || !close) {
         *error = "GBA core: missing functions";
         SDL_UnloadObject(core);
@@ -124,17 +130,59 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
         SDL_UnloadObject(core);
         return false;
     }
+    if (set_autosave) set_autosave(autosave_enabled() ? 1 : 0);
+    /* menu pause : Reprendre / Shader / Sauvegarde auto / Retour au lanceur */
+    enum { M_RESUME, M_SHADER, M_AUTOSAVE, M_QUIT, kMenuItems };
+    std::vector<std::string> shaders; /* "" (aucun) + presets, chargés à la 1re ouverture */
+    int shader_idx = 0;
+    auto shader_cycle = [&](int dir) {
+        if (shaders.empty()) {
+            shaders.push_back("");
+            for (const std::string& p : shader::list_presets()) shaders.push_back(p);
+            shader_idx = 0;
+            for (size_t k = 0; k < shaders.size(); k++)
+                if (shaders[k] == shader::selected()) shader_idx = (int)k;
+        }
+        const int n = (int)shaders.size();
+        shader_idx = ((shader_idx + dir) % n + n) % n;
+        shader::select(shaders[shader_idx]);
+    };
+    auto menu_activate = [&](int i, int dir, bool& paused_, bool& running_) {
+        if (i == M_RESUME) {
+            if (dir == 0) paused_ = false;
+        } else if (i == M_SHADER) {
+            shader_cycle(dir == 0 ? 1 : dir);
+        } else if (i == M_AUTOSAVE) {
+            autosave_set(!autosave_enabled());
+            if (set_autosave) set_autosave(autosave_enabled() ? 1 : 0);
+        } else if (dir == 0) {
+            running_ = false;
+        }
+    };
 
     /* --- fenêtre, rendu, son ------------------------------------------- */
 #if defined(__ANDROID__)
     const Uint32 wflags = SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_ALLOW_HIGHDPI;
     const int ww = 1280, wh = 720;
 #else
-    const Uint32 wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-    const int ww = 240 * 4, wh = 160 * 4;
+    /* taille de fenêtre des Options (settings_apply) */
+    const char* fs_env = SDL_getenv("GBSOLO_FULLSCREEN");
+    const char* sc_env = SDL_getenv("GBSOLO_WINDOW_SCALE");
+    const int wscale = (sc_env && atoi(sc_env) > 0) ? atoi(sc_env) : 4;
+    const Uint32 wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
+                          ((fs_env && fs_env[0] == '1') ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+    const int ww = 240 * wscale, wh = 160 * wscale;
 #endif
     SDL_Window* window = SDL_CreateWindow(g.title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, wflags);
+#if !defined(__ANDROID__)
+    /* OpenGL : un shader peut être choisi pendant la partie (menu pause) */
+    SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "opengl", SDL_HINT_OVERRIDE);
+#endif
     SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : nullptr;
+#if !defined(__ANDROID__)
+    SDL_ResetHint(SDL_HINT_RENDER_DRIVER);
+    if (window && !renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+#endif
     if (!renderer) {
         *error = std::string("GBA window: ") + SDL_GetError();
         if (window) SDL_DestroyWindow(window);
@@ -202,7 +250,17 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
         return false;
     };
 
+    /* tests : GBSOLO_GBA_MENU=<n> ouvre le menu pause sur la ligne Shader et
+     * avance de n shaders (avec GBSOLO_GBA_SHOT, compté en tours de boucle) */
+    unsigned iters = 0;
+    if (const char* m = SDL_getenv("GBSOLO_GBA_MENU")) {
+        paused = true;
+        menu_focus = M_SHADER;
+        for (int k = atoi(m); k > 0; k--) shader_cycle(1);
+    }
+
     while (running) {
+        iters++;
         int ow = 0, oh = 0;
         SDL_GetRendererOutputSize(renderer, &ow, &oh);
         /* image du jeu : plus grande taille au rapport 3:2 */
@@ -216,13 +274,13 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
         }
         const Layout lay = make_layout(ow, oh, view);
         /* boutons du menu pause, en pixels de sortie (mêmes que le dessin) */
-        const float menu_bw = oh * 0.55f, menu_bh = oh * 0.11f, menu_cx = ow * 0.5f;
+        const float menu_bw = fminf(oh * 0.9f, ow * 0.9f), menu_bh = oh * 0.10f, menu_cx = ow * 0.5f;
         auto menu_rect = [&](int i, ImVec2& mn, ImVec2& mx) {
-            mn = ImVec2(menu_cx - menu_bw * 0.5f, oh * 0.42f + i * menu_bh * 1.3f);
+            mn = ImVec2(menu_cx - menu_bw * 0.5f, oh * 0.35f + i * menu_bh * 1.3f);
             mx = ImVec2(menu_cx + menu_bw * 0.5f, mn.y + menu_bh);
         };
         auto menu_hit = [&](float x, float y) {
-            for (int i = 0; i < 2; i++) {
+            for (int i = 0; i < kMenuItems; i++) {
                 ImVec2 mn, mx;
                 menu_rect(i, mn, mx);
                 if (x >= mn.x && x <= mx.x && y >= mn.y && y <= mx.y) return i;
@@ -231,7 +289,8 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
         };
 
         bool menu_toggle = false, nav_up = false, nav_down = false, nav_ok = false;
-        int menu_tap = -1;
+        int nav_dir = 0; /* gauche / droite (shader) */
+        int menu_tap = -1, menu_tap_dir = 0;
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             ImGui_ImplSDL2_ProcessEvent(&ev);
@@ -254,26 +313,35 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
                         break;
                     }
                     touch_visible = false;
+#if !defined(__ANDROID__)
+                    /* plein écran : F11 ou Alt+Entrée */
+                    if (ev.key.keysym.scancode == SDL_SCANCODE_F11 ||
+                        (ev.key.keysym.scancode == SDL_SCANCODE_RETURN && (ev.key.keysym.mod & KMOD_ALT))) {
+                        const bool fsn = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+                        SDL_SetWindowFullscreen(window, fsn ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                        break;
+                    }
+#endif
                     if (paused) {
                         if (ev.key.keysym.scancode == SDL_SCANCODE_UP) nav_up = true;
                         if (ev.key.keysym.scancode == SDL_SCANCODE_DOWN) nav_down = true;
+                        if (ev.key.keysym.scancode == SDL_SCANCODE_LEFT) nav_dir = -1;
+                        if (ev.key.keysym.scancode == SDL_SCANCODE_RIGHT) nav_dir = 1;
                         if (ev.key.keysym.scancode == SDL_SCANCODE_RETURN) nav_ok = true;
                     }
                     break;
                 case SDL_CONTROLLERBUTTONDOWN: {
                     touch_visible = false;
                     const int b = ev.cbutton.button;
-                    if (b == SDL_CONTROLLER_BUTTON_GUIDE || b == SDL_CONTROLLER_BUTTON_BACK) menu_toggle = true;
-                    /* L3 + R3 : menu, comme sur PC */
-                    if ((b == SDL_CONTROLLER_BUTTON_LEFTSTICK || b == SDL_CONTROLLER_BUTTON_RIGHTSTICK) && pad &&
-                        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK) &&
-                        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK))
-                        menu_toggle = true;
+                    /* menu : clic du stick gauche (L3), comme dans les jeux Game Boy, ou Guide */
+                    if (b == SDL_CONTROLLER_BUTTON_GUIDE || b == SDL_CONTROLLER_BUTTON_LEFTSTICK) menu_toggle = true;
                     if (paused) {
                         if (b == SDL_CONTROLLER_BUTTON_DPAD_UP) nav_up = true;
                         if (b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) nav_down = true;
-                        if (b == SDL_CONTROLLER_BUTTON_A) nav_ok = true;
-                        if (b == SDL_CONTROLLER_BUTTON_B) menu_toggle = true;
+                        if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) nav_dir = -1;
+                        if (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) nav_dir = 1;
+                        if (b == SDL_CONTROLLER_BUTTON_B) nav_ok = true;     /* A du jeu */
+                        if (b == SDL_CONTROLLER_BUTTON_A) menu_toggle = true; /* B du jeu : retour au jeu */
                     }
                     break;
                 }
@@ -287,7 +355,10 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
                             /* toucher direct : la souris d'ImGui ne suit pas le doigt
                                de façon fiable ici (coordonnées logiques du lanceur) */
                             const int i = menu_hit(x, y);
-                            if (i >= 0) menu_tap = i;
+                            if (i >= 0) {
+                                menu_tap = i;
+                                menu_tap_dir = (i == M_SHADER && x < menu_cx - menu_bw * 0.2f) ? -1 : 0;
+                            }
                             break;
                         }
                         for (Finger& f : fingers) {
@@ -331,14 +402,15 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
         }
         if (paused && !menu_toggle && menu_tap >= 0) {
             menu_focus = menu_tap;
-            nav_ok = true;
+            if (menu_tap_dir) nav_dir = menu_tap_dir;
+            else nav_ok = true;
         }
         if (paused) {
-            if (nav_up || nav_down) menu_focus ^= 1;
-            if (nav_ok) {
-                if (menu_focus == 0) paused = false;
-                else running = false;
-            }
+            if (nav_up) menu_focus = (menu_focus + kMenuItems - 1) % kMenuItems;
+            if (nav_down) menu_focus = (menu_focus + 1) % kMenuItems;
+            if (nav_ok) menu_activate(menu_focus, 0, paused, running);
+            else if (nav_dir && (menu_focus == M_SHADER || menu_focus == M_AUTOSAVE))
+                menu_activate(menu_focus, nav_dir, paused, running);
         }
 
         /* --- touches ---------------------------------------------------- */
@@ -504,21 +576,30 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
             /* menu pause : Reprendre / Retour au lanceur */
             dl->AddRectFilled(ImVec2(0, 0), ImVec2((float)ow, (float)oh), IM_COL32(0, 0, 0, 150));
             const float bh = menu_bh, cx = menu_cx;
-            const char* items[2] = {"Resume", "Quit to launcher"};
-            text_at(cx, oh * 0.24f, oh * 0.06f, IM_COL32(255, 255, 255, 255), g.title.c_str());
-            text_at(cx, oh * 0.31f, oh * 0.032f, IM_COL32(170, 176, 190, 255), "Save in the game before quitting.");
-            for (int i = 0; i < 2; i++) {
+            const std::string shader_label = "<  Shader: " + shader::display_name(shader::selected()) + "  >";
+            const char* items[kMenuItems] = {"Resume", shader_label.c_str(),
+                                             autosave_enabled() ? "Auto-save: On" : "Auto-save: Off", "Quit to launcher"};
+            text_at(cx, oh * 0.17f, oh * 0.06f, IM_COL32(255, 255, 255, 255), g.title.c_str());
+            text_at(cx, oh * 0.245f, oh * 0.032f, IM_COL32(170, 176, 190, 255), "Save in the game before quitting.");
+            for (int i = 0; i < kMenuItems; i++) {
                 ImVec2 mn, mx;
                 menu_rect(i, mn, mx);
                 dl->AddRectFilled(mn, mx, IM_COL32(255, 255, 255, i == menu_focus ? 40 : 16), bh * 0.3f);
                 if (i == menu_focus) dl->AddRect(mn, mx, IM_COL32(150, 190, 255, 220), bh * 0.3f, 0, 2.5f);
-                text_at(cx, (mn.y + mx.y) * 0.5f, bh * 0.42f, IM_COL32(240, 242, 248, 255), items[i]);
+                /* texte réduit s'il dépasse du bouton (noms de shaders longs) */
+                float size = bh * 0.42f;
+                const float tw = font->CalcTextSizeA(size, FLT_MAX, 0.0f, items[i]).x;
+                if (tw > menu_bw * 0.92f) size *= menu_bw * 0.92f / tw;
+                text_at(cx, (mn.y + mx.y) * 0.5f, size, IM_COL32(240, 242, 248, 255), items[i]);
                 /* souris (PC) ; le toucher est traité plus haut */
-                if (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
-                    if (i == 0) paused = false;
-                    else running = false;
-                }
+                if (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0))
+                    menu_activate(i, (i == M_SHADER && ImGui::GetIO().MousePos.x < cx - menu_bw * 0.2f) ? -1 : 0, paused, running);
             }
+            if (menu_focus == M_SHADER && !shader::last_error().empty())
+                text_at(cx, oh * 0.35f + kMenuItems * bh * 1.3f + bh * 0.1f, oh * 0.028f, IM_COL32(255, 150, 140, 255),
+                        ("Shader error: " + shader::last_error()).c_str());
+            text_at(cx, oh * 0.95f, oh * 0.03f, IM_COL32(150, 156, 170, 255),
+                    "Up/Down: choose  \xC2\xB7  Left/Right: change  \xC2\xB7  A: OK  \xC2\xB7  B / L3: back to the game");
         }
         ImGui::Render();
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData());
@@ -526,7 +607,7 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
         if (const char* shot = SDL_getenv("GBSOLO_GBA_SHOT")) {
             const char* comma = strchr(shot, ',');
             const unsigned at = comma ? (unsigned)atoi(comma + 1) : 600;
-            if (frame >= at) {
+            if ((paused ? iters : frame) >= at) {
                 const std::string path = comma ? std::string(shot, comma) : std::string(shot);
                 SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);
                 SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, surf->pixels, surf->pitch);

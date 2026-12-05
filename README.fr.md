@@ -62,7 +62,9 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   Temporelle** (tout monte ; seuls les n°1 à 151 sans attaque de 2e génération
   redescendent). 2e ↔ 3e selon le Pokédex du jeu qui reçoit (et la Machine
   Réseau de Rouge Feu / Vert Feuille).
-- **Évolutions par échange** en 3e génération (avec ou sans objet tenu).
+- **Évolutions par échange** dans toutes les générations (avec ou sans objet
+  tenu) : en 1re et 2e génération, l'évolution se joue dans la Salle
+  d'échange, avec les musiques d'échange et d'évolution.
 - Le Pokémon reçu garde son dresseur d'origine et son ID, comme un vrai échange
   (bonus d'expérience, obéissance selon les badges). Pas d'Œuf ni de Pokémon
   portant une Lettre.
@@ -177,6 +179,15 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 - Exemple pour Koofr : adresse `https://app.koofr.net/dav/Koofr/`, ton e-mail
   Koofr et un mot de passe d'application (Préférences > Password > App passwords).
 
+### Sauvegarde automatique
+- **Sauvegarde à chaque changement de carte**, en option, dans les 11 jeux :
+  Options > *Auto-save*, menu des paramètres du jeu (Game Boy) ou menu pause
+  (GBA). Silencieuse : une petite Poké Ball s'affiche en bas à gauche, sans
+  gêner les déplacements.
+- Jamais par-dessus la sauvegarde d'une autre partie (nouvelle partie ?
+  sauvegarde une fois toi-même), ni dans le Parc Safari, le Concours de
+  Capture, les salles de liaison ou les défis de la Zone de Combat.
+
 ### Shaders RetroArch
 - Options > *Shader* ouvre un menu de shaders avec un **aperçu en direct** sur
   la dernière image de ton dernier jeu Game Boy. Il propose 14 des presets GLSL les plus appréciés de
@@ -187,6 +198,8 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   charge. Sur PC, le build télécharge tout le pack : place un preset (le tien
   ou un autre du pack) dans `dist\GBSoloLegacy\shaders\custom` pour l'ajouter
   à la liste. Les formats Cg et Slang ne sont pas pris en charge.
+- Jeux GBA : le shader se change aussi pendant la partie, depuis le menu pause
+  (gauche / droite).
 
 ### Commandes
 | Action | Clavier | Manette Xbox |
@@ -197,14 +210,17 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 | Start / Select | Entrée / Retour arrière | Menu / Affichage |
 | Accélérer : x1 → x2 → x3 → x5 | Tab | RT |
 | Ralentir | ² (touche sous Échap) | LT |
-| Tir automatique A / B (maintenu) | C / V | X / Y |
-| Menu des paramètres, retour au lanceur | Échap ou F10 | Bouton Xbox, ou L3 + R3 |
+| Tir automatique A / B (maintenu) | C / V | Y / X |
+| Menu des paramètres, retour au lanceur | Échap ou F10 | L3 (clic du stick gauche) ou bouton Xbox |
 
 En accéléré, les jeux Game Boy (Rouge à Cristal) gardent musique et bruitages
 à vitesse et hauteur normales : le son est simplement décalé par rapport au
 jeu, et les moments où le jeu attend la fin d'un son (fanfares, cris) passent
 à vitesse normale. Les jeux GBA gardent la hauteur normale et jouent le son
 par courts morceaux pendant que le jeu avance.
+
+Les menus (lanceur et jeux) suivent la même disposition : **B** (à droite)
+valide, **A** (en bas) revient en arrière.
 
 Toutes les touches sont réassignables dans les **Options**, avec le volume et
 la taille de fenêtre (jusqu'au plein écran).

@@ -380,11 +380,73 @@ void resume(Desk& d, GBContext* ctx, int game) {
     }
 }
 
-uint16_t anim_signal_ret(const Symbols2& s) {
+uint16_t g_anim_end_ret = 0; /* adresse de retour du farcall SplashScreen de fin */
+
+/* Routine d'animation en WRAM : animation d'échange du jeu (avec sa musique),
+ * puis les évolutions comme après un vrai échange (textes et animation
+ * d'évolution du jeu), et enfin le signal de fin (farcall SplashScreen). Les
+ * données (textes text_far, surnoms) suivent le code. */
+std::vector<uint8_t> build_anim2(const Symbols2& s, uint16_t base, const TradeAnimRequest& q, uint16_t* end_ret) {
+    constexpr uint8_t SFX_CAUGHT_MON = 0x02;
+    auto text_far = [](std::vector<uint8_t>& d, SoloFar t) {
+        d.push_back(0x16); /* TX_FAR */
+        d.push_back((uint8_t)(t.addr & 0xFF));
+        d.push_back((uint8_t)(t.addr >> 8));
+        d.push_back(t.bank);
+        d.push_back(0x50); /* text_end */
+    };
+    std::vector<uint8_t> data;
+    text_far(data, s._EvolvingText);
+    text_far(data, s._CongratulationsYourPokemonText);
+    text_far(data, s._EvolvedIntoText);
+    for (const auto& ev : q.evo) data.insert(data.end(), ev.nick, ev.nick + NAME_LENGTH);
     Asm a;
-    a.farcall2(s.TradeAnimation);
-    a.farcall2(s.SplashScreen);
-    return (uint16_t)(layout2(s).loop + a.b.size());
+    for (int pass = 0; pass < 2; pass++) {
+        const uint16_t d = (uint16_t)(base + (pass ? a.b.size() : 0));
+        a = Asm();
+        a.farcall2(s.TradeAnimation);
+        for (int k = 0; k < 2; k++) {
+            const auto& ev = q.evo[k];
+            if (!ev.from || !ev.to) continue;
+            a.ld_a(ev.from);
+            a.st_a(s.wEvolutionOldSpecies);
+            a.ld_a(ev.to);
+            a.st_a(s.wEvolutionNewSpecies);
+            a.ld_a(1);
+            a.st_a(s.wForceEvolution); /* pas d'annulation avec B */
+            a.ld_hl((uint16_t)(d + 15 + k * NAME_LENGTH));
+            a.ld_de(s.wStringBuffer2);
+            a.ld_bc(NAME_LENGTH);
+            a.call(s.CopyBytes);
+            a.ld_hl(d);
+            a.call(s.PrintText); /* « What? KADABRA is evolving! » */
+            a.ld_c(50);
+            a.call(s.DelayFrames);
+            a.call(s.ClearSprites);
+            a.farcall2(s.EvolutionAnimation);
+            a.call(s.ClearSprites);
+            a.ld_hl((uint16_t)(d + 5));
+            a.call(s.PrintText); /* « Congratulations! Your KADABRA » */
+            a.ld_a(ev.to);
+            a.st_a(s.wNamedObjectIndex);
+            a.call(s.GetPokemonName);
+            a.ld_hl((uint16_t)(d + 10));
+            a.call(s.PrintTextboxText); /* « evolved into ALAKAZAM! » */
+            a.ld_de(0);                 /* MUSIC_NONE */
+            a.call(s.PlayMusic);
+            a.ld_de(SFX_CAUGHT_MON);
+            a.call(s.PlaySFX);
+            a.call(s.WaitSFX);
+            a.ld_c(40);
+            a.call(s.DelayFrames);
+        }
+        a.farcall2(s.SplashScreen); /* signal de fin */
+        *end_ret = (uint16_t)(base + a.b.size());
+        a.call(s.DelayFrame);
+        a.jr(-5);
+    }
+    a.b.insert(a.b.end(), data.begin(), data.end());
+    return a.b;
 }
 
 }  // namespace
@@ -412,7 +474,7 @@ GBNativeReplaceResult solo2_play_intro(GBNativeCall* call, int game) {
     const Ram2 ram = layout2(s);
     const uint16_t entry_sp = ctx->sp;
     const uint16_t caller_ret = gb_read16(ctx, (uint16_t)(entry_sp + 4));
-    if (caller_ret == anim_signal_ret(s)) {
+    if (g_anim_end_ret && caller_ret == g_anim_end_ret) {
         mark_trade_animation_finished();
         gb_platform_request_exit(GB_PLATFORM_EXIT_RETURN_TO_LAUNCHER);
         gb_ret(ctx);
@@ -431,12 +493,7 @@ GBNativeReplaceResult solo2_play_intro(GBNativeCall* call, int game) {
     wr(ctx, s.wOTTrademonDVs, q.right_dvs, 2);
     wr(ctx, s.wOTTrademonID, q.right_otid, 2);
 
-    Asm a;
-    a.farcall2(s.TradeAnimation);
-    a.farcall2(s.SplashScreen); /* signal de fin */
-    a.call(s.DelayFrame);
-    a.jr(-5);
-    wr(ctx, ram.loop, a.b);
+    wr(ctx, ram.loop, build_anim2(s, ram.loop, q, &g_anim_end_ret)); /* < 300 octets sur 420 */
     gb_ret(ctx);
     gb_write16(ctx, (uint16_t)(entry_sp + 4), ram.loop);
     gb_tick(ctx, 24);

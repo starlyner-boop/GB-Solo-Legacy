@@ -14,6 +14,10 @@ SoloFar ElmPhoneCallerScript;
 SoloFar PokeBallEffect;
 SoloFar EvosAttacksPointers;
 SoloFar Moves;
+SoloFar EvolutionAnimation;
+SoloFar _EvolvingText;
+SoloFar _CongratulationsYourPokemonText;
+SoloFar _EvolvedIntoText;
 uint16_t PrintText;
 uint16_t YesNoBox;
 uint16_t WaitButton;
@@ -88,6 +92,40 @@ uint16_t wCurPartyLevel;
 uint16_t wOtherTrainerClass;
 uint16_t wMapScriptsBank;
 uint16_t wMapEventsPointer;
+uint16_t wUnownDex;
+uint16_t wEvolutionOldSpecies;
+uint16_t wEvolutionNewSpecies;
+uint16_t wForceEvolution;
+uint16_t wStringBuffer1;
+uint16_t wStringBuffer2;
+uint16_t wNamedObjectIndex;
+uint16_t GetPokemonName;
+uint16_t PrintTextboxText;
+uint16_t DelayFrames;
+uint16_t ClearSprites;
+uint16_t CopyBytes;
+uint16_t PlayMusic;
+uint16_t PlaySFX;
+uint16_t WaitSFX;
+uint16_t wOptions;
+uint16_t wOptionsEnd;
+uint16_t sOptions;
+uint16_t sCheckValue1;
+uint16_t sCheckValue2;
+uint16_t wPlayerDataEnd;
+uint16_t wCurMapData;
+uint16_t wCurMapDataEnd;
+uint16_t sCurMapData;
+uint16_t wPokemonDataEnd;
+uint16_t wSaveFileExists;
+uint16_t wRTC;
+uint16_t wCurDay;
+uint16_t hHours;
+uint16_t hMinutes;
+uint16_t hSeconds;
+uint16_t sPartyMail;
+uint16_t sPartyMailBackup;
+uint16_t wStatusFlags2;
 #else
     /* gold (pokegold.sym) */
     {
@@ -105,6 +143,10 @@ uint16_t wMapEventsPointer;
         .PokeBallEffect = {0x03, 0x6926},
         .EvosAttacksPointers = {0x10, 0x67bd},
         .Moves = {0x10, 0x5afe},
+        .EvolutionAnimation = {0x10, 0x657d},
+        ._EvolvingText = {0x65, 0x5c47},
+        ._CongratulationsYourPokemonText = {0x65, 0x5bf6},
+        ._EvolvedIntoText = {0x65, 0x5c13},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -179,6 +221,40 @@ uint16_t wMapEventsPointer;
         .wOtherTrainerClass = 0xd118,
         .wMapScriptsBank = 0xd08c,
         .wMapEventsPointer = 0xd08f,
+        .wUnownDex = 0xdc24,
+        .wEvolutionOldSpecies = 0xd0d3,
+        .wEvolutionNewSpecies = 0xd0d4,
+        .wForceEvolution = 0xd0d2,
+        .wStringBuffer1 = 0xcf6b,
+        .wStringBuffer2 = 0xcf7e,
+        .wNamedObjectIndex = 0xd151,
+        .GetPokemonName = 0x367e,
+        .PrintTextboxText = 0x0f61,
+        .DelayFrames = 0x033c,
+        .ClearSprites = 0x30ff,
+        .CopyBytes = 0x311a,
+        .PlayMusic = 0x3d98,
+        .PlaySFX = 0x3e24,
+        .WaitSFX = 0x3e56,
+        .wOptions = 0xd199,
+        .wOptionsEnd = 0xd1a1,
+        .sOptions = 0xa000,
+        .sCheckValue1 = 0xa008,
+        .sCheckValue2 = 0xad6b,
+        .wPlayerDataEnd = 0xd9ee,
+        .wCurMapData = 0xd9ee,
+        .wCurMapDataEnd = 0xda22,
+        .sCurMapData = 0xa856,
+        .wPokemonDataEnd = 0xdf01,
+        .wSaveFileExists = 0xd19a,
+        .wRTC = 0xd1e0,
+        .wCurDay = 0xd1f2,
+        .hHours = 0xff96,
+        .hMinutes = 0xff98,
+        .hSeconds = 0xff9a,
+        .sPartyMail = 0xa600,
+        .sPartyMailBackup = 0xa71a,
+        .wStatusFlags2 = 0xd572,
     },
     /* silver (pokesilver.sym) */
     {
@@ -196,6 +272,10 @@ uint16_t wMapEventsPointer;
         .PokeBallEffect = {0x03, 0x6924},
         .EvosAttacksPointers = {0x10, 0x67bd},
         .Moves = {0x10, 0x5afe},
+        .EvolutionAnimation = {0x10, 0x657d},
+        ._EvolvingText = {0x65, 0x5c47},
+        ._CongratulationsYourPokemonText = {0x65, 0x5bf6},
+        ._EvolvedIntoText = {0x65, 0x5c13},
         .PrintText = 0x0f5e,
         .YesNoBox = 0x1c41,
         .WaitButton = 0x09f7,
@@ -270,6 +350,40 @@ uint16_t wMapEventsPointer;
         .wOtherTrainerClass = 0xd118,
         .wMapScriptsBank = 0xd08c,
         .wMapEventsPointer = 0xd08f,
+        .wUnownDex = 0xdc24,
+        .wEvolutionOldSpecies = 0xd0d3,
+        .wEvolutionNewSpecies = 0xd0d4,
+        .wForceEvolution = 0xd0d2,
+        .wStringBuffer1 = 0xcf6b,
+        .wStringBuffer2 = 0xcf7e,
+        .wNamedObjectIndex = 0xd151,
+        .GetPokemonName = 0x367e,
+        .PrintTextboxText = 0x0f61,
+        .DelayFrames = 0x033c,
+        .ClearSprites = 0x30ff,
+        .CopyBytes = 0x311a,
+        .PlayMusic = 0x3d98,
+        .PlaySFX = 0x3e24,
+        .WaitSFX = 0x3e56,
+        .wOptions = 0xd199,
+        .wOptionsEnd = 0xd1a1,
+        .sOptions = 0xa000,
+        .sCheckValue1 = 0xa008,
+        .sCheckValue2 = 0xad6b,
+        .wPlayerDataEnd = 0xd9ee,
+        .wCurMapData = 0xd9ee,
+        .wCurMapDataEnd = 0xda22,
+        .sCurMapData = 0xa856,
+        .wPokemonDataEnd = 0xdf01,
+        .wSaveFileExists = 0xd19a,
+        .wRTC = 0xd1e0,
+        .wCurDay = 0xd1f2,
+        .hHours = 0xff96,
+        .hMinutes = 0xff98,
+        .hSeconds = 0xff9a,
+        .sPartyMail = 0xa600,
+        .sPartyMailBackup = 0xa71a,
+        .wStatusFlags2 = 0xd572,
     },
     /* crystal (pokecrystal.sym) */
     {
@@ -287,6 +401,10 @@ uint16_t wMapEventsPointer;
         .PokeBallEffect = {0x03, 0x68a2},
         .EvosAttacksPointers = {0x10, 0x65b1},
         .Moves = {0x10, 0x5afb},
+        .EvolutionAnimation = {0x13, 0x65e1},
+        ._EvolvingText = {0x71, 0x4be3},
+        ._CongratulationsYourPokemonText = {0x71, 0x4b92},
+        ._EvolvedIntoText = {0x71, 0x4baf},
         .PrintText = 0x1057,
         .YesNoBox = 0x1dcf,
         .WaitButton = 0x0a46,
@@ -361,5 +479,39 @@ uint16_t wMapEventsPointer;
         .wOtherTrainerClass = 0xd22f,
         .wMapScriptsBank = 0xd1a3,
         .wMapEventsPointer = 0xd1a6,
+        .wUnownDex = 0xded9,
+        .wEvolutionOldSpecies = 0xd1ea,
+        .wEvolutionNewSpecies = 0xd1eb,
+        .wForceEvolution = 0xd1e9,
+        .wStringBuffer1 = 0xd073,
+        .wStringBuffer2 = 0xd086,
+        .wNamedObjectIndex = 0xd265,
+        .GetPokemonName = 0x343b,
+        .PrintTextboxText = 0x1065,
+        .DelayFrames = 0x0468,
+        .ClearSprites = 0x300b,
+        .CopyBytes = 0x3026,
+        .PlayMusic = 0x3b97,
+        .PlaySFX = 0x3c23,
+        .WaitSFX = 0x3c55,
+        .wOptions = 0xcfcc,
+        .wOptionsEnd = 0xcfd4,
+        .sOptions = 0xa000,
+        .sCheckValue1 = 0xa008,
+        .sCheckValue2 = 0xad0f,
+        .wPlayerDataEnd = 0xdca5,
+        .wCurMapData = 0xdca5,
+        .wCurMapDataEnd = 0xdcd7,
+        .sCurMapData = 0xa833,
+        .wPokemonDataEnd = 0xdff5,
+        .wSaveFileExists = 0xcfcd,
+        .wRTC = 0xd4ba,
+        .wCurDay = 0xd4cb,
+        .hHours = 0xff94,
+        .hMinutes = 0xff96,
+        .hSeconds = 0xff98,
+        .sPartyMail = 0xa600,
+        .sPartyMailBackup = 0xa71a,
+        .wStatusFlags2 = 0xd84d,
     },
 #endif

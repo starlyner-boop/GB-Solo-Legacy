@@ -74,6 +74,55 @@ bool dex_flag(GBContext* ctx, uint16_t flags, uint8_t dex) {
     return (gb_read8(ctx, (uint16_t)(flags + (dex - 1) / 8)) >> ((dex - 1) % 8)) & 1;
 }
 
+/* --- Zarbi (Gen 2) : une icône par forme --------------------------------------
+ * La forme vient des DV (comme GetUnownLetter : 2 bits du milieu de chaque DV,
+ * divisé par 10, 1 = A ... 26 = Z). Forme déjà capturée : présente dans la
+ * liste du jeu (wUnownDex, remplie quand un Zarbi arrive dans l'équipe ; Or et
+ * Argent ne la remplissent pas pour une capture envoyée au PC) ou portée par un
+ * Zarbi de l'équipe ou des boîtes du PC. */
+constexpr uint8_t UNOWN = 201, NUM_UNOWN = 26;
+constexpr int PARTYMON2_LEN = 48, BOXMON2_LEN = 32, MON2_DVS = 21, BOX2_CAPACITY = 20;
+constexpr size_t BOX2_STRIDE = 1104;
+
+uint8_t unown_letter(uint8_t d0, uint8_t d1) {
+    const int v = ((d0 & 0x60) << 1) | ((d0 & 0x06) << 3) | ((d1 & 0x60) >> 3) | ((d1 & 0x06) >> 1);
+    return (uint8_t)(v / 10 + 1);
+}
+
+/* Boîte Gen 2 (nombre, espèces, 20 Pokémon de 32 octets) : un Zarbi de cette forme ? */
+bool box_has_unown(const uint8_t* box, uint8_t letter) {
+    const int n = box[0] > BOX2_CAPACITY ? BOX2_CAPACITY : box[0];
+    const uint8_t* mons = box + 1 + BOX2_CAPACITY + 1;
+    for (int i = 0; i < n; i++) {
+        const uint8_t* m = mons + i * BOXMON2_LEN;
+        if (m[0] == UNOWN && unown_letter(m[MON2_DVS], m[MON2_DVS + 1]) == letter) return true;
+    }
+    return false;
+}
+
+bool unown_caught(GBContext* ctx, const Symbols2& s, uint8_t letter) {
+    for (int i = 0; i < NUM_UNOWN; i++) {
+        const uint8_t l = gb_read8(ctx, (uint16_t)(s.wUnownDex + i));
+        if (l == 0) break;
+        if (l == letter) return true;
+    }
+    const int n = gb_read8(ctx, s.wPartyCount);
+    for (int i = 0; i < n && i < PARTY_LENGTH; i++) {
+        const uint16_t m = (uint16_t)(s.wPartyMons + i * PARTYMON2_LEN);
+        if (gb_read8(ctx, m) == UNOWN &&
+            unown_letter(gb_read8(ctx, (uint16_t)(m + MON2_DVS)), gb_read8(ctx, (uint16_t)(m + MON2_DVS + 1))) == letter)
+            return true;
+    }
+    if (!ctx->eram || ctx->eram_size < 4 * 0x2000) return false;
+    auto sram = [&](int bank, uint16_t a) { return ctx->eram + (size_t)bank * 0x2000 + (a - 0xA000u); };
+    if (box_has_unown(sram(1, s.sBox), letter)) return true; /* boîte active */
+    for (int b = 0; b < 14; b++) {
+        const uint8_t* box = b < 7 ? sram(2, s.sBox1) + b * BOX2_STRIDE : sram(3, s.sBox8) + (b - 7) * BOX2_STRIDE;
+        if (box_has_unown(box, letter)) return true;
+    }
+    return false;
+}
+
 uint16_t at(uint16_t tilemap, int x, int y) { return (uint16_t)(tilemap + y * SCREEN_WIDTH + x); }
 
 /* Pose l'icône si la case est vide (ou porte déjà une Poké Ball). */
@@ -130,6 +179,14 @@ extern "C" GBNativeStatus solo_enemy_hud(GBNativeCall* call, int game) {
         dex = gb_read8(ctx, s.wTempEnemyMonSpecies);
         flags = s.wPokedexCaught;
         if (dex > 251) return GB_NATIVE_STATUS_OK;
+        if (dex == UNOWN) {
+            const uint8_t letter = unown_letter(gb_read8(ctx, s.wEnemyMonDVs), gb_read8(ctx, (uint16_t)(s.wEnemyMonDVs + 1)));
+            if (!unown_caught(ctx, s, letter)) return GB_NATIVE_STATUS_OK;
+            const uint16_t tilemap = tilemap_of(game);
+            place(ctx, tilemap);
+            remember(ctx, game, tilemap);
+            return GB_NATIVE_STATUS_OK;
+        }
     }
     if (!dex_flag(ctx, flags, dex)) return GB_NATIVE_STATUS_OK;
     const uint16_t tilemap = tilemap_of(game);

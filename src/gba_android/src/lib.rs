@@ -113,6 +113,7 @@ fn run_frame(m: &mut Machine, table: &BlockTable, max_steps: u64) {
             }
         }
     }
+    solo_trade::post_frame(m);
 }
 
 pub struct Gba {
@@ -194,6 +195,20 @@ pub extern "C" fn gbasolo_run_frame(g: *mut Gba, keys: u16) {
     let Some(g) = (unsafe { g.as_mut() }) else { return };
     g.machine.bus.keys = keys & 0x3FF;
     run_frame(&mut g.machine, &g.table, 5_000_000);
+    if solo_trade::take_flush_request() {
+        gbasolo_flush_save(g); // auto-save: on disk right away
+    }
+}
+
+/// Sauvegarde automatique au changement de carte (menu pause du lanceur).
+#[no_mangle]
+pub extern "C" fn gbasolo_set_autosave(on: i32) {
+    solo_trade::set_autosave(on != 0, false);
+}
+
+#[no_mangle]
+pub extern "C" fn gbasolo_autosave() -> i32 {
+    solo_trade::autosave_enabled() as i32
 }
 
 /// Image courante : 240 x 160 pixels BGR555.

@@ -1,5 +1,68 @@
+diff --git a/crates/menu/src/lib.rs b/crates/menu/src/lib.rs
+index e735bf8..972e2af 100644
+--- a/crates/menu/src/lib.rs
++++ b/crates/menu/src/lib.rs
+@@ -26,6 +26,9 @@ const VALUE_FG: [u8; 3] = [0x7d, 0xe8, 0xff]; // launcher CYAN
+ const SELECT_FG: [u8; 3] = [255, 240, 150]; // amber, the selected row
+ const SELECT_BAR: [u8; 3] = [44, 50, 96];
+ 
++/// GB Solo Legacy: auto-save on map change (the play loop applies it).
++pub static AUTOSAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// One edge-triggered navigation event. The play loop debounces its own
+ /// keyboard/gamepad poll into these (a held direction yields one event on
+ /// the press edge, never a stream), so the menu logic stays stateless
+@@ -84,11 +87,12 @@ enum Row {
+     Grid,
+     Gamut,
+     Vsync,
++    Autosave,
+     Quit,
+ }
+ 
+ impl Row {
+-    const ALL: [Row; 9] = [
++    const ALL: [Row; 10] = [
+         Row::Resume,
+         Row::Audio,
+         Row::Screen,
+@@ -97,6 +101,7 @@ impl Row {
+         Row::Grid,
+         Row::Gamut,
+         Row::Vsync,
++        Row::Autosave,
+         Row::Quit,
+     ];
+ 
+@@ -110,6 +115,7 @@ impl Row {
+             Row::Grid => "Grid",
+             Row::Gamut => "Gamut",
+             Row::Vsync => "Vsync",
++            Row::Autosave => "Auto-save (map change)",
+             Row::Quit => "Quit (saves)",
+         }
+     }
+@@ -312,6 +318,7 @@ fn value_of(row: Row, av: &AvConfig) -> Option<String> {
+         Row::Grid => av.grid.to_uppercase(),
+         Row::Gamut => display_target(av).name().to_uppercase(),
+         Row::Vsync => if av.video_vsync { "ON" } else { "OFF" }.to_string(),
++        Row::Autosave => if AUTOSAVE.load(std::sync::atomic::Ordering::Relaxed) { "ON" } else { "OFF" }.to_string(),
+     })
+ }
+ 
+@@ -354,6 +361,10 @@ fn cycle(row: Row, av: &mut AvConfig, forward: bool) -> Option<Changed> {
+             av.video_vsync = !av.video_vsync;
+             Some(Changed::Vsync)
+         }
++        Row::Autosave => {
++            AUTOSAVE.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
++            None
++        }
+     }
+ }
+ 
 diff --git a/crates/recomp/src/main.rs b/crates/recomp/src/main.rs
-index 9b511e5..cbcb4ec 100644
+index 9b511e5..b22a038 100644
 --- a/crates/recomp/src/main.rs
 +++ b/crates/recomp/src/main.rs
 @@ -11,6 +11,7 @@ use recomp_core::{analyze, build_library, labels, Compiler, FileLabels, LabelSou
@@ -189,7 +252,42 @@ index 9b511e5..cbcb4ec 100644
          match table.get(key) {
              Some(f) => {
                  // Diagnostic: census of executed IWRAM natives.
-@@ -3046,7 +3090,7 @@ mod tests {
+@@ -2330,6 +2374,7 @@ packager (it becomes a label; the rebuilt package covers it).",
+             }
+         }
+     }
++    crate::solo_trade::post_frame(m);
+     (native, fallback)
+ }
+ 
+@@ -2668,6 +2713,16 @@ fn cmd_runc(args: &[String]) -> Result<(), String> {
+     println!("loaded {} translated blocks", table.len);
+ 
+     let mut m = make_machine(rom, bios.as_deref());
++    // GB Solo Legacy tests: GBSOLO_RUNC_SAV=<file> loads that save, installs
++    // the Solo hooks (GBSOLO_GAME_ID / GBSOLO_SAVE_DIR) and writes the save
++    // back at the end.
++    let solo_sav = std::env::var("GBSOLO_RUNC_SAV").ok();
++    if let Some(p) = &solo_sav {
++        if let Ok(d) = std::fs::read(p) {
++            m.bus.load_save_data(&d);
++        }
++        crate::solo_trade::install(&mut m);
++    }
+     // RECOMP_MP2K=1: arm the HLE shadow under native dispatch — the
+     // hook-at-block-boundary path play uses, validated headless here.
+     if std::env::var_os("RECOMP_MP2K").is_some() {
+@@ -2733,6 +2788,9 @@ fn cmd_runc(args: &[String]) -> Result<(), String> {
+             return Err("step guard exceeded".into());
+         }
+     }
++    if let (Some(p), Some(d)) = (&solo_sav, m.bus.save_data()) {
++        let _ = std::fs::write(p, d);
++    }
+     if !cost.is_empty() {
+         let mut v: Vec<(u32, u64)> = cost.into_iter().collect();
+         v.sort_by_key(|&(_, c)| std::cmp::Reverse(c));
+@@ -3046,7 +3104,7 @@ mod tests {
          }
          let out: Vec<f32> = (0..40000)
              .map(|_| {
@@ -198,7 +296,7 @@ index 9b511e5..cbcb4ec 100644
                  (l + r2) * 0.5
              })
              .collect();
-@@ -3076,7 +3120,7 @@ mod tests {
+@@ -3076,7 +3134,7 @@ mod tests {
          // source amplitude.
          let mut f = FifoInterp::new(48000.0);
          let mut q = fifo_sine(1254, 1000.0, 40000);
@@ -207,7 +305,7 @@ index 9b511e5..cbcb4ec 100644
          let rms = (out[2000..90000].iter().map(|v| v * v).sum::<f32>() / 88000.0).sqrt();
          let expect = (100.0 * 64.0 / 32768.0) / 2f32.sqrt();
          assert!(
-@@ -3092,7 +3136,7 @@ mod tests {
+@@ -3092,7 +3150,7 @@ mod tests {
          let mut f = FifoInterp::new(48000.0);
          let mut q = fifo_sine(1254, 1000.0, 4000);
          q.extend(fifo_sine(512, 1000.0, 8000));
@@ -216,7 +314,7 @@ index 9b511e5..cbcb4ec 100644
          assert!(out.iter().all(|v| v.abs() < 0.5));
          let tail_rms = (out[30000..40000].iter().map(|v| v * v).sum::<f32>() / 10000.0).sqrt();
          assert!(tail_rms > 0.05, "went silent after rate change: {tail_rms}");
-@@ -3104,7 +3148,7 @@ mod tests {
+@@ -3104,7 +3162,7 @@ mod tests {
          // is sample-and-hold; output must stay bounded.
          let mut f = FifoInterp::new(48000.0);
          let mut q = fifo_sine(256, 1000.0, 16384);
@@ -226,7 +324,7 @@ index 9b511e5..cbcb4ec 100644
      }
  
 diff --git a/crates/recomp/src/play.rs b/crates/recomp/src/play.rs
-index 32db16d..0e10340 100644
+index 32db16d..84502f3 100644
 --- a/crates/recomp/src/play.rs
 +++ b/crates/recomp/src/play.rs
 @@ -111,6 +111,17 @@ fn winit_key(name: &str) -> Option<KeyCode> {
@@ -320,12 +418,24 @@ index 32db16d..0e10340 100644
          if let Some(g) = self.pad.as_mut() {
              while g.next_event().is_some() {}
              let chosen = g
-@@ -356,6 +425,38 @@ impl PlayApp {
+@@ -349,13 +418,48 @@ impl PlayApp {
+                 nav.down |= gp.is_pressed(Gb::DPadDown) || gp.value(Axis::LeftStickY) < -dz;
+                 nav.left |= gp.is_pressed(Gb::DPadLeft) || gp.value(Axis::LeftStickX) < -dz;
+                 nav.right |= gp.is_pressed(Gb::DPadRight) || gp.value(Axis::LeftStickX) > dz;
+-                nav.confirm |= gp.is_pressed(Gb::South);
+-                nav.cancel |= gp.is_pressed(Gb::East);
++                // GB Solo Legacy: like the game (Nintendo layout), East = A
++                // confirms and South = B backs out.
++                nav.confirm |= gp.is_pressed(Gb::East);
++                nav.cancel |= gp.is_pressed(Gb::South);
+                 // Opening from the pad uses the guide/Mode button — the one
+                 // control no GBA button maps to. (Keyboard Escape always works
                  // too.) A chord like Start+Select is deliberately NOT a
                  // default: those are real in-game buttons.
                  nav.open |= gp.is_pressed(Gb::Mode);
-+                // GB Solo Legacy: both stick clicks (L3 + R3) also open the menu.
-+                nav.open |= gp.is_pressed(Gb::LeftThumb) && gp.is_pressed(Gb::RightThumb);
++                // GB Solo Legacy: the left stick click (L3) also opens the
++                // menu, as in the Game Boy games.
++                nav.open |= gp.is_pressed(Gb::LeftThumb);
 +                turbo_a |= pad_pressed(&gp, &binds.pads[0], dz);
 +                turbo_b |= pad_pressed(&gp, &binds.pads[1], dz);
 +                speed_up |= pad_pressed(&gp, &binds.pads[2], dz);
@@ -359,7 +469,29 @@ index 32db16d..0e10340 100644
              }
          }
          (keys, nav)
-@@ -461,7 +562,7 @@ impl PlayApp {
+@@ -365,6 +469,11 @@ impl PlayApp {
+     /// vs fallback dispatch, advances the screen's temporal response, surfaces
+     /// the realtime / audio-defect alarms, and flushes backup media.
+     fn run_one_frame(&mut self) {
++        // GB Solo Legacy auto-save, toggled in the pause menu
++        let autosave = menu::AUTOSAVE.load(std::sync::atomic::Ordering::Relaxed);
++        if autosave != crate::solo_trade::autosave_enabled() {
++            crate::solo_trade::set_autosave(autosave, true);
++        }
+         let emu_t0 = Instant::now();
+         match &self.native {
+             Some((_lib, table)) => {
+@@ -443,7 +552,8 @@ impl PlayApp {
+ 
+         // Flush backup media periodically when it changed, so an external
+         // teardown (launcher kills us) can't lose more than ~5 s of progress.
+-        if self.frames_run % 300 == 0 {
++        // (and right after a GB Solo Legacy auto-save)
++        if crate::solo_trade::take_flush_request() || self.frames_run % 300 == 0 {
+             if let Some(data) = self.machine.bus.save_data() {
+                 let h = fnv64(data);
+                 if self.sav_seen != Some(h) && write_sav(&self.sav_path, data).is_ok() {
+@@ -461,7 +571,7 @@ impl PlayApp {
      /// can't overflow into permanent DEGRADED spam.
      fn handoff_audio(&mut self) {
          let bus = &mut self.machine.bus;
@@ -368,7 +500,7 @@ index 32db16d..0e10340 100644
              bus.audio_buf.clear();
              bus.psg_tap.clear();
              bus.hle_tap.clear();
-@@ -469,6 +570,32 @@ impl PlayApp {
+@@ -469,6 +579,32 @@ impl PlayApp {
              bus.fifo_tap[1].clear();
              return;
          }
@@ -401,7 +533,7 @@ index 32db16d..0e10340 100644
          let cnt_h = bus.read16(0x0400_0082);
          let mut st = self.streams.lock().unwrap();
          st.route = [(cnt_h >> 8 & 3) as u8, (cnt_h >> 12 & 3) as u8];
-@@ -614,10 +741,19 @@ impl ApplicationHandler for PlayApp {
+@@ -614,10 +750,19 @@ impl ApplicationHandler for PlayApp {
          // Self-paced: poll continuously and produce frames as the audio ring
          // needs them. Never Wait (would block the emulator on an OS event).
          event_loop.set_control_flow(ControlFlow::Poll);
@@ -423,7 +555,7 @@ index 32db16d..0e10340 100644
          let window = match event_loop.create_window(attrs) {
              Ok(w) => Arc::new(w),
              Err(e) => {
-@@ -838,9 +974,16 @@ impl ApplicationHandler for PlayApp {
+@@ -838,9 +983,16 @@ impl ApplicationHandler for PlayApp {
          // consumption, immune to display refresh rate (ProMotion) and window-
          // server throttling. Without a device, wall-clock pace at the hardware
          // frame rate (handled below).
@@ -441,7 +573,7 @@ index 32db16d..0e10340 100644
                  // Both rings are live (the menu can crossfade between them), so
                  // pace on the emptier one — neither faithful nor enhanced may
                  // be allowed to starve.
-@@ -855,7 +998,36 @@ impl ApplicationHandler for PlayApp {
+@@ -855,7 +1007,36 @@ impl ApplicationHandler for PlayApp {
                  break;
              }
              ran += 1;
@@ -479,7 +611,7 @@ index 32db16d..0e10340 100644
          }
  
          // Once both rings first reach target, the buffer has primed: discard
-@@ -877,7 +1049,7 @@ impl ApplicationHandler for PlayApp {
+@@ -877,7 +1058,7 @@ impl ApplicationHandler for PlayApp {
              std::thread::sleep(Duration::from_millis(2));
              return;
          }
@@ -488,15 +620,16 @@ index 32db16d..0e10340 100644
              self.next_frame += Duration::from_nanos(16_742_706); // 59.7275 Hz
              let now = Instant::now();
              if self.next_frame > now {
-@@ -1085,6 +1257,7 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1085,6 +1266,8 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
          machine.bus.load_save_data(&sav);
          eprintln!("loaded {sav_path}");
      }
 +    crate::solo_trade::install(&mut machine);
++    menu::AUTOSAVE.store(crate::solo_trade::autosave_enabled(), std::sync::atomic::Ordering::Relaxed);
  
      // Triage (RECOMP_RECORD_INPUT=<path>): record this session's input as a
      // replayable script (frames/runc/verify --input). The save state at
-@@ -1148,10 +1321,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1148,10 +1331,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
              (key, b.bit())
          })
          .collect();
@@ -512,7 +645,7 @@ index 32db16d..0e10340 100644
  
      // Screen simulation (see crates/screen): temporal response on the emulated-
      // frame stream, color LUT to the display's colorspace, and a GPU grid pass.
-@@ -1238,6 +1412,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
+@@ -1238,6 +1422,11 @@ Place your own dump as gba_bios.bin next to the executable:\n  {}",
          menu_enabled,
          menu: menu::Menu::new(true, false),
          paused: false,
@@ -526,10 +659,10 @@ index 32db16d..0e10340 100644
          suppress: 0,
 diff --git a/crates/recomp/src/solo_trade.rs b/crates/recomp/src/solo_trade.rs
 new file mode 100644
-index 0000000..7a812fb
+index 0000000..198a7ee
 --- /dev/null
 +++ b/crates/recomp/src/solo_trade.rs
-@@ -0,0 +1,1930 @@
+@@ -0,0 +1,2215 @@
 +//! GB Solo Legacy — Exchange Room receptionist for the Gen 3 games.
 +//!
 +//! At boot the cable-club attendant's script is redirected (in memory only,
@@ -547,7 +680,7 @@ index 0000000..7a812fb
 +//! PENDING_* states are resolved by the launcher against the .sav file.
 +
 +use gba_core::{Bus, Machine};
-+use std::sync::atomic::{AtomicU32, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 +use std::sync::Mutex;
 +
 +struct GameAddrs {
@@ -594,7 +727,30 @@ index 0000000..7a812fb
 +    starters_nat: [u16; 3],
 +    starter_names: [&'static str; 3],
 +    prof: &'static str,
++    // auto-save on map change: the save menu's own calls (SaveMapView,
++    // SaveQuestLogData in FRLG, then TrySavingData / Save_WriteData), gMain,
++    // CB2_Overworld, sLockFieldControls, gPlayerAvatar, gDifferentSaveFile,
++    // the Safari Zone flag and the maps where the game itself can't save
++    // (link rooms, Battle Frontier / Trainer Hill challenges).
++    as_save: u32,
++    as_map_view: u32,
++    as_quest_log: u32,
++    as_main: u32,
++    as_cb2_overworld: u32,
++    as_lock: u32,
++    as_avatar: u32,
++    as_different: u32,
++    as_status: u32, // gSaveFileStatus (0: nothing saved on the chip)
++    as_safari: u16,
++    as_no_save: &'static [(u8, u8, u8)],
 +}
++
++const NO_SAVE_E: &[(u8, u8, u8)] = &[
++    (25, 24, 27), (25, 44, 60),
++    (26, 6, 8), (26, 15, 17), (26, 19, 21), (26, 23, 27), (26, 29, 30), (26, 32, 39), (26, 61, 65), (26, 88, 88),
++];
++const NO_SAVE_RS: &[(u8, u8, u8)] = &[(25, 24, 27)];
++const NO_SAVE_FRLG: &[(u8, u8, u8)] = &[(0, 0, 255)];
 +
 +// Addresses from the pret decompilation symbol files (symbols branch).
 +const GAMES: &[GameAddrs] = &[
@@ -611,6 +767,9 @@ index 0000000..7a812fb
 +        aide_maps: [(0, 11, 3, 11, "DEWFORD TOWN"), (0, 0, 21, 17, "PETALBURG CITY")],
 +        aide_gfx: 46, starters: [277, 280, 283], starters_nat: [252, 255, 258],
 +        starter_names: ["TREECKO", "TORCHIC", "MUDKIP"], prof: "PROF. BIRCH",
++        as_save: 0x0815_3338, as_map_view: 0x0808_83c4, as_quest_log: 0,
++        as_main: 0x0300_22c0, as_cb2_overworld: 0x0808_5e5c, as_lock: 0x0300_0f2c,
++        as_avatar: 0x0203_7590, as_different: 0x0203_22d4, as_status: 0x0300_6210, as_safari: 0x88C, as_no_save: NO_SAVE_E,
 +    },
 +    GameAddrs { // Ruby (U) rev 2
 +        code: b"AXVE", version: 2,
@@ -625,6 +784,9 @@ index 0000000..7a812fb
 +        aide_maps: [(0, 11, 3, 11, "DEWFORD TOWN"), (0, 0, 21, 17, "PETALBURG CITY")],
 +        aide_gfx: 46, starters: [277, 280, 283], starters_nat: [252, 255, 258],
 +        starter_names: ["TREECKO", "TORCHIC", "MUDKIP"], prof: "PROF. BIRCH",
++        as_save: 0x0812_5d64, as_map_view: 0x0805_65c4, as_quest_log: 0,
++        as_main: 0x0300_1770, as_cb2_overworld: 0x0805_43c4, as_lock: 0x0300_06a4,
++        as_avatar: 0x0202_e858, as_different: 0x0202_97ec, as_status: 0x0300_5eb8, as_safari: 0x82C, as_no_save: NO_SAVE_RS,
 +    },
 +    GameAddrs { // Sapphire (U) rev 0
 +        code: b"AXPE", version: 0,
@@ -639,6 +801,9 @@ index 0000000..7a812fb
 +        aide_maps: [(0, 11, 3, 11, "DEWFORD TOWN"), (0, 0, 21, 17, "PETALBURG CITY")],
 +        aide_gfx: 46, starters: [277, 280, 283], starters_nat: [252, 255, 258],
 +        starter_names: ["TREECKO", "TORCHIC", "MUDKIP"], prof: "PROF. BIRCH",
++        as_save: 0x0812_5d44, as_map_view: 0x0805_65a8, as_quest_log: 0,
++        as_main: 0x0300_1770, as_cb2_overworld: 0x0805_43a8, as_lock: 0x0300_06a4,
++        as_avatar: 0x0202_e858, as_different: 0x0202_97ec, as_status: 0x0300_5eb8, as_safari: 0x82C, as_no_save: NO_SAVE_RS,
 +    },
 +    GameAddrs { // FireRed (U) 1.0
 +        code: b"BPRE", version: 0,
@@ -653,6 +818,9 @@ index 0000000..7a812fb
 +        aide_maps: [(3, 3, 23, 20, "CERULEAN CITY"), (3, 7, 26, 32, "FUCHSIA CITY")],
 +        aide_gfx: 55, starters: [1, 7, 4], starters_nat: [1, 7, 4],
 +        starter_names: ["BULBASAUR", "SQUIRTLE", "CHARMANDER"], prof: "PROF. OAK",
++        as_save: 0x080d_a364, as_map_view: 0x0805_90d8, as_quest_log: 0x0811_2450,
++        as_main: 0x0300_30f0, as_cb2_overworld: 0x0805_65b4, as_lock: 0x0300_0f9c,
++        as_avatar: 0x0203_7078, as_different: 0x0203_1db0, as_status: 0x0300_53a0, as_safari: 0x800, as_no_save: NO_SAVE_FRLG,
 +    },
 +    GameAddrs { // LeafGreen (U) 1.0
 +        code: b"BPGE", version: 0,
@@ -667,6 +835,9 @@ index 0000000..7a812fb
 +        aide_maps: [(3, 3, 23, 20, "CERULEAN CITY"), (3, 7, 26, 32, "FUCHSIA CITY")],
 +        aide_gfx: 55, starters: [1, 7, 4], starters_nat: [1, 7, 4],
 +        starter_names: ["BULBASAUR", "SQUIRTLE", "CHARMANDER"], prof: "PROF. OAK",
++        as_save: 0x080d_a338, as_map_view: 0x0805_90d8, as_quest_log: 0x0811_2428,
++        as_main: 0x0300_30f0, as_cb2_overworld: 0x0805_65b4, as_lock: 0x0300_0f9c,
++        as_avatar: 0x0203_7078, as_different: 0x0203_1db0, as_status: 0x0300_53a0, as_safari: 0x800, as_no_save: NO_SAVE_FRLG,
 +    },
 +];
 +
@@ -691,9 +862,19 @@ index 0000000..7a812fb
 +const H_GYM_START: u32 = 12;
 +const H_GYM_STOP: u32 = 13;
 +const H_GYM_WON: u32 = 14;
-+const HOOK_COUNT: u32 = 15;
++const H_AUTOSAVE: u32 = 15;
++const H_AUTOSAVE_VIEW: u32 = 16;
++const H_AUTOSAVE_QUEST: u32 = 17;
++const H_AUTOSAVE_DONE: u32 = 18;
++const HOOK_COUNT: u32 = 19;
 +
 +static ACTIVE_BASE: AtomicU32 = AtomicU32::new(0);
++/// Auto-save on map change (GBSOLO_AUTOSAVE, or the in-game menus).
++static AUTOSAVE: AtomicBool = AtomicBool::new(false);
++/// Frames left of the Poké Ball shown after an auto-save.
++static AUTOSAVE_ICON: AtomicU32 = AtomicU32::new(0);
++/// The save data changed through an auto-save: write the file now.
++static FLUSH_REQUEST: AtomicBool = AtomicBool::new(false);
 +
 +struct State {
 +    game: &'static GameAddrs,
@@ -715,6 +896,17 @@ index 0000000..7a812fb
 +    gym_orig_objects: u32,
 +    gym_orig_count: u32,
 +    gym_multi_saved: Option<Vec<u8>>,
++    /// Map scripts we patched: the map's own list, and what we added.
++    orig_scripts: u32,
++    patched_call: bool,
++    patched_save: bool,
++    /// Auto-save: map of the last save (None until the player is in the
++    /// field), and the script's return address during the save calls.
++    as_map: Option<(u8, u8)>,
++    as_lr: u32,
++    /// SAVE_NORMAL, or SAVE_OVERWRITE_DIFFERENT_FILE for a new game's first
++    /// save on an empty chip.
++    as_mode: u32,
 +}
 +
 +static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -758,6 +950,11 @@ index 0000000..7a812fb
 +    }
 +    let script = build_script(game);
 +    rom[off + 0x40..off + 0x40 + script.len()].copy_from_slice(&script);
++    // auto-save script (run by the ON_FRAME entry we add to every map)
++    let mut s = Asm { code: Vec::new(), labels: Default::default(), fixups: Vec::new(), base: ST_AUTOSAVE };
++    s.setvar(AUTOSAVE_VAR, 0).hookcall(H_AUTOSAVE).b(&[0x02]); // end
++    let so = (ST_AUTOSAVE - 0x0800_0000) as usize;
++    rom[so..so + s.code.len()].copy_from_slice(&s.code);
 +    // attendant -> goto our script
 +    let a = (game.attendant - 0x0800_0000) as usize;
 +    rom[a] = 0x05;
@@ -783,7 +980,14 @@ index 0000000..7a812fb
 +        gym_orig_objects: 0,
 +        gym_orig_count: 0,
 +        gym_multi_saved: None,
++        orig_scripts: 0,
++        patched_call: false,
++        patched_save: false,
++        as_map: None,
++        as_lr: 0,
++        as_mode: 0,
 +    });
++    AUTOSAVE.store(std::env::var("GBSOLO_AUTOSAVE").map(|v| v == "1").unwrap_or(false), Ordering::Relaxed);
 +    ACTIVE_BASE.store(BASE, Ordering::Relaxed);
 +    eprintln!("[SOLO] Exchange desk installed");
 +}
@@ -819,6 +1023,34 @@ index 0000000..7a812fb
 +            target = st.natdex_lr;
 +        }
 +        n if (H_GYM_STATUS..=H_GYM_WON).contains(&n) => gym_hook(m, st, n),
++        // auto-save: what the START menu's SAVE does, without the dialog
++        H_AUTOSAVE => {
++            st.as_lr = lr;
++            m.cpu.regs[14] = hook_addr(H_AUTOSAVE_VIEW) | 1;
++            target = st.game.as_map_view | 1;
++        }
++        H_AUTOSAVE_VIEW if st.game.as_quest_log != 0 => {
++            m.cpu.regs[14] = hook_addr(H_AUTOSAVE_QUEST) | 1;
++            target = st.game.as_quest_log | 1;
++        }
++        H_AUTOSAVE_VIEW | H_AUTOSAVE_QUEST => {
++            m.cpu.regs[0] = st.as_mode;
++            m.cpu.regs[14] = hook_addr(H_AUTOSAVE_DONE) | 1;
++            target = st.game.as_save | 1;
++        }
++        H_AUTOSAVE_DONE => {
++            let ok = m.cpu.regs[0] & 0xFF == 1;
++            if ok {
++                if st.as_mode != 0 {
++                    write8(m, st.game.as_different, 0); // as the game does after that save
++                }
++                AUTOSAVE_ICON.store(ICON_FRAMES, Ordering::Relaxed);
++                FLUSH_REQUEST.store(true, Ordering::Relaxed);
++            }
++            let (g, n) = st.as_map.unwrap_or((0, 0));
++            eprintln!("[SOLO] Sauvegarde auto ({}, carte {g}.{n}) : {}", st.id, if ok { "ok" } else { "ECHEC" });
++            target = st.as_lr;
++        }
 +        H_DEX_SEEN | H_DEX_CAUGHT => {
 +            // tail call GetSetPokedexFlag(national, FLAG_SET_SEEN / FLAG_SET_CAUGHT)
 +            m.cpu.regs[0] = read16(m, st.game.var_8004) as u32;
@@ -906,10 +1138,11 @@ index 0000000..7a812fb
 +    read8(m, b + 4) == grp && read8(m, b + 5) == num
 +}
 +
-+fn starters(m: &mut Machine, st: &mut State) {
++/// Places the aide; returns the stage whose "call" the current map needs.
++fn starters(m: &mut Machine, st: &mut State) -> Option<usize> {
 +    let g = st.game;
 +    if sb1(m, g) < 0x0200_0000 {
-+        return; // no save loaded yet
++        return None; // no save loaded yet
 +    }
 +    let events = read32(m, g.map_header + 4);
 +    for stage in 0..2 {
@@ -924,16 +1157,42 @@ index 0000000..7a812fb
 +            if events != ST_EVENTS && events >= 0x0800_0000 {
 +                place_aide(m, g, stage, &cands, events);
 +            }
-+            return;
++            return None;
 +        }
 +        if !flag(m, g, aide_flag(g, 2 + stage as u16)) {
-+            let scripts = read32(m, g.map_header + 8);
-+            if scripts != ST_MAPSCRIPTS && scripts >= 0x0800_0000 {
-+                add_call(m, g, stage, scripts);
-+            }
-+            return;
++            return Some(stage);
 +        }
 +    }
++    None
++}
++
++/// Our ON_FRAME entries on the current map: the aide's "call" (when
++/// `call`) and the auto-save. The game reloads the map's header on every
++/// map load, so this is redone each time; an entry missing from an already
++/// patched map is added by rebuilding from the map's own list.
++fn map_scripts(m: &mut Machine, st: &mut State, call: Option<usize>) {
++    let g = st.game;
++    let save = AUTOSAVE.load(Ordering::Relaxed);
++    if call.is_none() && !save {
++        return;
++    }
++    let scripts = read32(m, g.map_header + 8);
++    if scripts < 0x0800_0000 {
++        return;
++    }
++    if scripts == ST_MAPSCRIPTS {
++        if (call.is_none() || st.patched_call) && (!save || st.patched_save) {
++            return;
++        }
++    } else {
++        st.orig_scripts = scripts;
++        st.patched_call = false;
++        st.patched_save = false;
++    }
++    let orig = st.orig_scripts;
++    st.patched_call |= call.is_some();
++    st.patched_save |= save;
++    add_call(m, g, if st.patched_call { call } else { None }, st.patched_save, orig);
 +}
 +
 +fn rom_write(m: &mut Machine, a: u32, d: &[u8]) {
@@ -1031,9 +1290,9 @@ index 0000000..7a812fb
 +    a.code
 +}
 +
-+/// Adds an ON_FRAME entry (aide var == 1) to the current map's scripts; the
-+/// game runs it as soon as the player can move.
-+fn add_call(m: &mut Machine, g: &GameAddrs, stage: usize, scripts: u32) {
++/// Adds ON_FRAME entries (aide var == 1, auto-save var == 1) to the current
++/// map's scripts; the game runs them as soon as the player can move.
++fn add_call(m: &mut Machine, g: &GameAddrs, call: Option<usize>, save: bool, scripts: u32) {
 +    // original list: [type u8][ptr u32]... 0
 +    let mut list = Vec::new();
 +    let mut frame_table = 0u32;
@@ -1051,11 +1310,14 @@ index 0000000..7a812fb
 +        }
 +        p += 5;
 +    }
-+    // our ON_FRAME table first, then the map's own entries
++    // the aide's call first, then the map's own entries, then the auto-save
++    // (after the map's events, which run first when both are pending)
 +    let mut table = Vec::new();
-+    table.extend_from_slice(&g.aide_var.to_le_bytes());
-+    table.extend_from_slice(&1u16.to_le_bytes());
-+    table.extend_from_slice(&ST_CALL.to_le_bytes());
++    if call.is_some() {
++        table.extend_from_slice(&g.aide_var.to_le_bytes());
++        table.extend_from_slice(&1u16.to_le_bytes());
++        table.extend_from_slice(&ST_CALL.to_le_bytes());
++    }
 +    if frame_table != 0 {
 +        for _ in 0..12 {
 +            let v = read16(m, frame_table);
@@ -1066,6 +1328,11 @@ index 0000000..7a812fb
 +            frame_table += 8;
 +        }
 +    }
++    if save {
++        table.extend_from_slice(&AUTOSAVE_VAR.to_le_bytes());
++        table.extend_from_slice(&1u16.to_le_bytes());
++        table.extend_from_slice(&ST_AUTOSAVE.to_le_bytes());
++    }
 +    table.extend_from_slice(&0u16.to_le_bytes());
 +    let mut new_list = vec![2u8];
 +    new_list.extend_from_slice(&ST_FRAMETABLE.to_le_bytes());
@@ -1074,7 +1341,16 @@ index 0000000..7a812fb
 +        new_list.extend_from_slice(&ptr.to_le_bytes());
 +    }
 +    new_list.push(0);
-+    // the "call"
++    if let Some(stage) = call {
++        write_call(m, g, stage);
++    }
++    rom_write(m, ST_FRAMETABLE, &table);
++    rom_write(m, ST_MAPSCRIPTS, &new_list);
++    write_bytes(m, g.map_header + 8, &ST_MAPSCRIPTS.to_le_bytes());
++}
++
++/// The aide's "call" script and text; arms it (aide var = 1).
++fn write_call(m: &mut Machine, g: &GameAddrs, stage: usize) {
 +    let mut a = Asm { code: Vec::new(), labels: Default::default(), fixups: Vec::new(), base: ST_CALL };
 +    a.b(&[0x69]); // lockall
 +    a.message("t_call").b(&[0x6D, 0x68]);
@@ -1098,10 +1374,148 @@ index 0000000..7a812fb
 +        a.code[pos..pos + 4].copy_from_slice(&addr.to_le_bytes());
 +    }
 +    rom_write(m, ST_CALL, &a.code);
-+    rom_write(m, ST_FRAMETABLE, &table);
-+    rom_write(m, ST_MAPSCRIPTS, &new_list);
 +    set_var(m, g, g.aide_var, 1);
-+    write_bytes(m, g.map_header + 8, &ST_MAPSCRIPTS.to_le_bytes());
++}
++
++// --------------------------------------------------- auto-save on map change
++//
++// Option (GBSOLO_AUTOSAVE / in-game menus). On a new map, as soon as the
++// player stands still with nothing running (where START -> SAVE would be
++// possible), an ON_FRAME entry of ours runs a one-line script that calls
++// the game's own save routines (no dialog, no sound): the player is held
++// for that one frame only. Never over another game's save (a new game
++// started over it), nor in the Safari Zone or where the game can't save.
++
++const AUTOSAVE_VAR: u16 = 0x40F7; // unused by the five games
++const ST_AUTOSAVE: u32 = ST_BASE + 0xF80;
++const ICON_FRAMES: u32 = 75; // ~1.2 s, the last 30 fading out
++const ICON_FADE: u32 = 30;
++
++pub fn autosave_enabled() -> bool {
++    AUTOSAVE.load(Ordering::Relaxed)
++}
++
++/// Turns the auto-save on or off; `persist` also writes it to the
++/// launcher's settings.ini (recomp's own menu).
++pub fn set_autosave(on: bool, persist: bool) {
++    AUTOSAVE.store(on, Ordering::Relaxed);
++    if !persist {
++        return;
++    }
++    let Ok(dir) = std::env::var("GBSOLO_SAVE_DIR") else { return };
++    let path = std::path::Path::new(&dir).join("settings.ini");
++    let text = std::fs::read_to_string(&path).unwrap_or_default();
++    let mut out: Vec<String> = text.lines().filter(|l| !l.starts_with("autosave=")).map(String::from).collect();
++    out.push(format!("autosave={}", on as u8));
++    let _ = std::fs::write(&path, out.join("\n") + "\n");
++}
++
++/// True once after an auto-save: the caller writes the .sav file now.
++pub fn take_flush_request() -> bool {
++    FLUSH_REQUEST.swap(false, Ordering::Relaxed)
++}
++
++fn autosave(m: &mut Machine, st: &mut State) {
++    if !AUTOSAVE.load(Ordering::Relaxed) {
++        return;
++    }
++    let g = st.game;
++    let b = sb1(m, g);
++    let frames = m.bus.frames;
++    if std::env::var_os("GBSOLO_TEST_AUTOSAVE").is_some() && frames % 60 == 0 {
++        eprintln!(
++            "[SOLO] as f={} cb2={:08x} lock={} avatar={:08x} map={},{} scripts={:08x} var={}",
++            frames,
++            read32(m, g.as_main + 4),
++            read8(m, g.as_lock),
++            read32(m, g.as_avatar),
++            read8(m, b + 4),
++            read8(m, b + 5),
++            read32(m, g.map_header + 8),
++            var(m, g, AUTOSAVE_VAR)
++        );
++    }
++    if b < 0x0200_0000 || read32(m, g.as_main + 4) & !1 != g.as_cb2_overworld {
++        return; // not in the field
++    }
++    let here = (read8(m, b + 4), read8(m, b + 5));
++    let Some(last) = st.as_map else {
++        // game just loaded: nothing new to save (tests: GBSOLO_TEST_AUTOSAVE
++        // saves at the first chance)
++        st.as_map = Some(if std::env::var_os("GBSOLO_TEST_AUTOSAVE").is_some() { (0xFF, 0xFF) } else { here });
++        return;
++    };
++    if last == here || var(m, g, AUTOSAVE_VAR) != 0 {
++        return;
++    }
++    // player free and standing on a tile
++    if read8(m, g.as_lock) != 0 || read8(m, g.as_avatar + 2) != 0 || read8(m, g.as_avatar + 3) != 0 {
++        return;
++    }
++    if read32(m, g.map_header + 8) != ST_MAPSCRIPTS || !st.patched_save {
++        return;
++    }
++    st.as_map = Some(here);
++    let no_save = g.as_no_save.iter().any(|&(grp, lo, hi)| here.0 == grp && (lo..=hi).contains(&here.1));
++    if no_save || flag(m, g, g.as_safari) {
++        return;
++    }
++    // a new game started over an existing save: the player saves (and
++    // confirms the overwrite) first; over an empty chip it's fine
++    let different = read8(m, g.as_different) != 0;
++    if different && read16(m, g.as_status) != 0 {
++        return;
++    }
++    st.as_mode = if different { 4 } else { 0 }; // SAVE_OVERWRITE_DIFFERENT_FILE
++    set_var(m, g, AUTOSAVE_VAR, 1);
++}
++
++/// After a frame: the Poké Ball, bottom left, for a moment after a save.
++pub fn post_frame(m: &mut Machine) {
++    let left = AUTOSAVE_ICON.load(Ordering::Relaxed);
++    if left == 0 {
++        return;
++    }
++    AUTOSAVE_ICON.store(left - 1, Ordering::Relaxed);
++    const BALL: [&[u8; 12]; 12] = [
++        b"....KKKK....",
++        b"..KKRRRRKK..",
++        b".KRRHRRRRRK.",
++        b".KRHRRRRRRK.",
++        b"KRRRRKKRRRRK",
++        b"KKKKKWWKKKKK",
++        b"KKKKKWWKKKKK",
++        b"KWWWWKKWWWWK",
++        b".KWWWWWWWWK.",
++        b".KWWWWWWWSK.",
++        b"..KKWWWWKK..",
++        b"....KKKK....",
++    ];
++    let alpha = if left >= ICON_FADE { 32 } else { left * 32 / ICON_FADE };
++    let fb = &mut m.bus.framebuffer;
++    let (w, h) = (240usize, 160usize);
++    if fb.len() < w * h {
++        return;
++    }
++    let (x0, y0) = (3usize, h - 15);
++    for (y, row) in BALL.iter().enumerate() {
++        for (x, &c) in row.iter().enumerate() {
++            let rgb: (u32, u32, u32) = match c {
++                b'K' => (0x18, 0x18, 0x18),
++                b'R' => (0xE8, 0x38, 0x28),
++                b'H' => (0xFF, 0x98, 0x88),
++                b'W' => (0xF8, 0xF8, 0xF8),
++                b'S' => (0xB8, 0xB8, 0xC0),
++                _ => continue,
++            };
++            let d = &mut fb[(y0 + y) * w + x0 + x];
++            let mix = |src: u32, dst: u32| (src * alpha + dst * (32 - alpha)) / 32;
++            let r = mix(rgb.0 >> 3, *d as u32 & 0x1F);
++            let gr = mix(rgb.1 >> 3, (*d as u32 >> 5) & 0x1F);
++            let bl = mix(rgb.2 >> 3, (*d as u32 >> 10) & 0x1F);
++            *d = (r | gr << 5 | bl << 10) as u16;
++        }
++    }
 +}
 +
 +// ---------------------------------------------------------------- shiny rate
@@ -1121,7 +1535,11 @@ index 0000000..7a812fb
 +    let Some(st) = guard.as_mut() else { return };
 +    let in_battle = read8(m, st.game.main_in_battle) & 0x02 != 0;
 +    if !in_battle {
-+        starters(m, st);
++        let call = starters(m, st);
++        if sb1(m, st.game) >= 0x0200_0000 {
++            map_scripts(m, st, call);
++            autosave(m, st);
++        }
 +    }
 +    gyms(m, st, in_battle);
 +    if st.shiny_rate == 0 {

@@ -36,7 +36,7 @@ public:
 
 private:
     void reload();
-    bool commit_trade(int a, int b, const RomSet& roms, std::string* error);
+    bool commit_trade(int a, int b, const RomSet& roms, std::string* error, TradeAnimRequest* anim);
 
     int focus_ = 0;
     int selected_[2] = {-1, -1};

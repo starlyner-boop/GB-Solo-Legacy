@@ -59,7 +59,9 @@ folder and **trading between your own save files**:
   (anything goes up; only #1–151 without Gen 2 moves come back down). Gen 2 ↔
   Gen 3 conversion follows the receiving game's Pokédex (and the Network
   Machine in FireRed / LeafGreen).
-- **Trade evolutions** in Gen 3 (with or without a held item).
+- **Trade evolutions** in every generation (with or without a held item): in
+  Gen 1 and 2 the evolution plays in the Exchange Room, with the trade and
+  evolution music.
 - Traded Pokémon keep their original trainer name and ID, like real trades
   (boosted EXP, obedience badges). Eggs and Pokémon holding Mail cannot be
   deposited.
@@ -169,6 +171,14 @@ folder and **trading between your own save files**:
 - Example for Koofr: address `https://app.koofr.net/dav/Koofr/`, your Koofr
   e-mail, and an app password (Preferences > Password > App passwords).
 
+### Auto-save
+- Optional **save on every map change** in all 11 games: Options > *Auto-save*,
+  the game's settings menu (Game Boy) or the pause menu (GBA). Silent: a small
+  Poké Ball shows at the bottom left, without slowing you down.
+- Never over another adventure's save (start a new game? save once by hand),
+  and not in the Safari Zone, the Bug-Catching Contest, link rooms or the
+  Battle Frontier challenges.
+
 ### RetroArch shaders
 - Options > *Shader* opens a shader menu with a **live preview** on the last
   frame of your last Game Boy game. It offers 14 of the most popular GLSL presets of
@@ -179,6 +189,8 @@ folder and **trading between your own save files**:
   On PC the whole pack is downloaded by the build: put any preset (your own or
   from the pack) in `dist\GBSoloLegacy\shaders\custom` to add it to the list.
   Cg and Slang presets are not supported.
+- GBA games: the shader can also be changed during the game, from the pause
+  menu (Left / Right).
 
 ### Controls
 | Action | Keyboard | Xbox controller |
@@ -189,14 +201,17 @@ folder and **trading between your own save files**:
 | Start / Select | Enter / Backspace | Menu / View |
 | Speed up: x1 → x2 → x3 → x5 | Tab | RT |
 | Slow down | ` (key under Esc) | LT |
-| Auto-fire A / B (while held) | C / V | X / Y |
-| Settings menu, back to the launcher | Esc or F10 | Xbox button, or L3 + R3 |
+| Auto-fire A / B (while held) | C / V | Y / X |
+| Settings menu, back to the launcher | Esc or F10 | L3 (left stick click) or Xbox button |
 
 When sped up, the Game Boy games (Red to Crystal) keep their music and sound
 effects at normal speed and pitch: the sound simply lags behind the game, and
 moments where the game waits for a sound (fanfares, cries) play at normal
 speed. The GBA games keep the normal pitch and play the sound in short chunks
 while the game runs ahead.
+
+Menus (launcher and games) follow the same layout: **B** (right) confirms,
+**A** (bottom) goes back.
 
 Every key and button can be rebound in **Options**, along with the volume and
 the window size (up to fullscreen).

@@ -416,7 +416,8 @@ void gym1_stop(GBContext* ctx, int game) {
     put_bits(ctx, s, FLAG_ACTIVE_TIER, 3, 0);
 }
 
-uint8_t gym1_giovanni_toggle(int game) { return game == GAME_YELLOW ? 31 : 32; }
+/* TOGGLE_VIRIDIAN_GYM_GIOVANNI (pret : commentaires en hexadécimal) */
+uint8_t gym1_giovanni_toggle(int game) { return game == GAME_YELLOW ? 0x31 : 0x32; }
 
 }  // namespace solo
 
@@ -501,6 +502,29 @@ extern "C" GBNativeReplaceResult solo_victory(GBNativeCall* call, int game) {
 
 namespace solo {
 void gym2_win_text(GBContext* ctx, int game); /* solo_gym2.cpp */
+}
+
+/* Gen 1 : avant IsItemInBag. L'arène de Cramois'Île n'est ouverte que si la
+ * CLÉ SECRÈTE est dans le Sac (CinnabarIslandDefaultScript) : Auguste battu,
+ * elle reste ouverte pour les revanches, clé ou pas (rangée au PC, perdue...). */
+extern "C" GBNativeReplaceResult solo_item_in_bag(GBNativeCall* call, int game) {
+    constexpr uint8_t MAP_CINNABAR_ISLAND = 0x08, SECRET_KEY = 0x2B;
+    constexpr int BLAINE = 6;
+    GBContext* ctx = gb_native_context(call);
+    if (game < 0 || game >= GB_GAME_COUNT || game_gen(game) != 1 || ctx->b != SECRET_KEY ||
+        gb_read8(ctx, symbols(game).wCurMap) != MAP_CINNABAR_ISLAND || !gym1_leader_beaten(ctx, game, BLAINE))
+        return gb_native_call_original(call);
+    /* « dans le Sac » : b = quantité, a = b, Z effacé (comme and a) */
+    ctx->b = 1;
+    ctx->a = 1;
+    ctx->f_z = 0;
+    ctx->f_n = 0;
+    ctx->f_h = 1;
+    ctx->f_c = 0;
+    gb_pack_flags(ctx);
+    gb_ret(ctx);
+    gb_tick(ctx, 24);
+    return GB_NATIVE_REPLACE_HANDLED;
 }
 
 /* Gen 1 : avant RunPaletteCommand ; carte de dresseur -> étoiles des paliers. */

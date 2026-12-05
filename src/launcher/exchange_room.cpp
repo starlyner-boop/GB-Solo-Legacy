@@ -26,7 +26,7 @@ void ExchangeRoom::open(const std::string& message) {
     reload();
 }
 
-bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* error) {
+bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* error, TradeAnimRequest* anim) {
     reload(); /* relit le fichier : il fait foi */
     Record& ra = g_store.rec[a];
     Record& rb = g_store.rec[b];
@@ -58,6 +58,28 @@ bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* e
         return false;
     }
     g_store = next;
+    /* Évolutions par échange, montrées dans le jeu de A après l'animation :
+     * le Pokémon de B arrive tel quel puis évolue ; celui de A (évolué chez B)
+     * est ramené au format de A s'il y existe. */
+    *anim = TradeAnimRequest();
+    if (game_gen(a) != 3 && game_gen(b) != 3) {
+        Mon pre_a, pre_b, back;
+        std::string w;
+        if (convert_mon(rb.mon, b, a, roms, &pre_a, &w, false)) {
+            anim->right_species = (uint8_t)pre_a.species();
+            if (pre_a.species() != for_a.species()) {
+                anim->evo[0].from = (uint8_t)pre_a.species();
+                anim->evo[0].to = (uint8_t)for_a.species();
+                memcpy(anim->evo[0].nick, pre_a.nick, NAME_LENGTH);
+            }
+        }
+        if (convert_mon(ra.mon, a, b, roms, &pre_b, &w, false) && pre_b.species() != for_b.species() &&
+            convert_mon(for_b, b, a, roms, &back, &w, false)) {
+            anim->evo[1].from = (uint8_t)ra.mon.species();
+            anim->evo[1].to = (uint8_t)back.species();
+            memcpy(anim->evo[1].nick, ra.mon.nick, NAME_LENGTH);
+        }
+    }
     return true;
 }
 
@@ -169,7 +191,8 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
             confirming_ = true;
         } else {
             std::string error;
-            if (commit_trade(a, b, roms, &error) && (game_gen(a) == 3 || game_gen(b) == 3)) {
+            TradeAnimRequest evo;
+            if (commit_trade(a, b, roms, &error, &evo) && (game_gen(a) == 3 || game_gen(b) == 3)) {
                 /* pas d'animation pour la 3e génération : le Pokémon attend au comptoir */
                 message_ = "Trade done! Collect each Pokémon from the desk in its game.";
                 message_ok_ = true;
@@ -181,7 +204,9 @@ ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float ti
                 const Mon& ma = g_store.rec[a].mon;
                 const Mon& mb = g_store.rec[a].recv;
                 action.anim.left_species = ma.species();
-                action.anim.right_species = mb.species();
+                action.anim.right_species = evo.right_species ? evo.right_species : (uint8_t)mb.species();
+                action.anim.evo[0] = evo.evo[0];
+                action.anim.evo[1] = evo.evo[1];
                 memcpy(action.anim.left_trainer, g_store.rec[a].trainer, NAME_LENGTH);
                 memcpy(action.anim.right_trainer, g_store.rec[b].trainer, NAME_LENGTH);
                 memcpy(action.anim.left_ot, ma.ot, NAME_LENGTH);

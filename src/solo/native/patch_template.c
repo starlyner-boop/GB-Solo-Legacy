@@ -97,6 +97,17 @@ GB_NATIVE_REPLACEMENT(solo_@ID@_palette_cmd) {
     return solo_palette_cmd(call, @GAME@);
 }
 
+GBNativeReplaceResult solo_item_in_bag(GBNativeCall* call, int game);
+GBNativeReplaceResult solo_menu_ow(GBNativeCall* call, int game);
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_menu_ow) {
+    return solo_menu_ow(call, @GAME@);
+}
+
+GB_NATIVE_REPLACEMENT(solo_@ID@_item_in_bag) {
+    return solo_item_in_bag(call, @GAME@);
+}
+
 GBNativeReplaceResult solo_win_text(GBNativeCall* call, int game);
 
 GB_NATIVE_REPLACEMENT(solo_@ID@_win_text) {

@@ -429,4 +429,20 @@ bool autobox1_switch(GBContext* ctx, int game, int* from, int* to) {
     return switch_box(ctx, game, s, target, false);
 }
 
+/* La sauvegarde est vide, ou c'est celle de la partie en cours (voir
+ * save2_allowed). */
+bool save1_allowed(GBContext* ctx, int game) {
+    if (game_gen(game) != 1 || !ctx->eram || ctx->eram_size < SRAM_SIZE) return false;
+    const Symbols& s = symbols(game);
+    const uint8_t* sram = ctx->eram;
+    if (sram[SRAM_CHECKSUM] != sram_checksum(sram)) return true; /* pas de sauvegarde */
+    const uint8_t* id = sram + SRAM_MAIN_DATA + (s.wPlayerID - s.wMainDataStart);
+    return id[0] == gb_read8(ctx, s.wPlayerID) && id[1] == gb_read8(ctx, (uint16_t)(s.wPlayerID + 1));
+}
+
+bool save_game1(GBContext* ctx, int game) {
+    if (game_gen(game) != 1 || !ctx->eram || ctx->eram_size < SRAM_SIZE) return false;
+    return save_game(ctx, symbols(game));
+}
+
 }  // namespace solo

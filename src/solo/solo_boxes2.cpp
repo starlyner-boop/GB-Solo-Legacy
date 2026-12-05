@@ -135,6 +135,64 @@ int autobox2_box_name(GBContext* ctx, int game, int i, uint8_t out[NAME_LENGTH])
     return n;
 }
 
+/* La sauvegarde est vide, ou c'est celle de la partie en cours : une
+ * sauvegarde automatique ne peut pas écraser celle d'une autre partie (le jeu
+ * le demande à la première sauvegarde d'une nouvelle partie). */
+bool save2_allowed(GBContext* ctx, int game) {
+    if (!ready(ctx, game)) return false;
+    const Symbols2& s = symbols2(game);
+    const bool valid = *sram(ctx, 1, s.sCheckValue1) == 99 && *sram(ctx, 1, s.sCheckValue2) == 0x7F;
+    return !valid || save_is_ours(ctx, s);
+}
+
+/* Sauvegarde identique à _SaveGameData (options, joueur, carte, équipe,
+ * boîte courante, somme de contrôle, courrier), sans texte, puis écriture du
+ * .sav. La copie de secours n'est pas touchée : le jeu la refait à partir de
+ * la sauvegarde principale à chaque chargement. */
+bool save_game2(GBContext* ctx, int game) {
+    if (!ready(ctx, game)) return false;
+    const Symbols2& s = symbols2(game);
+    auto copy = [&](uint16_t sdst, uint16_t wsrc, uint16_t wend) {
+        uint8_t* d = sram(ctx, 1, sdst);
+        for (uint16_t a = wsrc; a < wend; a++) *d++ = gb_read8(ctx, a);
+    };
+    gb_write8(ctx, s.wSaveFileExists, 1);
+    /* StageRTCTimeForSave */
+    gb_write8(ctx, s.wRTC, gb_read8(ctx, s.wCurDay));
+    gb_write8(ctx, (uint16_t)(s.wRTC + 1), gb_read8(ctx, s.hHours));
+    gb_write8(ctx, (uint16_t)(s.wRTC + 2), gb_read8(ctx, s.hMinutes));
+    gb_write8(ctx, (uint16_t)(s.wRTC + 3), gb_read8(ctx, s.hSeconds));
+    /* ValidateSave, SaveOptions, SavePlayerData, SavePokemonData */
+    *sram(ctx, 1, s.sCheckValue1) = 99;
+    *sram(ctx, 1, s.sCheckValue2) = 0x7F;
+    copy(s.sOptions, s.wOptions, s.wOptionsEnd);
+    *sram(ctx, 1, s.sOptions) &= (uint8_t)~(1 << 4); /* NO_TEXT_SCROLL */
+    copy(s.sPlayerData, s.wPlayerData, s.wPlayerDataEnd);
+    copy(s.sCurMapData, s.wCurMapData, s.wCurMapDataEnd);
+    copy(s.sPokemonData, s.wPokemonData, s.wPokemonDataEnd);
+    /* SaveBox (+ boîtes quittées sans sauvegarde, comme après SaveBox) */
+    int cur = gb_read8(ctx, s.wCurBox);
+    if (cur >= GEN2_BOXES) {
+        cur = 0;
+        gb_write8(ctx, s.wCurBox, 0);
+        *saved_player(ctx, s, s.wCurBox) = 0;
+    }
+    memcpy(box_slot(ctx, s, cur), active_box(ctx, s), BOX2_SIZE);
+    if (g_stash.game == game) {
+        for (const auto& [i, data] : g_stash.boxes)
+            if (i != cur && data.size() == BOX2_SIZE) memcpy(box_slot(ctx, s, i), data.data(), BOX2_SIZE);
+        g_stash.boxes.clear();
+    }
+    /* SaveChecksum */
+    const uint16_t sum = game_data_sum(ctx, s);
+    uint8_t* c = sram(ctx, 1, s.sChecksum);
+    c[0] = (uint8_t)sum;
+    c[1] = (uint8_t)(sum >> 8);
+    /* BackupPartyMonMail */
+    memmove(sram(ctx, 0, s.sPartyMailBackup), sram(ctx, 0, s.sPartyMail), (size_t)(s.sPartyMailBackup - s.sPartyMail));
+    return gb_context_save_ram(ctx);
+}
+
 }  // namespace solo
 
 /* Après SaveBox (toute sauvegarde) : les boîtes quittées rejoignent leur

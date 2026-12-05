@@ -158,4 +158,13 @@ bool sram_trainer(int game, const uint8_t* sram, std::string* name, unsigned* id
 /* Cherche un Pokémon dans l'équipe (et la boîte courante en Gen 1). */
 bool sram_contains_mon(int game, const uint8_t* sram, const Mon& mon);
 
+/* --- Sauvegarde automatique au changement de carte (solo_autosave.cpp) --- */
+bool autosave_enabled();
+void autosave_init(bool on);                 /* réglage du lanceur, sans l'enregistrer */
+void autosave_set(bool on);                  /* menu du jeu : change et enregistre */
+void autosave_set_persist(void (*fn)(bool)); /* enregistrement du réglage */
+void autosave_show_icon();
+/* Poké Ball par-dessus l'image du jeu (ARGB8888, stride en pixels). */
+void autosave_draw_icon(uint32_t* px, int stride, int w, int h);
+
 }  // namespace solo

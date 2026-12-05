@@ -1,6 +1,7 @@
 #include "solo_convert.h"
 #include "solo_gen3.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 #include <string.h>
@@ -408,9 +409,163 @@ bool can_send(const Mon& m, int src_game, int dst_game, std::string* why) {
     return true;
 }
 
+namespace {
+
+/* ---- Évolution par échange, 1re et 2e génération ---------------------------
+ * Règles du jeu qui reçoit (comme après un échange par câble, Capsule
+ * Temporelle comprise) : Gen 1 : Kadabra, Machopeur, Gravalanch, Spectrum ;
+ * Gen 2 : les mêmes, plus avec l'objet tenu (consommé) Têtarte / Ramoloss
+ * (Roche Royale), Onix / Insécateur (Peau Métal), Hypocéan (Écaille Draco),
+ * Porygon (Améliorator) ; Pierre Stase : pas d'évolution. Statistiques
+ * recalculées (PV : + la différence), surnom d'origine remplacé par le nom de
+ * la nouvelle espèce, capacité apprise au niveau actuel si une place est libre. */
+constexpr uint8_t EVO_ITEM1 = 2, EVO_TRADE = 3, EVO_STAT2 = 5, EVERSTONE2 = 0x70;
+
+struct RomView {
+    const uint8_t* p;
+    size_t n;
+    uint8_t at(size_t o) const { return o < n ? p[o] : 0; }
+};
+size_t far_ptr(const RomView& r, SoloFar table, size_t entry) {
+    const uint16_t ptr = (uint16_t)(r.at(entry) | (r.at(entry + 1) << 8));
+    if (ptr < 0x4000 || ptr >= 0x8000) return (size_t)-1;
+    return (size_t)table.bank * 0x4000u + (ptr - 0x4000u);
+}
+
+/* Capacité apprise exactement au niveau (liste niveau, capacité ; fin 0) :
+ * ajoutée dans une case libre, PP du tableau des capacités. */
+void learn_at_level(const RomView& r, size_t learnset, int level, uint8_t* moves, uint8_t* pp, size_t moves_table,
+                    int move_len) {
+    for (size_t o = learnset; o != (size_t)-1 && r.at(o) != 0 && o < learnset + 128; o += 2) {
+        if (r.at(o) != level) continue;
+        const uint8_t mv = r.at(o + 1);
+        int slot = -1;
+        bool known = false;
+        for (int k = 0; k < 4; k++) {
+            known = known || moves[k] == mv;
+            if (moves[k] == 0 && slot < 0) slot = k;
+        }
+        if (known || slot < 0) continue;
+        moves[slot] = mv;
+        pp[slot] = r.at(moves_table + (size_t)(mv - 1) * move_len + 5);
+    }
+}
+
+bool trade_evolve1(Mon* m, int game, const RomSet& roms) {
+    if (!roms.rom[game]) return false;
+    const RomView r{roms.rom[game], roms.size[game]};
+    const Symbols& s = symbols(game);
+    uint8_t* d = m->data;
+    const uint8_t sp = d[0];
+    if (sp == 0) return false;
+    size_t o = far_ptr(r, s.EvosMovesPointerTable, rom_offset(s.EvosMovesPointerTable) + (size_t)(sp - 1) * 2);
+    if (o == (size_t)-1) return false;
+    const int level = d[MON_LEVEL];
+    uint8_t next = 0;
+    for (int guard = 0; guard < 8 && r.at(o) != 0; guard++) {
+        const uint8_t kind = r.at(o);
+        if (kind == EVO_TRADE && !next && level >= r.at(o + 1)) next = r.at(o + 2);
+        o += kind == EVO_ITEM1 ? 4 : 3;
+    }
+    if (!next) return false;
+    const uint8_t dex = pokedex_number(game, r.p, r.n, next);
+    uint8_t base[8];
+    if (dex == 0 || !gen1_base(roms, game, dex, base)) return false;
+    const bool default_name = decode(m->nick, NAME_LENGTH) == species_name(game, r.p, r.n, sp);
+    d[0] = next;
+    d[5] = base[5];
+    d[6] = base[6];
+    const Dvs dv = read_dvs(d + 27);
+    const int old_max = get16(d + 34);
+    const int maxhp = calc_stat(base[0], dv.hp, get16(d + 17), level, true);
+    int hp = get16(d + MON_HP);
+    if (hp > 0) hp += maxhp - old_max;
+    if (hp > maxhp) hp = maxhp;
+    if (hp < 0) hp = 0;
+    put16(d + MON_HP, hp);
+    put16(d + 34, maxhp);
+    for (int k = 0; k < 4; k++) put16(d + 36 + 2 * k, calc_stat(base[1 + k], k == 0 ? dv.atk : k == 1 ? dv.def : k == 2 ? dv.spd : dv.spc, get16(d + 19 + 2 * k), level, false));
+    /* capacités de la nouvelle espèce (sa liste suit ses évolutions) */
+    size_t o2 = far_ptr(r, s.EvosMovesPointerTable, rom_offset(s.EvosMovesPointerTable) + (size_t)(next - 1) * 2);
+    if (o2 != (size_t)-1) {
+        for (int guard = 0; guard < 8 && r.at(o2) != 0; guard++) o2 += r.at(o2) == EVO_ITEM1 ? 4 : 3;
+        learn_at_level(r, o2 + 1, level, d + 8, d + 29, rom_offset(s.Moves), 6);
+    }
+    if (default_name) gen2_put_name(m->nick, species_name(game, r.p, r.n, next));
+    return true;
+}
+
+bool trade_evolve2(Mon* m, int game, const RomSet& roms) {
+    if (!roms.rom[game]) return false;
+    const RomView r{roms.rom[game], roms.size[game]};
+    const Symbols2& s = symbols2(game);
+    uint8_t* d = m->data;
+    const uint8_t sp = d[0], item = d[MON2_ITEM];
+    if (sp == 0 || sp > 251 || item == EVERSTONE2) return false;
+    auto evos = [&](uint8_t species) {
+        return far_ptr(r, s.EvosAttacksPointers, rom_offset(s.EvosAttacksPointers) + (size_t)(species - 1) * 2);
+    };
+    size_t o = evos(sp);
+    if (o == (size_t)-1) return false;
+    uint8_t next = 0;
+    bool uses_item = false;
+    for (int guard = 0; guard < 8 && r.at(o) != 0; guard++) {
+        const uint8_t kind = r.at(o);
+        if (kind == EVO_TRADE && !next && (r.at(o + 1) == 0xFF || r.at(o + 1) == item)) {
+            next = r.at(o + 2);
+            uses_item = r.at(o + 1) != 0xFF;
+        }
+        o += kind == EVO_STAT2 ? 4 : 3;
+    }
+    if (!next || next > 251) return false;
+    uint8_t base[6];
+    if (!gen2_base(roms, game, next, base)) return false;
+    const bool default_name = decode(m->nick, NAME_LENGTH) == species_name(game, r.p, r.n, sp);
+    d[0] = next;
+    if (uses_item) d[MON2_ITEM] = 0;
+    const int level = d[MON2_LEVEL];
+    const Dvs dv = read_dvs(d + MON2_DVS);
+    const int old_max = get16(d + 36);
+    const int maxhp = calc_stat(base[0], dv.hp, get16(d + 11), level, true);
+    int hp = get16(d + 34);
+    if (hp > 0) hp += maxhp - old_max;
+    if (hp > maxhp) hp = maxhp;
+    if (hp < 0) hp = 0;
+    put16(d + 34, hp);
+    put16(d + 36, maxhp);
+    put16(d + 38, calc_stat(base[1], dv.atk, get16(d + 13), level, false));
+    put16(d + 40, calc_stat(base[2], dv.def, get16(d + 15), level, false));
+    put16(d + 42, calc_stat(base[3], dv.spd, get16(d + 17), level, false));
+    put16(d + 44, calc_stat(base[4], dv.spc, get16(d + 19), level, false));
+    put16(d + 46, calc_stat(base[5], dv.spc, get16(d + 19), level, false));
+    size_t o2 = evos(next);
+    if (o2 != (size_t)-1) {
+        for (int guard = 0; guard < 8 && r.at(o2) != 0; guard++) o2 += r.at(o2) == EVO_STAT2 ? 4 : 3;
+        learn_at_level(r, o2 + 1, level, d + MON2_MOVES, d + 23, rom_offset(s.Moves), 7);
+    }
+    if (default_name) gen2_put_name(m->nick, species_name(game, r.p, r.n, next));
+    return true;
+}
+
+bool convert12(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why);
+
+}  // namespace
+
 bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why, bool evolve) {
     const int sg = game_gen(src_game), dg = game_gen(dst_game);
     if (sg == 3 || dg == 3) return convert3(m, src_game, dst_game, roms, out, why, evolve);
+    if (!convert12(m, src_game, dst_game, roms, out, why)) return false;
+    if (evolve) {
+        const int r = pick_rom(roms, dst_game, dg);
+        if (r >= 0 && (dg == 1 ? trade_evolve1(out, r, roms) : trade_evolve2(out, r, roms)))
+            fprintf(stderr, "[SOLO] Échange : évolution (espèce %d)\n", out->data[0]);
+    }
+    return true;
+}
+
+namespace {
+bool convert12(const Mon& m, int src_game, int dst_game, const RomSet& roms, Mon* out, std::string* why) {
+    const int sg = game_gen(src_game), dg = game_gen(dst_game);
     if (sg == dg) {
         *out = m;
         return true;
@@ -492,6 +647,7 @@ bool convert_mon(const Mon& m, int src_game, int dst_game, const RomSet& roms, M
     *out = r;
     return true;
 }
+}  // namespace
 
 bool complete_party_mon(Mon* m, int game, const RomSet& roms) {
     uint8_t* d = m->data;

@@ -18,8 +18,10 @@ std::string upper(const std::string& s) {
 }
 }  // namespace
 
-void TypedConfirm::open(const std::string& title, const std::string& message, const std::string& word) {
+void TypedConfirm::open(const std::string& title, const std::string& message, const std::string& word,
+                        const std::string& ok_label) {
     title_ = title;
+    ok_label_ = ok_label;
     message_ = message;
     word_ = upper(word);
     typed_.clear();
@@ -108,7 +110,7 @@ int TypedConfirm::draw(const NavInput& nav) {
     text_centered(dl, fmn.x, fw, fmn.y + 9.0f, text, shown.c_str(), 1.4f);
     y = fmx.y + 22.0f;
     /* boutons */
-    const char* labels[2] = {"Delete", "Cancel"};
+    const char* labels[2] = {ok_label_.c_str(), "Cancel"};
     const float gw = (bw - 120.0f - 20.0f) * 0.5f, gh = ImGui::GetFontSize() + 22.0f;
     for (int i = 0; i < 2; i++) {
         const ImVec2 bmn(mn.x + 60.0f + i * (gw + 20.0f), y), bmx(bmn.x + gw, y + gh);

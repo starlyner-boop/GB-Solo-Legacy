@@ -7,7 +7,8 @@ OUT="$ROOT/src/solo/solo_symbols.inc"
 
 # Fonctions / données en ROM (banque + adresse)
 FAR=(CableClubNPC PlayIntro InternalClockTradeAnim PokedexOrder MonsterNames BaseStats ChangeBox ItemUseBall
-     UsedCut PrintStrengthText IsSurfingAllowed EvosMovesPointerTable Moves ShowObject)
+     UsedCut PrintStrengthText IsSurfingAllowed EvosMovesPointerTable Moves ShowObject
+     EvolveMon Music_SafariZone SFX_Headers_1 SFX_Get_Item2_1 _IsEvolvingText _EvolvedText _IntoText)
 # Routines de la banque 0 et variables WRAM/HRAM (adresse seule)
 NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       GBPalWhiteOutWithDelay3 RestoreScreenTilesAndReloadTilePatterns LoadGBPal
@@ -34,12 +35,17 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       CloseTextDisplay UseItem wTileInFrontOfPlayer wCurMapTileset wWalkBikeSurfState wStatusFlags1
       wCurItem wPseudoItemID wActionResultOrTookBattleTurn wCurPartySpecies wNameBuffer hTextID wMiscFlags
       LoadScreenTilesFromBuffer2 wEnemyPartyCount wTrainerBaseMoney wAmountMoneyWon wCurEnemyLevel wTrainerNo
-      wEnemyMonOrTrainerClass wGymLeaderNo wToggleableObjectIndex wSpriteIndex wTrainerName)
+      wEnemyMonOrTrainerClass wGymLeaderNo wToggleableObjectIndex wSpriteIndex wTrainerName
+      wNumHoFTeams wToggleableObjectFlags
+      PlayMusic PrintText_NoCreatingTextBox ClearScreen ClearSprites DelayFrames GetMonName
+      PlaySoundWaitForCurrent WaitForSoundToFinish wEvoOldSpecies wEvoNewSpecies wForceEvolution
+      wStringBuffer wNamedObjectIndex CopyData wStatusFlags3 wStatusFlags6)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty
       RemoveMonFromPartyOrBox SaveWithText BaseData TimeCapsule_CatchRateItems PokemonNames
-      MomPhoneLectureScript ElmPhoneCallerScript PokeBallEffect EvosAttacksPointers Moves)
+      MomPhoneLectureScript ElmPhoneCallerScript PokeBallEffect EvosAttacksPointers Moves
+      EvolutionAnimation _EvolvingText _CongratulationsYourPokemonText _EvolvedIntoText)
 NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wScriptPos wCurPartyMon wPokemonWithdrawDepositParameter wOTPartyMons wOTPartyMonNicknames wWinTextPointer
        wPartyCount wPartySpecies wPartyMons wPartyMonOTs wPartyMonNicknames
@@ -56,7 +62,13 @@ NEAR2=(PrintText YesNoBox WaitButton PlayMonCry DelayFrame
        wCallerContact wSpecialPhoneCallID wCurBox wBoxNames sBox sBox1 sBox8
        wTilemap wTempEnemyMonSpecies DoItemEffect FarCall_hl
        wOTPartyCount wOTPartySpecies wEnemyTrainerBaseReward wBattleReward wCurPartyLevel wOtherTrainerClass
-       wMapScriptsBank wMapEventsPointer)
+       wMapScriptsBank wMapEventsPointer wUnownDex
+       wEvolutionOldSpecies wEvolutionNewSpecies wForceEvolution wStringBuffer1 wStringBuffer2
+       wNamedObjectIndex GetPokemonName PrintTextboxText DelayFrames ClearSprites CopyBytes
+       PlayMusic PlaySFX WaitSFX
+       wOptions wOptionsEnd sOptions sCheckValue1 sCheckValue2 wPlayerDataEnd wCurMapData wCurMapDataEnd
+       sCurMapData wPokemonDataEnd wSaveFileExists wRTC wCurDay hHours hMinutes hSeconds sPartyMail
+       sPartyMailBackup wStatusFlags2)
 
 # Nom réel d'un symbole quand il diffère selon le jeu.
 alias_of() { # $1 = champ, $2 = fichier .sym

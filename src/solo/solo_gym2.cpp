@@ -292,18 +292,19 @@ Layout write_scripts(GBContext* ctx, int game, const Symbols2& s, int g) {
         }
         blocks[L_MENU_DATA] = d;
     }
-    /* textes (18 caractères par ligne) */
-    blocks[T_INTRO] = TextBuilder().text("I'm a reporter for").line("#MON WEEKLY.").para("Battle this GYM").line("again for my").cont("story?").done();
+    /* textes (18 caractères par ligne) ; tout doit tenir dans SCRIPT_AREA avec le
+     * menu le plus long (6 niveaux) : textes courts. */
+    blocks[T_INTRO] = TextBuilder().text("I'm a reporter!").line("Battle this GYM").cont("again for me?").done();
     blocks[T_WHICH] = TextBuilder().text("Which level?").done();
     blocks[T_READY] = TextBuilder().text("The GYM is ready!").line("Good luck!").done();
-    blocks[T_BYE] = TextBuilder().text("Come back anytime!").done();
-    blocks[T_CANCELQ] = TextBuilder().text("A GYM challenge is").line("on. Call it off?").done();
+    blocks[T_BYE] = TextBuilder().text("See you!").done();
+    blocks[T_CANCELQ] = TextBuilder().text("Call off the").line("GYM challenge?").done();
     blocks[T_CANCELLED] = TextBuilder().text("OK! Next time!").done();
     blocks[T_LUCK] = TextBuilder().text("Good luck!").done();
     blocks[T_SEEN] = TextBuilder().text("Back for more?").line("Show me your best!").done();
     blocks[T_WIN] = TextBuilder().text("Well done!").done();
-    blocks[T_POST] = TextBuilder().text("Amazing! You got").line("even stronger!").done();
-    blocks[T_IDLE] = TextBuilder().text("Good to see you!").done();
+    blocks[T_POST] = TextBuilder().text("Amazing!").done();
+    blocks[T_IDLE] = TextBuilder().text("Hi again!").done();
 
     /* placement */
     uint16_t at = s.wOTPartyMons;

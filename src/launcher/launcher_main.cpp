@@ -202,14 +202,22 @@ static void save_last_frame() {
     g_last_frame.clear();
 }
 
+static void autosave_menu(void);
+static void autosave_overlay(uint32_t* px, int stride, int w, int h);
+
 static int run_game(int index, int argc, char** argv) {
     g_active_dispatch = g_games[index].dispatch;
     g_active_dispatch_call = g_games[index].dispatch_call;
     /* shader RetroArch choisi dans les Options (settings_apply) ; l'image est
      * aussi gardée pour l'aperçu des shaders */
     gb_platform_set_present_hook(solo_capture_present);
+    /* sauvegarde automatique : option dans le menu du jeu, Poké Ball à l'écran */
+    gb_platform_set_frame_overlay_hook(autosave_overlay);
+    gb_platform_set_menu_extra_hook(autosave_menu);
     const int rc = g_games[index].main_fn(argc, argv);
     gb_platform_set_present_hook(NULL);
+    gb_platform_set_frame_overlay_hook(NULL);
+    gb_platform_set_menu_extra_hook(NULL);
     save_last_frame();
     solo::shader::reset();
     g_active_dispatch = NULL;
@@ -455,6 +463,18 @@ static const std::vector<uint8_t>& gba_rom_data(int k) {
 
 static solo::Settings g_settings; /* réglages (Options) */
 
+/* Sauvegarde automatique : le choix fait dans le menu d'un jeu est enregistré
+ * tout de suite dans settings.ini. */
+static void autosave_persist(bool on) {
+    g_settings.autosave = on;
+    solo::settings_save(g_settings);
+}
+static void autosave_menu(void) {
+    bool on = solo::autosave_enabled();
+    if (ImGui::Checkbox("Auto-save on map change", &on)) solo::autosave_set(on);
+}
+static void autosave_overlay(uint32_t* px, int stride, int w, int h) { solo::autosave_draw_icon(px, stride, w, h); }
+
 #if !defined(__ANDROID__)
 /* SHA-256 (nom de la traduction dans le cache de gba-recomp). */
 static std::string sha256_hex(const std::vector<uint8_t>& data) {
@@ -520,10 +540,11 @@ static void run_gba_game(int k) {
 #if defined(__ANDROID__)
     embedded = "";
 #else
-    /* shaders : recomp.exe dessine sans GPU, on passe par le lecteur intégré
-     * avec la traduction déjà préparée (gba/cache/t*\/<sha256 de la ROM>.dll) */
+    /* lecteur intégré (shaders, même menu que sur Android) avec la traduction
+     * déjà préparée (gba/cache/t*\/<sha256 de la ROM>.dll) ; recomp.exe sinon
+     * (traduction absente, ou GBSOLO_GBA_RECOMP=1) */
     static std::string embedded_dll;
-    if (!embedded && !g_settings.shader.empty()) {
+    if (!embedded && !getenv("GBSOLO_GBA_RECOMP")) {
         embedded_dll = gba_translation_dll(k);
         if (!embedded_dll.empty() && fs::exists(exe_dir() / "gba" / "gbasolo.dll")) embedded = embedded_dll.c_str();
     }
@@ -546,6 +567,11 @@ static void run_gba_game(int k) {
         if (!solo::gba_player_run(g, g_settings, &error)) {
             fprintf(stderr, "[SOLO] %s\n", error.c_str());
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GB Solo Legacy", error.c_str(), nullptr);
+        }
+        /* shader choisi dans le menu pause : gardé pour les prochains jeux */
+        if (solo::shader::selected() != g_settings.shader) {
+            g_settings.shader = solo::shader::selected();
+            solo::settings_save(g_settings);
         }
         return;
     }
@@ -570,6 +596,10 @@ static void run_gba_game(int k) {
     const std::string cmd = "\"" + (dir / "recomp").string() + "\" play \"" + rom.string() + "\"";
     if (system(cmd.c_str()) != 0) fprintf(stderr, "[SOLO] %s a échoué\n", cmd.c_str());
 #endif
+    /* le menu de recomp a pu changer la sauvegarde automatique */
+    solo::Settings now;
+    solo::settings_load(&now);
+    g_settings.autosave = now.autosave;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1260,8 +1290,9 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                     case SDL_CONTROLLER_BUTTON_DPAD_DOWN: nav.down = true; break;
                     case SDL_CONTROLLER_BUTTON_DPAD_LEFT: nav.left = true; break;
                     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: nav.right = true; break;
-                    case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_START: nav.accept = true; break;
-                    case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_BACK: nav.back = true; break;
+                    /* comme en jeu (disposition Nintendo) : bouton droit = A = valider, bas = B = retour */
+                    case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START: nav.accept = true; break;
+                    case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_BACK: nav.back = true; break;
                     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: nav.page_prev = true; break;
                     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: nav.page_next = true; break;
                     case SDL_CONTROLLER_BUTTON_Y: nav.swap_source = true; break;
@@ -1690,7 +1721,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
                                              " saves will be\nmarked as caught or seen in all the others (each game up to\n"
                                              "its own Pok\xC3\xA9" "dex: 151, 251 or 386). " + std::to_string(r.changed) +
                                              " saves will change.\nThis cannot be undone.",
-                                         "SYNC");
+                                         "SYNC", "Sync");
                     }
                 } else if (sel.kind == Tile::LEGACY) {
                     screen = SCREEN_LEGACY;
@@ -1861,6 +1892,15 @@ int main(int argc, char* argv[]) {
         memcpy(req.right_ot, req.right_trainer, sizeof(req.right_ot));
         req.left_otid[0] = 0x30; req.left_otid[1] = 0x39;   /* 12345 */
         req.right_otid[0] = 0xD4; req.right_otid[1] = 0x31; /* 54321 */
+        if (getenv("PS_TEST_TRADE_EVO")) { /* Kadabra reçu, qui évolue en Alakazam */
+            const bool gen2 = solo::game_gen(g_games[idx].game) == 2;
+            req.right_species = gen2 ? 64 : 0x26;
+            req.evo[0].from = req.right_species;
+            req.evo[0].to = gen2 ? 65 : 0x95;
+            std::vector<uint8_t> n = solo::encode("KADABRA");
+            memset(req.evo[0].nick, 0x50, sizeof(req.evo[0].nick));
+            memcpy(req.evo[0].nick, n.data(), n.size());
+        }
         std::vector<char*> extra(fwd.begin() + 1, fwd.end() - 1);
         const bool ok = play_trade_animation(idx, req, argv[0], extra);
         fprintf(stderr, "[SOLO] Animation terminée : %s\n", ok ? "oui" : "non");
@@ -1868,6 +1908,7 @@ int main(int argc, char* argv[]) {
     }
 
     solo::settings_load(&g_settings);
+    solo::autosave_set_persist(autosave_persist);
     Screen screen = open_exchange ? SCREEN_EXCHANGE : SCREEN_HOME;
     std::string exchange_message;
     for (;;) {

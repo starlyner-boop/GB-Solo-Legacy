@@ -14,6 +14,13 @@ SoloFar IsSurfingAllowed;
 SoloFar EvosMovesPointerTable;
 SoloFar Moves;
 SoloFar ShowObject;
+SoloFar EvolveMon;
+SoloFar Music_SafariZone;
+SoloFar SFX_Headers_1;
+SoloFar SFX_Get_Item2_1;
+SoloFar _IsEvolvingText;
+SoloFar _EvolvedText;
+SoloFar _IntoText;
 uint16_t Bankswitch;
 uint16_t PrintText;
 uint16_t DisplayPartyMenu;
@@ -130,6 +137,24 @@ uint16_t wGymLeaderNo;
 uint16_t wToggleableObjectIndex;
 uint16_t wSpriteIndex;
 uint16_t wTrainerName;
+uint16_t wNumHoFTeams;
+uint16_t wToggleableObjectFlags;
+uint16_t PlayMusic;
+uint16_t PrintText_NoCreatingTextBox;
+uint16_t ClearScreen;
+uint16_t ClearSprites;
+uint16_t DelayFrames;
+uint16_t GetMonName;
+uint16_t PlaySoundWaitForCurrent;
+uint16_t WaitForSoundToFinish;
+uint16_t wEvoOldSpecies;
+uint16_t wEvoNewSpecies;
+uint16_t wForceEvolution;
+uint16_t wStringBuffer;
+uint16_t wNamedObjectIndex;
+uint16_t CopyData;
+uint16_t wStatusFlags3;
+uint16_t wStatusFlags6;
 #else
     /* red (pokered.sym) */
     {
@@ -147,6 +172,13 @@ uint16_t wTrainerName;
         .EvosMovesPointerTable = {0x0e, 0x705c},
         .Moves = {0x0e, 0x4000},
         .ShowObject = {0x03, 0x71c8},
+        .EvolveMon = {0x1e, 0x7de9},
+        .Music_SafariZone = {0x02, 0x42af},
+        .SFX_Headers_1 = {0x02, 0x4000},
+        .SFX_Get_Item2_1 = {0x02, 0x419b},
+        ._IsEvolvingText = {0x25, 0x46fb},
+        ._EvolvedText = {0x25, 0x46c2},
+        ._IntoText = {0x25, 0x46cf},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -263,6 +295,24 @@ uint16_t wTrainerName;
         .wToggleableObjectIndex = 0xcc4d,
         .wSpriteIndex = 0xcf13,
         .wTrainerName = 0xd04a,
+        .wNumHoFTeams = 0xd5a2,
+        .wToggleableObjectFlags = 0xd5a6,
+        .PlayMusic = 0x23a1,
+        .PrintText_NoCreatingTextBox = 0x3c59,
+        .ClearScreen = 0x190f,
+        .ClearSprites = 0x0082,
+        .DelayFrames = 0x3739,
+        .GetMonName = 0x2f9e,
+        .PlaySoundWaitForCurrent = 0x3740,
+        .WaitForSoundToFinish = 0x3748,
+        .wEvoOldSpecies = 0xcee9,
+        .wEvoNewSpecies = 0xceea,
+        .wForceEvolution = 0xccd4,
+        .wStringBuffer = 0xcf4b,
+        .wNamedObjectIndex = 0xd11e,
+        .CopyData = 0x00b5,
+        .wStatusFlags3 = 0xd72d,
+        .wStatusFlags6 = 0xd732,
     },
     /* blue (pokeblue.sym) */
     {
@@ -280,6 +330,13 @@ uint16_t wTrainerName;
         .EvosMovesPointerTable = {0x0e, 0x705c},
         .Moves = {0x0e, 0x4000},
         .ShowObject = {0x03, 0x71c8},
+        .EvolveMon = {0x1e, 0x7de9},
+        .Music_SafariZone = {0x02, 0x42af},
+        .SFX_Headers_1 = {0x02, 0x4000},
+        .SFX_Get_Item2_1 = {0x02, 0x419b},
+        ._IsEvolvingText = {0x25, 0x46fb},
+        ._EvolvedText = {0x25, 0x46c2},
+        ._IntoText = {0x25, 0x46cf},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -396,6 +453,24 @@ uint16_t wTrainerName;
         .wToggleableObjectIndex = 0xcc4d,
         .wSpriteIndex = 0xcf13,
         .wTrainerName = 0xd04a,
+        .wNumHoFTeams = 0xd5a2,
+        .wToggleableObjectFlags = 0xd5a6,
+        .PlayMusic = 0x23a1,
+        .PrintText_NoCreatingTextBox = 0x3c59,
+        .ClearScreen = 0x190f,
+        .ClearSprites = 0x0082,
+        .DelayFrames = 0x3739,
+        .GetMonName = 0x2f9e,
+        .PlaySoundWaitForCurrent = 0x3740,
+        .WaitForSoundToFinish = 0x3748,
+        .wEvoOldSpecies = 0xcee9,
+        .wEvoNewSpecies = 0xceea,
+        .wForceEvolution = 0xccd4,
+        .wStringBuffer = 0xcf4b,
+        .wNamedObjectIndex = 0xd11e,
+        .CopyData = 0x00b5,
+        .wStatusFlags3 = 0xd72d,
+        .wStatusFlags6 = 0xd732,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -413,6 +488,13 @@ uint16_t wTrainerName;
         .EvosMovesPointerTable = {0x0e, 0x71e5},
         .Moves = {0x0e, 0x4000},
         .ShowObject = {0x03, 0x7044},
+        .EvolveMon = {0x17, 0x5a70},
+        .Music_SafariZone = {0x02, 0x42af},
+        .SFX_Headers_1 = {0x02, 0x4000},
+        .SFX_Get_Item2_1 = {0x02, 0x419b},
+        ._IsEvolvingText = {0x2a, 0x4000},
+        ._EvolvedText = {0x29, 0x76ef},
+        ._IntoText = {0x29, 0x76fc},
         .Bankswitch = 0x3e84,
         .PrintText = 0x3c36,
         .DisplayPartyMenu = 0x11c8,
@@ -529,5 +611,23 @@ uint16_t wTrainerName;
         .wToggleableObjectIndex = 0xcc4d,
         .wSpriteIndex = 0xcf13,
         .wTrainerName = 0xd049,
+        .wNumHoFTeams = 0xd5a1,
+        .wToggleableObjectFlags = 0xd5a5,
+        .PlayMusic = 0x2211,
+        .PrintText_NoCreatingTextBox = 0x3c46,
+        .ClearScreen = 0x16dd,
+        .ClearSprites = 0x0082,
+        .DelayFrames = 0x372f,
+        .GetMonName = 0x2e93,
+        .PlaySoundWaitForCurrent = 0x3736,
+        .WaitForSoundToFinish = 0x373e,
+        .wEvoOldSpecies = 0xcee9,
+        .wEvoNewSpecies = 0xceea,
+        .wForceEvolution = 0xccd4,
+        .wStringBuffer = 0xcf4a,
+        .wNamedObjectIndex = 0xd11d,
+        .CopyData = 0x00b1,
+        .wStatusFlags3 = 0xd72c,
+        .wStatusFlags6 = 0xd731,
     },
 #endif

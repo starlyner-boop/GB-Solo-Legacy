@@ -40,6 +40,7 @@ GBNativeReplaceResult solo2_trade_desk(GBNativeCall* call, int game);
 GBNativeReplaceResult solo2_play_intro(GBNativeCall* call, int game);
 
 namespace solo {
+void autosave_check1(GBContext* ctx, int game, bool busy); /* solo_autosave.cpp */
 namespace {
 
 /* --- Zone de travail en WRAM ------------------------------------------ */
@@ -862,6 +863,21 @@ std::string levels_label(int tier) { return tier == 0 ? "NORMAL" : std::to_strin
 
 uint16_t gym_table(const RamLayout& ram) { return (uint16_t)(ram.loop + GYM_TABLE); }
 
+/* Arène de Jadielle : Giovanni part après sa défaite (le jeu le cache). Une
+ * fois la Ligue battue (au moins une équipe au Panthéon ; le drapeau du
+ * Maître est remis à zéro à chaque entrée au Panthéon), il revient à sa place ;
+ * la revanche se choisit auprès de la journaliste, comme ailleurs. Son texte
+ * passe toujours par notre script dans cette arène : le texte d'origine
+ * d'après-défaite le ferait repartir. */
+constexpr int GYM_VIRIDIAN = 7;
+bool league_beaten(GBContext* ctx, const Symbols& s) { return gb_read8(ctx, s.wNumHoFTeams) != 0; }
+bool giovanni_hosts(GBContext* ctx, const Symbols& s, int g) { return g == GYM_VIRIDIAN && league_beaten(ctx, s); }
+void giovanni_unhide(GBContext* ctx, int game, const Symbols& s) {
+    const uint8_t t = gym1_giovanni_toggle(game);
+    const uint16_t a = (uint16_t)(s.wToggleableObjectFlags + t / 8);
+    gb_write8(ctx, a, (uint8_t)(gb_read8(ctx, a) & ~(1u << (t % 8))));
+}
+
 /* Numéro du PNJ (1..) du champion de l'arène g, 0 s'il n'est pas sur la carte. */
 int gym_leader_sprite(GBContext* ctx, const Symbols& s, int g) {
     const uint8_t n = gb_read8(ctx, s.wNumSprites);
@@ -897,6 +913,7 @@ void gym_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram
         g_gym.gym = -1;
         return;
     }
+    if (giovanni_hosts(ctx, s, g)) giovanni_unhide(ctx, game, s);
     const uint8_t n = gb_read8(ctx, s.wNumSprites);
     int idx = 0;
     for (uint8_t i = 1; i <= n; i++) /* déjà là (retour de combat : PNJ gardés) ? */
@@ -913,7 +930,7 @@ void gym_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram
         gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
         gb_write8(ctx, s.wNumSprites, (uint8_t)idx);
     }
-    gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), GYM_TEXT_ID);
+    if (idx) gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), GYM_TEXT_ID);
     /* table : celle de l'arène (rechargée par LoadMapHeader) + nos entrées */
     const uint16_t table = gym_table(ram);
     const uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
@@ -926,7 +943,7 @@ void gym_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram
     gb_write16(ctx, s.wCurMapTextPtr, table);
     g_gym.game = game;
     g_gym.gym = g;
-    if (gym1_active_tier(ctx, game, g) >= 0) gym_route_leader(ctx, s, ram, g, true);
+    if (gym1_active_tier(ctx, game, g) >= 0 || g == GYM_VIRIDIAN) gym_route_leader(ctx, s, ram, g, true);
 }
 
 void gym_border(GBContext* ctx, const Symbols& s, int x, int y, int rows, int cols) {
@@ -998,19 +1015,36 @@ void gym_win_message(Session& ses, GBContext* ctx, const Symbols& s) {
     ses.step_end(t.done());
 }
 
+/* Combat de revanche contre le champion (sans son script d'origine), lancé
+ * par le jeu à la fin du dialogue (wCurOpponent). */
+void gym_leader_battle(GBContext* ctx, const Symbols& s, int g, int who) {
+    const uint16_t extra = (uint16_t)(s.wMapSpriteExtraData + (who - 1) * 2);
+    gb_write8(ctx, s.wCurOpponent, gym1(g).opp);
+    gb_write8(ctx, s.wEnemyMonOrTrainerClass, gym1(g).opp);
+    gb_write8(ctx, s.wTrainerNo, gb_read8(ctx, (uint16_t)(extra + 1)));
+    gb_write8(ctx, s.wGymLeaderNo, (uint8_t)(g + 1)); /* musique de champion */
+}
+
 void gym_begin(Session& ses, GBContext* ctx, int game, const Symbols& s) {
     g_npc.first_step = true;
     g_gym.phase = GP_IDLE;
     const int g = gym1_here(ctx, game);
     const int who = gb_read8(ctx, s.wSpriteIndex);
     const int active = g >= 0 ? gym1_active_tier(ctx, game, g) : -1;
+    if (g == GYM_VIRIDIAN && who == gym_leader_sprite(ctx, s, g) && active < 0) {
+        /* Giovanni de retour, sans revanche en cours : renvoie à la journaliste */
+        ses.step_end(TextBuilder()
+                         .text("GIOVANNI: So, you")
+                         .line("came back...")
+                         .para("Talk to the")
+                         .line("reporter if you")
+                         .cont("want a rematch.")
+                         .done());
+        return;
+    }
     if (g >= 0 && who == gym_leader_sprite(ctx, s, g) && active >= 0) {
         /* le champion : combat de revanche (sans son script d'origine) */
-        const uint16_t extra = (uint16_t)(s.wMapSpriteExtraData + (who - 1) * 2);
-        gb_write8(ctx, s.wCurOpponent, gym1(g).opp);
-        gb_write8(ctx, s.wEnemyMonOrTrainerClass, gym1(g).opp);
-        gb_write8(ctx, s.wTrainerNo, gb_read8(ctx, (uint16_t)(extra + 1)));
-        gb_write8(ctx, s.wGymLeaderNo, (uint8_t)(g + 1)); /* musique de champion */
+        gym_leader_battle(ctx, s, g, who);
         ses.step_end(TextBuilder()
                          .text(std::string(gym1(g).leader) + ":")
                          .line("Back for more?")
@@ -1538,16 +1572,83 @@ void resume_dialogue(Session& ses, GBContext* ctx, int game) {
 
 TradeAnimRequest g_anim;
 
-uint16_t anim_signal_ret(const Symbols& s) {
-    /* adresse de retour après le second callfar de la routine d'animation */
+uint16_t g_anim_end_ret = 0; /* adresse de retour du callfar PlayIntro de fin */
+
+/* Numéro de son Gen 1 : position de l'en-tête dans SFX_Headers_1 (3 octets). */
+uint8_t sound_id(const Symbols& s, SoloFar header) { return (uint8_t)((header.addr - s.SFX_Headers_1.addr) / 3); }
+
+/* Routine d'animation en WRAM : musique d'échange, animation du jeu, puis les
+ * évolutions (textes et animation d'évolution du jeu), et enfin le signal de
+ * fin (callfar PlayIntro). Les données (textes text_far, surnoms) suivent le
+ * code. */
+std::vector<uint8_t> build_anim1(const Symbols& s, uint16_t base, const TradeAnimRequest& q, uint16_t* end_ret) {
+    auto text_far = [](std::vector<uint8_t>& d, SoloFar t) {
+        d.push_back(0x17); /* TX_FAR */
+        d.push_back((uint8_t)(t.addr & 0xFF));
+        d.push_back((uint8_t)(t.addr >> 8));
+        d.push_back(t.bank);
+        d.push_back(0x50); /* text_end */
+    };
+    std::vector<uint8_t> data;
+    text_far(data, s._IsEvolvingText);
+    text_far(data, s._EvolvedText);
+    text_far(data, s._IntoText);
+    for (const auto& ev : q.evo) data.insert(data.end(), ev.nick, ev.nick + NAME_LENGTH);
     Asm a;
-    a.call(s.GBPalNormal);
-    a.call(s.LoadFontTilePatterns);
-    a.call(s.LoadTextBoxTilePatterns);
-    a.call(s.LoadHpBarAndStatusTilePatterns);
-    a.callfar(s.InternalClockTradeAnim, s.Bankswitch);
-    a.callfar(s.PlayIntro, s.Bankswitch);
-    return (uint16_t)(layout(s).loop + a.b.size());
+    for (int pass = 0; pass < 2; pass++) {
+        const uint16_t d = (uint16_t)(base + (pass ? a.b.size() : 0));
+        a = Asm();
+        a.call(s.GBPalNormal);
+        a.call(s.LoadFontTilePatterns);
+        a.call(s.LoadTextBoxTilePatterns);
+        a.call(s.LoadHpBarAndStatusTilePatterns);
+        /* musique de l'échange (comme le Cable Club avant l'animation) */
+        a.ld_c(s.Music_SafariZone.bank);
+        a.ld_a(sound_id(s, s.Music_SafariZone));
+        a.call(s.PlayMusic);
+        a.callfar(s.InternalClockTradeAnim, s.Bankswitch);
+        for (int k = 0; k < 2; k++) {
+            const auto& ev = q.evo[k];
+            if (!ev.from || !ev.to) continue;
+            a.ld_a(ev.from);
+            a.st_a(s.wEvoOldSpecies);
+            a.ld_a(ev.to);
+            a.st_a(s.wEvoNewSpecies);
+            a.ld_a(1);
+            a.st_a(s.wForceEvolution); /* pas d'annulation avec B */
+            a.ld_hl((uint16_t)(d + 15 + k * NAME_LENGTH));
+            a.ld_de(s.wStringBuffer);
+            a.ld_bc(NAME_LENGTH);
+            a.call(s.CopyData);
+            a.call(s.ClearScreen);
+            a.ld_hl(d);
+            a.call(s.PrintText); /* « What? KADABRA is evolving! » */
+            a.ld_c(50);
+            a.call(s.DelayFrames);
+            a.ld_a(0xFF);
+            a.st_a(s.wUpdateSpritesEnabled);
+            a.call(s.ClearSprites);
+            a.callfar(s.EvolveMon, s.Bankswitch);
+            a.ld_hl((uint16_t)(d + 5));
+            a.call(s.PrintText); /* « KADABRA evolved » */
+            a.ld_a(ev.to);
+            a.st_a(s.wNamedObjectIndex);
+            a.call(s.GetMonName);
+            a.ld_hl((uint16_t)(d + 10));
+            a.call(s.PrintText_NoCreatingTextBox); /* « into ALAKAZAM! » */
+            a.ld_a(sound_id(s, s.SFX_Get_Item2_1));
+            a.call(s.PlaySoundWaitForCurrent);
+            a.call(s.WaitForSoundToFinish);
+            a.ld_c(40);
+            a.call(s.DelayFrames);
+        }
+        a.callfar(s.PlayIntro, s.Bankswitch); /* signal de fin */
+        *end_ret = (uint16_t)(base + a.b.size());
+        a.call(s.DelayFrame); /* attente de la fermeture */
+        a.jr(-5);
+    }
+    a.b.insert(a.b.end(), data.begin(), data.end());
+    return a.b;
 }
 
 }  // namespace
@@ -1692,7 +1793,7 @@ extern "C" GBNativeReplaceResult solo_play_intro(GBNativeCall* call, int game) {
     const uint16_t entry_sp = ctx->sp;
     const uint16_t caller_ret = gb_read16(ctx, (uint16_t)(entry_sp + 4));
 
-    if (caller_ret == anim_signal_ret(s)) {
+    if (g_anim_end_ret && caller_ret == g_anim_end_ret) {
         /* L'animation est terminée : retour au lanceur. */
         g_anim.finished = true;
         gb_platform_request_exit(GB_PLATFORM_EXIT_RETURN_TO_LAUNCHER);
@@ -1711,16 +1812,14 @@ extern "C" GBNativeReplaceResult solo_play_intro(GBNativeCall* call, int game) {
     write_bytes(ctx, s.wTradedEnemyMonOT, g_anim.right_ot, NAME_LENGTH);
     write_bytes(ctx, s.wTradedEnemyMonOTID, g_anim.right_otid, 2);
 
-    Asm a;
-    a.call(s.GBPalNormal);
-    a.call(s.LoadFontTilePatterns);
-    a.call(s.LoadTextBoxTilePatterns);
-    a.call(s.LoadHpBarAndStatusTilePatterns);
-    a.callfar(s.InternalClockTradeAnim, s.Bankswitch);
-    a.callfar(s.PlayIntro, s.Bankswitch); /* signal de fin */
-    a.call(s.DelayFrame);                 /* attente de la fermeture */
-    a.jr(-5);
-    write_block(ctx, ram.loop, a.b);
+    const std::vector<uint8_t> code = build_anim1(s, ram.loop, g_anim, &g_anim_end_ret);
+    if (code.size() > MARINA_TABLE) { /* ne devrait pas arriver : sans les évolutions */
+        TradeAnimRequest q = g_anim;
+        q.evo[0] = q.evo[1] = TradeAnimRequest::Evo();
+        write_block(ctx, ram.loop, build_anim1(s, ram.loop, q, &g_anim_end_ret));
+    } else {
+        write_block(ctx, ram.loop, code);
+    }
 
     gb_ret(ctx);
     gb_write16(ctx, (uint16_t)(entry_sp + 4), ram.loop);
@@ -1745,6 +1844,7 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
     if (game_gen(game) == 1) {
         GBContext* ctx = gb_native_context(call);
         const Symbols& s = symbols(game);
+        autosave_check1(ctx, game, g_phone.pending || g_hm.phase != HM_IDLE);
         if (g_phone.pending && g_phone.kind == CALL_HM) {
             /* question de CS préparée au tour précédent mais pas affichée :
              * table de textes d'origine, la prochaine pression de A recommence */
@@ -2093,7 +2193,7 @@ void jessica_won(GBContext* ctx, int game) {
 
 void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g, int tier) {
     const Symbols& s = symbols(game);
-    gym_route_leader(ctx, s, layout(s), g, false);
+    if (g != GYM_VIRIDIAN) gym_route_leader(ctx, s, layout(s), g, false); /* Giovanni : reste chez nous */
     g_gym.won_gym = g;
     g_gym.won_tier = gym1_best(ctx, game, g);
     if (tier >= GYM1_MAX_TIER) g_gym.win_msg = g; /* le champion parle au retour sur la carte */
