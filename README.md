@@ -147,6 +147,12 @@ folder and **trading between your own save files**:
   you an **Eevee** (level 5). Once all eight gyms are beaten at 3 stars or
   more, the League calls again: Jessica wants a rematch, at level 70, and gives
   you a second Eevee if you win.
+- Red / Blue / Yellow, after Jessica's second Eevee: a post-game story,
+  **The Network's Shadow**. PROF.OAK calls you to Celadon City, where a
+  Pokémon is stolen from the Pokémon Center; the trail leads to hackers in
+  Diglett's Cave (cables, generators, broken screens) and to a forgotten lab
+  in Vermilion City. Trainers level 60 to 67, with their own sprite, who spot
+  you and walk up to you. More chapters to come.
 - 8 gyms in Red / Blue / Yellow, 16 in Gold / Silver / Crystal, 8 in each Gen 3
   game (Tate & Liza's is a double battle).
 

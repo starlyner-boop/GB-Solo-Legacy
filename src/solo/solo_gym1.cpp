@@ -317,32 +317,43 @@ void draw_badge_stars(GBContext* ctx, int game) {
 int bcd_get(GBContext* ctx, uint16_t a, int n);
 void bcd_put(GBContext* ctx, uint16_t a, int n, int v);
 
+/* Équipe imposée : n Pokémon (numéros du Pokédex) aux niveaux donnés, nom
+ * affiché à la place de la classe ; argent = base x niveau du dernier. */
+void custom_team(GBContext* ctx, int game, const Symbols& s, const Rom& r, const uint8_t* dex, const int* lv, int count,
+                 const char* name) {
+    const int n = gb_read8(ctx, s.wEnemyPartyCount);
+    if (n < 1 || count < 1 || count > PARTY_LENGTH) return;
+    for (int i = 1; i < count; i++) /* données (DV...) du premier */
+        for (int b = 0; b < PARTYMON_LENGTH; b++)
+            gb_write8(ctx, (uint16_t)(s.wEnemyMons + i * PARTYMON_LENGTH + b), gb_read8(ctx, (uint16_t)(s.wEnemyMons + b)));
+    gb_write8(ctx, s.wEnemyPartyCount, (uint8_t)count);
+    gb_write8(ctx, (uint16_t)(s.wEnemyPartyCount + 1 + count), 0xFF);
+    for (int i = 0; i < count; i++) {
+        const uint8_t sp = internal_of(game, r, dex[i]);
+        if (!sp) continue;
+        uint8_t moves[4];
+        natural_moves(game, s, r, sp, lv[i], moves);
+        write_mon(ctx, game, s, r, i, sp, lv[i], moves);
+    }
+    const int last = lv[count - 1];
+    gb_write8(ctx, s.wCurEnemyLevel, (uint8_t)last);
+    long money = (long)bcd_get(ctx, s.wTrainerBaseMoney, 2) * last;
+    if (money > 999999) money = 999999;
+    bcd_put(ctx, s.wAmountMoneyWon, 3, (int)money);
+    const std::vector<uint8_t> nm = encode(name);
+    size_t k = 0;
+    for (; k < nm.size() && k < 12; k++) gb_write8(ctx, (uint16_t)(s.wTrainerName + k), nm[k]);
+    gb_write8(ctx, (uint16_t)(s.wTrainerName + k), 0x50);
+    fprintf(stderr, "[SOLO] %s : %d Pokémon, niv. %d max\n", name, count, last);
+}
+
 /* Équipe de Jessica : 6 Pokémon variés, niveau 50 au 1er événement (le niveau
  * du joueur + 5 était beaucoup trop fort), 70 au 2e (choix de l'utilisateur). */
 void jessica_team(GBContext* ctx, int game, const Symbols& s, const Rom& r) {
     static const uint8_t kDex[6] = {130, 65, 59, 143, 135, 149}; /* Léviator, Alakazam, Arcanin, Ronflex, Voltali, Dracolosse */
     const int nl = jessica_level(ctx, game);
-    const int n = gb_read8(ctx, s.wEnemyPartyCount);
-    if (n < 1) return;
-    for (int i = 1; i < PARTY_LENGTH; i++) /* données (DV...) du premier */
-        for (int b = 0; b < PARTYMON_LENGTH; b++)
-            gb_write8(ctx, (uint16_t)(s.wEnemyMons + i * PARTYMON_LENGTH + b), gb_read8(ctx, (uint16_t)(s.wEnemyMons + b)));
-    gb_write8(ctx, s.wEnemyPartyCount, PARTY_LENGTH);
-    gb_write8(ctx, (uint16_t)(s.wEnemyPartyCount + 1 + PARTY_LENGTH), 0xFF);
-    for (int i = 0; i < PARTY_LENGTH; i++) {
-        const uint8_t sp = internal_of(game, r, kDex[i]);
-        if (!sp) continue;
-        uint8_t moves[4];
-        natural_moves(game, s, r, sp, nl, moves);
-        write_mon(ctx, game, s, r, i, sp, nl, moves);
-    }
-    gb_write8(ctx, s.wCurEnemyLevel, (uint8_t)nl);
-    long money = (long)bcd_get(ctx, s.wTrainerBaseMoney, 2) * nl;
-    if (money > 999999) money = 999999;
-    bcd_put(ctx, s.wAmountMoneyWon, 3, (int)money);
-    static const uint8_t kName[8] = {0x89, 0x84, 0x92, 0x92, 0x88, 0x82, 0x80, 0x50}; /* JESSICA@ */
-    for (int k = 0; k < 8; k++) gb_write8(ctx, (uint16_t)(s.wTrainerName + k), kName[k]);
-    fprintf(stderr, "[SOLO] Jessica : 6 Pokémon niv. %d\n", nl);
+    const int lv[6] = {nl, nl, nl, nl, nl, nl};
+    custom_team(ctx, game, s, r, kDex, lv, 6, "JESSICA");
 }
 
 int bcd_get(GBContext* ctx, uint16_t a, int n) {
@@ -362,6 +373,12 @@ void bcd_put(GBContext* ctx, uint16_t a, int n, int v) {
 }
 
 }  // namespace
+
+/* Équipe imposée (arc NEXUS, solo_npc.cpp). */
+void custom_team_dex(GBContext* ctx, int game, const uint8_t* dex, const int* lv, int count, const char* name) {
+    if (!ctx->rom) return;
+    custom_team(ctx, game, symbols(game), Rom{ctx->rom, ctx->rom_size}, dex, lv, count, name);
+}
 
 /* --- État des revanches (drapeaux de la sauvegarde) ------------------------ */
 
@@ -428,6 +445,8 @@ void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g, int tier); /
 bool jessica_battle(GBContext* ctx, int game);                                 /* solo_npc.cpp */
 int jessica_level(GBContext* ctx, int game);
 void jessica_won(GBContext* ctx, int game);
+bool quest_battle_team(GBContext* ctx, int game); /* solo_npc.cpp : arc NEXUS */
+bool quest_battle_won(GBContext* ctx, int game);
 void gym2_trainer_read(GBContext* ctx, int game);                    /* solo_gym2.cpp */
 void gym2_trainer_won(GBContext* ctx, int game);
 }
@@ -444,6 +463,7 @@ extern "C" GBNativeStatus solo_trainer_read(GBNativeCall* call, int game) {
         jessica_team(ctx, game, symbols(game), Rom{ctx->rom, ctx->rom_size});
         return GB_NATIVE_STATUS_OK;
     }
+    if (ctx->rom && quest_battle_team(ctx, game)) return GB_NATIVE_STATUS_OK;
     const int g = gym1_here(ctx, game);
     if (g < 0 || !ctx->rom) return GB_NATIVE_STATUS_OK;
     const int tier = gym1_active_tier(ctx, game, g);
@@ -478,6 +498,7 @@ extern "C" GBNativeStatus solo_trainer_won(GBNativeCall* call, int game) {
         jessica_won(ctx, game);
         return GB_NATIVE_STATUS_OK;
     }
+    if (quest_battle_won(ctx, game)) return GB_NATIVE_STATUS_OK;
     const int g = gym1_here(ctx, game);
     if (g < 0) return GB_NATIVE_STATUS_OK;
     const int tier = gym1_active_tier(ctx, game, g);

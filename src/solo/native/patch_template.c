@@ -132,3 +132,45 @@ GB_NATIVE_HOOK(solo_@ID@_box_saved) {
 GB_NATIVE_HOOK(solo_@ID@_box_loaded) {
     return solo_box_loaded(call, @GAME@);
 }
+
+GBNativeStatus solo_video_pre(GBNativeCall* call, int game);
+GBNativeStatus solo_video_post(GBNativeCall* call, int game);
+
+GB_NATIVE_HOOK(solo_@ID@_video_pre) {
+    return solo_video_pre(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_video_post) {
+    return solo_video_post(call, @GAME@);
+}
+
+GBNativeStatus solo_map_view(GBNativeCall* call, int game);
+GBNativeStatus solo_tileset_loaded(GBNativeCall* call, int game);
+GBNativeStatus solo_block_map(GBNativeCall* call, int game);
+GBNativeStatus solo_pair_pre(GBNativeCall* call, int game);
+GBNativeStatus solo_pair_post(GBNativeCall* call, int game);
+GBNativeStatus solo_front_tile(GBNativeCall* call, int game);
+
+GB_NATIVE_HOOK(solo_@ID@_front_tile) {
+    return solo_front_tile(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_pair_pre) {
+    return solo_pair_pre(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_pair_post) {
+    return solo_pair_post(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_map_view) {
+    return solo_map_view(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_tileset_loaded) {
+    return solo_tileset_loaded(call, @GAME@);
+}
+
+GB_NATIVE_HOOK(solo_@ID@_block_map) {
+    return solo_block_map(call, @GAME@);
+}

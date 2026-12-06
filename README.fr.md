@@ -152,6 +152,13 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   elle te donne un **Évoli** (niveau 5). Une fois les huit arènes battues à
   3 étoiles ou plus, la Ligue rappelle : Jessica veut une revanche, au niveau 70,
   et te donne un second Évoli si tu gagnes.
+- Rouge / Bleu / Jaune, après le second Évoli de Jessica : une histoire
+  d'après-Ligue, **L'Ombre du Réseau**. Le Prof. Chen t'appelle à Céladopole,
+  où un Pokémon est volé au Centre Pokémon ; la piste mène à des hackers dans
+  la Grotte Taupiqueur (câbles, générateurs, écrans cassés) puis à un
+  laboratoire oublié à Carmin-sur-Mer. Dresseurs niveau 60 à 67, avec leur
+  propre sprite, qui te repèrent et viennent vers toi. D'autres chapitres
+  arrivent.
 - 8 arènes dans Rouge / Bleu / Jaune, 16 dans Or / Argent / Cristal, 8 dans
   chaque jeu de 3e génération (Lévy et Tatia : combat double).
 

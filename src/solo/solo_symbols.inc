@@ -21,6 +21,10 @@ SoloFar SFX_Get_Item2_1;
 SoloFar _IsEvolvingText;
 SoloFar _EvolvedText;
 SoloFar _IntoText;
+SoloFar AnimateHealingMachine;
+SoloFar HealParty;
+SoloFar SpriteSheetPointerTable;
+SoloFar EmotionBubble;
 uint16_t Bankswitch;
 uint16_t PrintText;
 uint16_t DisplayPartyMenu;
@@ -155,6 +159,33 @@ uint16_t wNamedObjectIndex;
 uint16_t CopyData;
 uint16_t wStatusFlags3;
 uint16_t wStatusFlags6;
+uint16_t PlaySound;
+uint16_t wAudioFadeOutControl;
+uint16_t wAudioSavedROMBank;
+uint16_t wAudioROMBank;
+uint16_t wMapMusicSoundID;
+uint16_t wLastMusicSoundID;
+uint16_t wNewSoundID;
+uint16_t wFontLoaded;
+uint16_t wYCoord;
+uint16_t wXCoord;
+uint16_t wTilesetBank;
+uint16_t wTilesetGfxPtr;
+uint16_t wWalkCounter;
+uint16_t LoadMapData;
+uint16_t GBFadeOutToBlack;
+uint16_t GBFadeInFromBlack;
+uint16_t MoveSprite;
+uint16_t wNumberOfWarps;
+uint16_t wWarpEntries;
+uint16_t wOverworldMap;
+uint16_t wCurrentTileBlockMapViewPointer;
+uint16_t wYBlockCoord;
+uint16_t wXBlockCoord;
+uint16_t wEmotionBubbleSpriteIndex;
+uint16_t wWhichEmotionBubble;
+uint16_t wLastMap;
+uint16_t wCurMapWidth;
 #else
     /* red (pokered.sym) */
     {
@@ -179,6 +210,10 @@ uint16_t wStatusFlags6;
         ._IsEvolvingText = {0x25, 0x46fb},
         ._EvolvedText = {0x25, 0x46c2},
         ._IntoText = {0x25, 0x46cf},
+        .AnimateHealingMachine = {0x1c, 0x4433},
+        .HealParty = {0x03, 0x76a5},
+        .SpriteSheetPointerTable = {0x05, 0x7b27},
+        .EmotionBubble = {0x05, 0x7c47},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -313,6 +348,33 @@ uint16_t wStatusFlags6;
         .CopyData = 0x00b5,
         .wStatusFlags3 = 0xd72d,
         .wStatusFlags6 = 0xd732,
+        .PlaySound = 0x23b1,
+        .wAudioFadeOutControl = 0xcfc7,
+        .wAudioSavedROMBank = 0xc0f0,
+        .wAudioROMBank = 0xc0ef,
+        .wMapMusicSoundID = 0xd35b,
+        .wLastMusicSoundID = 0xcfca,
+        .wNewSoundID = 0xc0ee,
+        .wFontLoaded = 0xcfc4,
+        .wYCoord = 0xd361,
+        .wXCoord = 0xd362,
+        .wTilesetBank = 0xd52b,
+        .wTilesetGfxPtr = 0xd52e,
+        .wWalkCounter = 0xcfc5,
+        .LoadMapData = 0x1241,
+        .GBFadeOutToBlack = 0x20ef,
+        .GBFadeInFromBlack = 0x20d1,
+        .MoveSprite = 0x363a,
+        .wNumberOfWarps = 0xd3ae,
+        .wWarpEntries = 0xd3af,
+        .wOverworldMap = 0xc6e8,
+        .wCurrentTileBlockMapViewPointer = 0xd35f,
+        .wYBlockCoord = 0xd363,
+        .wXBlockCoord = 0xd364,
+        .wEmotionBubbleSpriteIndex = 0xcd4f,
+        .wWhichEmotionBubble = 0xcd50,
+        .wLastMap = 0xd365,
+        .wCurMapWidth = 0xd369,
     },
     /* blue (pokeblue.sym) */
     {
@@ -337,6 +399,10 @@ uint16_t wStatusFlags6;
         ._IsEvolvingText = {0x25, 0x46fb},
         ._EvolvedText = {0x25, 0x46c2},
         ._IntoText = {0x25, 0x46cf},
+        .AnimateHealingMachine = {0x1c, 0x4433},
+        .HealParty = {0x03, 0x76a5},
+        .SpriteSheetPointerTable = {0x05, 0x7b27},
+        .EmotionBubble = {0x05, 0x7c47},
         .Bankswitch = 0x35d6,
         .PrintText = 0x3c49,
         .DisplayPartyMenu = 0x13fc,
@@ -471,6 +537,33 @@ uint16_t wStatusFlags6;
         .CopyData = 0x00b5,
         .wStatusFlags3 = 0xd72d,
         .wStatusFlags6 = 0xd732,
+        .PlaySound = 0x23b1,
+        .wAudioFadeOutControl = 0xcfc7,
+        .wAudioSavedROMBank = 0xc0f0,
+        .wAudioROMBank = 0xc0ef,
+        .wMapMusicSoundID = 0xd35b,
+        .wLastMusicSoundID = 0xcfca,
+        .wNewSoundID = 0xc0ee,
+        .wFontLoaded = 0xcfc4,
+        .wYCoord = 0xd361,
+        .wXCoord = 0xd362,
+        .wTilesetBank = 0xd52b,
+        .wTilesetGfxPtr = 0xd52e,
+        .wWalkCounter = 0xcfc5,
+        .LoadMapData = 0x1241,
+        .GBFadeOutToBlack = 0x20ef,
+        .GBFadeInFromBlack = 0x20d1,
+        .MoveSprite = 0x363a,
+        .wNumberOfWarps = 0xd3ae,
+        .wWarpEntries = 0xd3af,
+        .wOverworldMap = 0xc6e8,
+        .wCurrentTileBlockMapViewPointer = 0xd35f,
+        .wYBlockCoord = 0xd363,
+        .wXBlockCoord = 0xd364,
+        .wEmotionBubbleSpriteIndex = 0xcd4f,
+        .wWhichEmotionBubble = 0xcd50,
+        .wLastMap = 0xd365,
+        .wCurMapWidth = 0xd369,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -495,6 +588,10 @@ uint16_t wStatusFlags6;
         ._IsEvolvingText = {0x2a, 0x4000},
         ._EvolvedText = {0x29, 0x76ef},
         ._IntoText = {0x29, 0x76fc},
+        .AnimateHealingMachine = {0x1c, 0x448b},
+        .HealParty = {0x03, 0x752b},
+        .SpriteSheetPointerTable = {0x05, 0x42a9},
+        .EmotionBubble = {0x10, 0x516f},
         .Bankswitch = 0x3e84,
         .PrintText = 0x3c36,
         .DisplayPartyMenu = 0x11c8,
@@ -629,5 +726,32 @@ uint16_t wStatusFlags6;
         .CopyData = 0x00b1,
         .wStatusFlags3 = 0xd72c,
         .wStatusFlags6 = 0xd731,
+        .PlaySound = 0x2238,
+        .wAudioFadeOutControl = 0xcfc6,
+        .wAudioSavedROMBank = 0xc0f0,
+        .wAudioROMBank = 0xc0ef,
+        .wMapMusicSoundID = 0xd35a,
+        .wLastMusicSoundID = 0xcfc9,
+        .wNewSoundID = 0xc0ee,
+        .wFontLoaded = 0xcfc3,
+        .wYCoord = 0xd360,
+        .wXCoord = 0xd361,
+        .wTilesetBank = 0xd52a,
+        .wTilesetGfxPtr = 0xd52d,
+        .wWalkCounter = 0xcfc4,
+        .LoadMapData = 0x0ecb,
+        .GBFadeOutToBlack = 0x1eb6,
+        .GBFadeInFromBlack = 0x1e8f,
+        .MoveSprite = 0x363d,
+        .wNumberOfWarps = 0xd3ad,
+        .wWarpEntries = 0xd3ae,
+        .wOverworldMap = 0xc6e8,
+        .wCurrentTileBlockMapViewPointer = 0xd35e,
+        .wYBlockCoord = 0xd362,
+        .wXBlockCoord = 0xd363,
+        .wEmotionBubbleSpriteIndex = 0xcd4f,
+        .wWhichEmotionBubble = 0xcd50,
+        .wLastMap = 0xd364,
+        .wCurMapWidth = 0xd368,
     },
 #endif

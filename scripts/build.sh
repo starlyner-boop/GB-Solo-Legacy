@@ -8,8 +8,9 @@
 #   4. compile un exécutable unique (lanceur + Exchange Room + jeux)
 #   5. prépare dist/GBSoloLegacy/
 #
-# Usage : scripts/build.sh [--clean] [--keep]
+# Usage : scripts/build.sh [--clean] [--keep] [--gen1]
 #   --clean  repart de zéro
+#   --gen1   test rapide : seulement Rouge/Bleu/Jaune (ni 2e génération, ni GBA)
 #   --keep   garde build/ et toolchain/ après la compilation (développement) ;
 #            par défaut ils sont supprimés pour ne garder que dist/
 set -euo pipefail
@@ -22,10 +23,12 @@ cd "$ROOT"
 DIST="${GBSOLO_DIST:-$ROOT/dist/GBSoloLegacy}"
 VERSION="$(sed -n 's/.*GBSOLO_VERSION "\(.*\)".*/\1/p' "$ROOT/src/launcher/version.h")" # nom des fichiers produits
 KEEP=0
+GEN1=0
 for arg in "$@"; do
     case "$arg" in
         --clean) rm -rf build "$DIST"/GBSoloLegacy*.exe ;;
         --keep) KEEP=1 ;;
+        --gen1) GEN1=1 ;;
     esac
 done
 START=$SECONDS
@@ -148,6 +151,7 @@ GEN="$ROOT/build/gen"
 mkdir -p "$GEN"
 GAMES=()
 for id in red blue yellow gold silver crystal; do
+    [[ $GEN1 -eq 1 && "$id" != red && "$id" != blue && "$id" != yellow ]] && continue # --gen1 : cache gardé
     [[ -n "${FOUND[$id]:-}" ]] || { rm -rf "$GEN/$id"; continue; }
     GAMES+=("$id")
     rom="$STAGE/${FOUND[$id]}"
@@ -190,7 +194,10 @@ for id in red blue yellow gold silver crystal; do
         # revanche des arènes (équipes : ReadTrainer, victoire : PrintEndBattleText, appelée
         # seulement après une victoire ; TrainerBattleVictory n'est atteint que par jp z),
         # arène de Cramois'Île ouverte sans CLÉ SECRÈTE une fois Auguste battu (IsItemInBag)
-        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ChangeBox)\", \"replace\": \"solo_${id}_change_box\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUDAndHPBar)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ItemUseBall)\", \"replace\": \"solo_${id}_ball\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid IsSpriteOrSignInFrontOfPlayer)\", \"post\": \"solo_${id}_front\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReadTrainer)\", \"post\": \"solo_${id}_trainer_read\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid PrintEndBattleText)\", \"replace\": \"solo_${id}_victory\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid FadeOutAudio)\", \"replace\": \"solo_${id}_sound_fade\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid RunPaletteCommand)\", \"replace\": \"solo_${id}_palette_cmd\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid IsItemInBag)\", \"replace\": \"solo_${id}_item_in_bag\", \"entry_contract\": \"return-stack\" }$(music_bindings), { \"function\": \"$(fid DelayFrame)\", \"post\": \"solo_${id}_frame\", \"entry_contract\": \"return-stack\" }"
+        # arc NEXUS : portrait du hacker en combat (CopyVideoData : _LoadTrainerPic finit par des jp), décors de la Grotte
+        # Taupiqueur (LoadCurrentMapView ; ReloadMapData / ReloadTilesetTilePatterns, car
+        # LoadTilesetTilePatternData finit par un jp)
+        [[ "$id" == red || "$id" == blue || "$id" == yellow ]] && extra=", { \"function\": \"$(fid LoadMapHeader)\", \"post\": \"solo_${id}_map_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid JoypadOverworld)\", \"replace\": \"solo_${id}_overworld\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ChangeBox)\", \"replace\": \"solo_${id}_change_box\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid DrawEnemyHUDAndHPBar)\", \"post\": \"solo_${id}_enemy_hud\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ItemUseBall)\", \"replace\": \"solo_${id}_ball\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid IsSpriteOrSignInFrontOfPlayer)\", \"post\": \"solo_${id}_front\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReadTrainer)\", \"post\": \"solo_${id}_trainer_read\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid PrintEndBattleText)\", \"replace\": \"solo_${id}_victory\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid FadeOutAudio)\", \"replace\": \"solo_${id}_sound_fade\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid RunPaletteCommand)\", \"replace\": \"solo_${id}_palette_cmd\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid IsItemInBag)\", \"replace\": \"solo_${id}_item_in_bag\", \"entry_contract\": \"return-stack\" }$(music_bindings), { \"function\": \"$(fid DelayFrame)\", \"post\": \"solo_${id}_frame\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CopyVideoData)\", \"pre\": \"solo_${id}_video_pre\", \"post\": \"solo_${id}_video_post\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid LoadCurrentMapView)\", \"post\": \"solo_${id}_map_view\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReloadMapData)\", \"post\": \"solo_${id}_tileset_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid ReloadTilesetTilePatterns)\", \"post\": \"solo_${id}_tileset_loaded\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid LoadTileBlockMap)\", \"post\": \"solo_${id}_block_map\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CheckForTilePairCollisions2)\", \"pre\": \"solo_${id}_pair_pre\", \"post\": \"solo_${id}_pair_post\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid CheckForJumpingAndTilePairCollisions)\", \"pre\": \"solo_${id}_pair_pre\", \"post\": \"solo_${id}_pair_post\", \"entry_contract\": \"return-stack\" }, { \"function\": \"$(fid GetTileAndCoordsInFrontOfPlayer)\", \"post\": \"solo_${id}_front_tile\", \"entry_contract\": \"return-stack\" }"
         cat > "$pkg/manifest.json" <<EOF
 {
   "schema": "gbrecomp.native-patch",
@@ -290,6 +297,7 @@ for rom in "$ROOT"/Roms/*.gba; do
     GBA_ROMS+=("$id=$rom")
 done
 shopt -u nullglob nocaseglob
+[[ $GEN1 -eq 1 ]] && { GBA_ROMS=(); echo "   ignorée (--gen1)"; }
 if [[ ${#GBA_ROMS[@]} -eq 0 ]]; then
     echo "   aucune ROM GBA dans Roms/"
 elif ! command -v cargo >/dev/null; then

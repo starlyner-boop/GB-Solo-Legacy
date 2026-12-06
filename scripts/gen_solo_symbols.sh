@@ -8,7 +8,8 @@ OUT="$ROOT/src/solo/solo_symbols.inc"
 # Fonctions / données en ROM (banque + adresse)
 FAR=(CableClubNPC PlayIntro InternalClockTradeAnim PokedexOrder MonsterNames BaseStats ChangeBox ItemUseBall
      UsedCut PrintStrengthText IsSurfingAllowed EvosMovesPointerTable Moves ShowObject
-     EvolveMon Music_SafariZone SFX_Headers_1 SFX_Get_Item2_1 _IsEvolvingText _EvolvedText _IntoText)
+     EvolveMon Music_SafariZone SFX_Headers_1 SFX_Get_Item2_1 _IsEvolvingText _EvolvedText _IntoText
+     AnimateHealingMachine HealParty SpriteSheetPointerTable EmotionBubble)
 # Routines de la banque 0 et variables WRAM/HRAM (adresse seule)
 NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       GBPalWhiteOutWithDelay3 RestoreScreenTilesAndReloadTilePatterns LoadGBPal
@@ -39,7 +40,12 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       wNumHoFTeams wToggleableObjectFlags
       PlayMusic PrintText_NoCreatingTextBox ClearScreen ClearSprites DelayFrames GetMonName
       PlaySoundWaitForCurrent WaitForSoundToFinish wEvoOldSpecies wEvoNewSpecies wForceEvolution
-      wStringBuffer wNamedObjectIndex CopyData wStatusFlags3 wStatusFlags6)
+      wStringBuffer wNamedObjectIndex CopyData wStatusFlags3 wStatusFlags6
+      PlaySound wAudioFadeOutControl wAudioSavedROMBank wAudioROMBank wMapMusicSoundID wLastMusicSoundID wNewSoundID
+      wFontLoaded wYCoord wXCoord wTilesetBank wTilesetGfxPtr wWalkCounter
+      LoadMapData GBFadeOutToBlack GBFadeInFromBlack
+      MoveSprite wNumberOfWarps wWarpEntries wOverworldMap wCurrentTileBlockMapViewPointer
+      wYBlockCoord wXBlockCoord wEmotionBubbleSpriteIndex wWhichEmotionBubble wLastMap wCurMapWidth)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty

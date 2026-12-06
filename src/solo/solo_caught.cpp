@@ -197,11 +197,13 @@ extern "C" GBNativeStatus solo_enemy_hud(GBNativeCall* call, int game) {
 
 /* Après DelayFrame : l'icône reste tant que la barre adverse est à l'écran. */
 namespace solo {
-void gym2_frame(GBContext* ctx, int game); /* solo_gym2.cpp */
+void gym2_frame(GBContext* ctx, int game);       /* solo_gym2.cpp */
+void quest_frame_hook(GBContext* ctx, int game); /* solo_npc.cpp : sprite des hackers (arc NEXUS) */
 }
 
 extern "C" GBNativeStatus solo_frame(GBNativeCall* call, int game) {
     if (game_gen(game) == 2) gym2_frame(gb_native_context(call), game); /* choix de la journaliste */
+    if (game_gen(game) == 1) quest_frame_hook(gb_native_context(call), game);
     if (!g_icon.active || g_icon.game != game) return GB_NATIVE_STATUS_OK;
     GBContext* ctx = gb_native_context(call);
     if (!valid(ctx, game) || !wild_battle(ctx, game)) {

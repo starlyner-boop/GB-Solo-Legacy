@@ -30,6 +30,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <deque>
+#include <functional>
+#include <string>
+
 extern "C" {
 #include "gbrt_native_patch.h"
 #include "platform_sdl.h"
@@ -218,6 +222,29 @@ public:
         g_npc.phase = PH_IDLE;
     }
 
+    /* Texte, puis écran noir (la suite du dialogue enlève le PNJ dans le noir). */
+    void step_text_then_black(const std::vector<uint8_t>& text) {
+        Asm a;
+        begin_step(a, text);
+        a.ld_hl(ram_.text);
+        a.call(s_.PrintText);
+        a.call(s_.GBFadeOutToBlack);
+        a.jp(ram_.loop);
+        commit(a);
+    }
+    /* Retour de l'image ; end : fin du dialogue (fermeture comme le jeu). */
+    void step_fade_in(bool end) {
+        Asm a;
+        a.call(s_.GBFadeInFromBlack);
+        if (end) {
+            a.jp(s_.CloseTextDisplay);
+            g_npc.phase = PH_IDLE;
+        } else {
+            a.jp(ram_.loop);
+        }
+        commit(a);
+    }
+
     /* Étape écrite par l'appelant (elle finit par jp loop ou par une fin du jeu). */
     void step_code(const Asm& a) { commit(a); }
 
@@ -260,6 +287,7 @@ public:
     }
 
     const RamLayout& ram() const { return ram_; }
+    int game() const { return game_; }
 
 private:
     void write_text(const std::vector<uint8_t>& text) {
@@ -544,7 +572,8 @@ constexpr uint8_t PHONE_TEXT_ID = 0x40;
 constexpr uint16_t PHONE_ROUTINE = 0x140; /* fin de la zone de texte (textes < 0xE0) */
 constexpr uint16_t PHONE_PTR = 0x158;     /* pointeur de texte, puis octet de script */
 
-enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3, CALL_HM, CALL_GYMWIN, CALL_LEAGUE, CALL_LEAGUE2, CALL_JESSWIN };
+enum PhoneKind { CALL_MOM, CALL_STARTER2, CALL_STARTER3, CALL_HM, CALL_GYMWIN, CALL_LEAGUE, CALL_LEAGUE2, CALL_JESSWIN,
+                 CALL_QUEST };
 struct Phone {
     bool pending = false;     /* message programmé, pas encore affiché */
     uint16_t saved_text_ptr = 0;
@@ -568,6 +597,7 @@ bool starter_call_due(GBContext* ctx, const Symbols& s, int stage);
 int gym_pending_win(); /* plus bas, avec g_gym */
 int league_call_due(GBContext* ctx, int game, const Symbols& s);
 bool jessica_win_pending();
+bool quest_due(GBContext* ctx, int game, const Symbols& s);
 
 void phone_check(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
     if (g_phone.pending) return;
@@ -577,6 +607,8 @@ void phone_check(GBContext* ctx, int game, const Symbols& s, const RamLayout& ra
         g_phone.kind = CALL_GYMWIN;
     } else if (jessica_win_pending()) {
         g_phone.kind = CALL_JESSWIN;
+    } else if (quest_due(ctx, game, s)) {
+        g_phone.kind = CALL_QUEST;
     } else if (const int lc = league_call_due(ctx, game, s)) {
         g_phone.kind = lc == 1 ? CALL_LEAGUE : CALL_LEAGUE2;
     } else if (starter_call_due(ctx, s, 2)) {
@@ -616,6 +648,14 @@ void jessica_resume(Session& ses, GBContext* ctx, const Symbols& s);
 void jessica_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram);
 bool jessica_talking(GBContext* ctx, const Symbols& s);
 void jessica_begin(Session& ses, GBContext* ctx, const Symbols& s);
+void quest_phone_show(Session& ses, GBContext* ctx, const Symbols& s);
+bool quest_session();
+void quest_resume(Session& ses);
+bool quest_talking(GBContext* ctx, int game, const Symbols& s);
+void quest_begin(Session& ses, GBContext* ctx, const Symbols& s);
+void quest_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram);
+void quest_reset();
+bool quest_engage(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram);
 
 /* Texte de la carte redirigé vers notre script (même mécanique que l'appel :
  * DisplayTextID(PHONE_TEXT_ID) -> réceptionniste du Cable Club -> nous). */
@@ -637,6 +677,10 @@ void phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
     }
     if (g_phone.kind == CALL_GYMWIN) {
         gym_win_message(ses, ctx, s);
+        return;
+    }
+    if (g_phone.kind == CALL_QUEST) {
+        quest_phone_show(ses, ctx, s);
         return;
     }
     if (g_phone.kind == CALL_LEAGUE || g_phone.kind == CALL_LEAGUE2 || g_phone.kind == CALL_JESSWIN) {
@@ -1146,6 +1190,7 @@ constexpr uint8_t SPRITE_COOLTRAINER_M = 0x07; /* dans les sprites chargés des 
 constexpr uint8_t STARTER_LEVEL = 5;
 constexpr uint8_t kStarters[3] = {0x99 /* Bulbizarre */, 0xB0 /* Salamèche */, 0xB1 /* Carapuce */};
 constexpr uint16_t AIDE_TABLE = 0x100; /* table de textes de la ville (textes < 0xA0 pendant l'échange) */
+constexpr uint16_t NPC_SCRIPT = 0x3E; /* PNJ ajoutés : octet de script dans cette table (après 31 pointeurs) */
 
 int stage_badge(int stage) { return stage == 2 ? 1 : 4; } /* bit de wObtainedBadges */
 uint8_t stage_map(int stage) { return stage == 2 ? MAP_CERULEAN : MAP_FUCHSIA; }
@@ -1692,6 +1737,13 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
         gb_tick(ctx, 24);
         return GB_NATIVE_REPLACE_HANDLED;
     }
+    if (game_gen(game) == 1 && quest_session() && caller_ret == ses.ram().loop_ret) {
+        /* enquête de Céladopole : étape suivante */
+        quest_resume(ses);
+        gb_ret(ctx);
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
     if (game_gen(game) == 1 && g_phone.pending && caller_ret != ses.ram().loop_ret) {
         /* appel de la mère : un seul message */
         ses.install_loop();
@@ -1719,6 +1771,15 @@ extern "C" GBNativeReplaceResult solo_cable_club(GBNativeCall* call, int game) {
         /* Jessica, au labo du Prof. Chen */
         ses.install_loop();
         jessica_begin(ses, ctx, symbols(game));
+        gb_ret(ctx);
+        gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
+        gb_tick(ctx, 24);
+        return GB_NATIVE_REPLACE_HANDLED;
+    }
+    if (game_gen(game) == 1 && caller_ret != ses.ram().loop_ret && quest_talking(ctx, game, symbols(game))) {
+        /* enquête de Céladopole : l'infirmière ou le voleur */
+        ses.install_loop();
+        quest_begin(ses, ctx, symbols(game));
         gb_ret(ctx);
         gb_write16(ctx, (uint16_t)(entry_sp + 4), ses.ram().step);
         gb_tick(ctx, 24);
@@ -1837,6 +1898,8 @@ extern "C" GBNativeStatus solo_map_loaded(GBNativeCall* call, int game) {
     aide_inject(ctx, s, layout(s));
     gym_inject(ctx, game, s, layout(s));
     jessica_inject(ctx, s, layout(s));
+    quest_reset();
+    quest_inject(ctx, game, s, layout(s));
     return GB_NATIVE_STATUS_OK;
 }
 
@@ -1851,7 +1914,7 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
             gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
             g_phone.pending = false;
         }
-        phone_check(ctx, game, s, layout(s));
+        if (!quest_engage(ctx, game, s, layout(s))) phone_check(ctx, game, s, layout(s));
     }
     return gb_native_call_original(call);
 }
@@ -1945,11 +2008,12 @@ int league_call_due(GBContext* ctx, int game, const Symbols& s) {
     return 0;
 }
 
-bool is_jessica(GBContext* ctx, const Symbols& s, int i) {
-    return gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16)) == JESS_SPRITE &&
-           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4)) == JESS_Y + 4 &&
-           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5)) == JESS_X + 4;
+bool npc_is(GBContext* ctx, const Symbols& s, int i, uint8_t sprite, uint8_t x, uint8_t y) {
+    return gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16)) == sprite &&
+           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4)) == y + 4 &&
+           gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5)) == x + 4;
 }
+bool is_jessica(GBContext* ctx, const Symbols& s, int i) { return npc_is(ctx, s, i, JESS_SPRITE, JESS_X, JESS_Y); }
 
 /* Jessica attend au labo : combat à faire ou Évoli à donner. */
 bool jessica_waits(GBContext* ctx, const Symbols& s) {
@@ -1957,14 +2021,18 @@ bool jessica_waits(GBContext* ctx, const Symbols& s) {
            second_event(ctx, s);
 }
 
-/* Après LoadMapHeader : Jessica dans le labo (ou déjà là au retour du combat). */
-void jessica_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
-    if (gb_read8(ctx, s.wCurMap) != MAP_OAKS_LAB || !event_set(ctx, s, FLAG_LEAGUE_CALL)) return;
+/* Après LoadMapHeader : PNJ ajouté à la carte (ou déjà là au retour d'un
+ * combat), son texte redirigé vers notre script. want = il doit être là. */
+int inject_npc(GBContext* ctx, const Symbols& s, const RamLayout& ram, uint8_t sprite, uint8_t x, uint8_t y,
+               uint8_t facing, bool want, int hint = 0) {
     const uint8_t n = gb_read8(ctx, s.wNumSprites);
     int idx = 0;
     for (uint8_t i = 1; i <= n; i++)
-        if (is_jessica(ctx, s, i)) idx = i;
-    if (!idx && !jessica_waits(ctx, s)) return; /* plus rien à faire : elle est partie */
+        if (npc_is(ctx, s, i, sprite, x, y)) idx = i;
+    /* déjà ajouté mais déplacé (dresseur venu vers nous), au retour d'un combat */
+    if (!idx && hint > 0 && hint <= n && gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + hint * 16)) == sprite)
+        idx = hint;
+    if (!idx && !want) return 0; /* plus rien à faire : il est parti */
     uint8_t text_id = 0;
     for (uint8_t i = 1; i <= n; i++) {
         if ((int)i == idx) continue;
@@ -1976,29 +2044,43 @@ void jessica_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
         if (t > text_id) text_id = t;
     }
     text_id++;
-    if (text_id > 30) return;
+    if (text_id > 30) return 0;
     if (!idx) {
-        if (n >= 15) return;
+        if (n >= 15) return 0;
         idx = n + 1;
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), JESS_SPRITE);
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(JESS_Y + 4));
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(JESS_X + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), sprite);
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(y + 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(x + 4));
         gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 6), 0xFF); /* STAY */
-        gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), 0xD0);   /* face vers le bas */
+        /* position à l'écran (InitializeSpriteScreenPosition) : sinon celle du
+         * précédent occupant de l'emplacement, le temps qu'il bouge */
+        const uint8_t py = gb_read8(ctx, s.wYCoord), px = gb_read8(ctx, s.wXCoord);
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16 + 4), (uint8_t)(((y + 4 - py) << 4) - 4));
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16 + 6), (uint8_t)((x + 4 - px) << 4));
+        gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), facing);
         gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2), 0);
         gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
         gb_write8(ctx, s.wNumSprites, (uint8_t)idx);
     }
     gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), text_id);
-    const uint16_t table = (uint16_t)(ram.loop + AIDE_TABLE); /* l'assistant n'est jamais dans le labo */
+    /* l'assistant n'est jamais dans le labo, à Céladopole ni à la Grotte Taupiqueur.
+     * Octet de script à place fixe : plusieurs PNJ peuvent être ajoutés à la carte. */
+    const uint16_t table = (uint16_t)(ram.loop + AIDE_TABLE);
+    const uint16_t script = (uint16_t)(table + NPC_SCRIPT);
     const uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
-    if (orig == table) return;
-    for (int i = 0; i < 2 * (text_id - 1); i++)
-        gb_write8(ctx, (uint16_t)(table + i), gb_read8(ctx, (uint16_t)(orig + i)));
-    const uint16_t script = (uint16_t)(table + 2 * text_id);
+    if (orig != table) {
+        for (int i = 0; i < 2 * (text_id - 1); i++)
+            gb_write8(ctx, (uint16_t)(table + i), gb_read8(ctx, (uint16_t)(orig + i)));
+        gb_write8(ctx, script, 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+        gb_write16(ctx, s.wCurMapTextPtr, table);
+    }
     gb_write16(ctx, (uint16_t)(table + 2 * (text_id - 1)), script);
-    gb_write8(ctx, script, 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
-    gb_write16(ctx, s.wCurMapTextPtr, table);
+    return idx;
+}
+
+void jessica_inject(GBContext* ctx, const Symbols& s, const RamLayout& ram) {
+    if (gb_read8(ctx, s.wCurMap) != MAP_OAKS_LAB || !event_set(ctx, s, FLAG_LEAGUE_CALL)) return;
+    inject_npc(ctx, s, ram, JESS_SPRITE, JESS_X, JESS_Y, 0xD0 /* face vers le bas */, jessica_waits(ctx, s));
 }
 
 bool jessica_talking(GBContext* ctx, const Symbols& s) {
@@ -2169,6 +2251,1300 @@ void jessica_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int what
                       .prompt());
 }
 
+
+/* --- Arc NEXUS « L'Ombre du Réseau » (Rouge / Bleu / Jaune) ----------------
+ * Prologue (Céladopole) : les 8 arènes battues au palier maximal et le 2e Évoli
+ * de Jessica reçu -> appel du Prof. Chen. Un individu louche attend à droite du
+ * Centre Pokémon (case 44,9) et nous envoie balader. L'infirmière (texte 1 du
+ * Centre redirigé) soigne l'équipe ; pendant le soin, le Pokémon le plus
+ * faible disparaît : il est gardé dans <save_dir>/<id>.stolen (écrit AVANT le
+ * drapeau « volé » : la sauvegarde du jeu reste la référence, un fichier sans
+ * drapeau est ignoré). Confronté, l'individu se bat (Porygon 60, Pikachu 63),
+ * rend le Pokémon, marmonne « VERMILION... DIGLETT's CAVE... » et s'enfuit ;
+ * le Prof. Chen nous envoie à la Grotte Taupiqueur.
+ *
+ * Chapitre 1 (Grotte Taupiqueur) : HACKER ALPHA garde l'entrée côté Route 11
+ * et nous arrête dès qu'on entre ; en entrant dans la grotte, description des
+ * écrans, câbles et générateurs ; HACKER BETA nous arrête près de la sortie de
+ * la Route 11 (x <= 29, y >= 28) puis s'enfuit ; un terminal caché (12,24,
+ * « ACCESS DENIED » avant) contient les données des Pokémon volés, le fichier
+ * PROJECT P-ZERO et la vidéo du voleur.
+ *
+ * Les hackers (et le voleur) ont le sprite et le portrait dessinés par
+ * l'utilisateur (solo_hacker_gfx.inc) : tuiles du sprite remplacées en VRAM
+ * tant qu'elles sont celles d'origine (DelayFrame), portrait après
+ * _LoadTrainerPic. Sprites d'origine : MIDDLE_AGED_MAN à Céladopole (dans le
+ * jeu de sprites de la ville en R/B/J, utilisé par personne d'autre), ROCKET
+ * dans la grotte.
+ *
+ * Drapeaux libres : $7C6 appel reçu, $7C7 Pokémon volé, $7C8 voleur battu,
+ * $7C9 Pokémon rendu, $7CA piste de la grotte, $7CB Alpha battu, $7CC Bêta
+ * battu, $7CD grotte décrite, $7CE fichiers P-ZERO lus (fin du chapitre 1).
+ *
+ * Chapitre 2 (labo oublié de Carmin) : en sortant de la grotte, le Prof. Chen
+ * appelle (signaux près du port). Le bâtiment sans porte en haut à droite de
+ * Carmin (blocs 10-11, 0-1) reçoit une porte (bloc $37 -> $7C, case 21,3) et
+ * un 10e passage vers la salle aux ordinateurs du labo de Cramois'Île
+ * (CINNABAR_LAB_METRONOME_ROOM), vidée de ses scientifiques quand on y entre
+ * depuis Carmin (wLastMap) ; ses sorties ramènent devant la porte. OPERATEUR
+ * RESEAU (hacker) et SCIENTIFIQUE RENEGAT ; les PC (textes 3 et 4) gardent les
+ * documents P-ZERO (le chercheur, le Porygon piégé dans le réseau des Centres).
+ * $7CF appel de Carmin, $7D0 labo décrit, $7D1 opérateur battu, $7D2
+ * scientifique battu, $7D3 documents lus (fin du chapitre 2).
+ *
+ * Dresseurs « à vue » (Alpha, Bêta, l'opérateur, le scientifique) : quand le
+ * joueur entre dans leur zone, bulle « ! » puis ils marchent jusqu'à lui
+ * (EmotionBubble et MoveSprite du jeu, lancés au retour de JoypadOverworld),
+ * puis leur dialogue de défi. Les PNJ de l'arc sont suivis par leur indice. */
+#include "solo_hacker_gfx.inc"
+
+constexpr uint8_t MAP_CELADON_CITY = 0x06, MAP_CELADON_POKECENTER = 0x85, MAP_DIGLETT_ROUTE11 = 0x55,
+                  MAP_DIGLETTS_CAVE = 0xC5, MAP_VERMILION_CITY = 0x05, MAP_FORGOTTEN_LAB = 0xA9;
+constexpr uint8_t OPP_QUEST = 200 + 0x08;     /* classe SUPER_NERD (nom et portrait remplacés) */
+constexpr uint8_t OPP_SCIENTIST = 200 + 0x1C; /* classe SCIENTIST (nom remplacé) */
+constexpr uint8_t NURSE_TEXT_ID = 1;
+constexpr int FLAG_OAK_CELADON = 0x7C6, FLAG_STOLEN = 0x7C7, FLAG_THIEF_BEATEN = 0x7C8, FLAG_MON_BACK = 0x7C9,
+              FLAG_DIGLETT_LEAD = 0x7CA, FLAG_ALPHA_BEATEN = 0x7CB, FLAG_BETA_BEATEN = 0x7CC, FLAG_CAVE_SEEN = 0x7CD,
+              FLAG_PZERO = 0x7CE, FLAG_OAK_VERMILION = 0x7CF, FLAG_LAB_SEEN = 0x7D0, FLAG_OPERATOR_BEATEN = 0x7D1,
+              FLAG_SCIENTIST_BEATEN = 0x7D2, FLAG_LAB_DOCS = 0x7D3;
+
+/* PNJ de l'arc */
+enum QuestNpc { QN_THIEF, QN_ALPHA, QN_BETA, QN_TERMINAL, QN_OPERATOR, QN_SCIENTIST, QN_COUNT };
+struct QuestNpcDef {
+    uint8_t map, x, y, facing;
+    bool hacker;
+    uint8_t zx0, zy0, zx1, zy1; /* zone où il nous voit (zx1 = 0 : aucune) */
+};
+const QuestNpcDef kQuestNpcs[QN_COUNT] = {
+    {MAP_CELADON_CITY, 44, 9, 0xD0, true, 0, 0, 0, 0},       /* voleur, à droite du Centre, face vers le bas */
+    {MAP_DIGLETT_ROUTE11, 4, 5, 0xD0, true, 1, 5, 6, 6},     /* Alpha, devant l'échelle de la grotte */
+    {MAP_DIGLETTS_CAVE, 26, 30, 0xD3, true, 22, 28, 29, 33}, /* Bêta, face à droite (vers la Route 11) */
+    {MAP_DIGLETTS_CAVE, 12, 24, 0xD0, false, 0, 0, 0, 0},    /* terminal, dans un recoin */
+    {MAP_FORGOTTEN_LAB, 3, 5, 0xD0, true, 1, 6, 5, 7},       /* opérateur, face à l'entrée */
+    {MAP_FORGOTTEN_LAB, 6, 3, 0xD2, false, 1, 2, 5, 3},      /* scientifique, au fond, face à gauche */
+};
+uint8_t npc_sprite(int game, QuestNpc n) {
+    switch (n) {
+        case QN_THIEF: return 0x0A; /* SPRITE_MIDDLE_AGED_MAN : dans le jeu de sprites de Céladopole (R/B/J) */
+        case QN_TERMINAL: return game == GAME_YELLOW ? 0x4B : 0x41; /* SPRITE_POKEDEX */
+        case QN_SCIENTIST: return 0x20;                     /* SPRITE_SCIENTIST */
+        default: return 0x18;                               /* SPRITE_ROCKET */
+    }
+}
+/* Indice (wSpriteStateData) de chaque PNJ de l'arc sur la carte, 0 : absent.
+ * Suivi par l'indice : un dresseur qui a marché vers nous n'est plus à sa case. */
+uint8_t g_npc_idx[QN_COUNT] = {};
+bool quest_npc_is(GBContext* ctx, int game, const Symbols& s, int i, QuestNpc n) {
+    return i > 0 && g_npc_idx[n] == i && gb_read8(ctx, s.wCurMap) == kQuestNpcs[n].map &&
+           gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16)) == npc_sprite(game, n);
+}
+
+/* Combats de l'arc */
+enum QuestBattle { QB_NONE, QB_THIEF, QB_ALPHA, QB_BETA, QB_OPERATOR, QB_SCIENTIST };
+struct QuestTeam {
+    const char* name;
+    int count;
+    uint8_t dex[6];
+    int lv[6];
+    int flag;
+    uint8_t opp; /* classe : OPP_QUEST = sprite et portrait du hacker */
+};
+const QuestTeam kQuestTeams[] = {
+    {"", 0, {}, {}, 0, 0},
+    {"SHADY MAN", 2, {137, 25}, {60, 63}, FLAG_THIEF_BEATEN, OPP_QUEST},              /* Porygon, Pikachu */
+    {"HACKER ALPHA", 3, {82, 101, 137}, {61, 62, 60}, FLAG_ALPHA_BEATEN, OPP_QUEST},  /* Magnéton, Électrode, Porygon */
+    {"HACKER BETA", 3, {26, 101, 125}, {64, 63, 64}, FLAG_BETA_BEATEN, OPP_QUEST},    /* Raichu, Électrode, Élektek */
+    {"NET OPERATOR", 3, {125, 82, 137}, {65, 66, 65}, FLAG_OPERATOR_BEATEN, OPP_QUEST}, /* Élektek, Magnéton, Porygon */
+    {"RENEGADE SCI", 3, {137, 51, 65}, {67, 66, 67}, FLAG_SCIENTIST_BEATEN, OPP_SCIENTIST}, /* Porygon, Triopikeur, Alakazam */
+};
+
+/* Dialogues déclenchés tout seuls (mécanique des appels) */
+enum QuestDue { QD_NONE, QD_OAK, QD_WIN, QD_CAVE, QD_ENGAGE, QD_OAK2, QD_LAB };
+
+using QuestStep = std::function<void(Session&)>;
+struct Quest {
+    std::deque<QuestStep> steps;  /* étapes restantes du dialogue en cours */
+    QuestBattle battle = QB_NONE; /* combat de l'arc en cours */
+    QuestBattle won = QB_NONE;    /* combat gagné : le vaincu parle au retour sur la carte */
+    QuestDue due = QD_NONE;       /* dialogue programmé par phone_check */
+    uint16_t nurse_orig = 0;      /* table de textes d'origine du Centre */
+    int engaged = -1;             /* dresseur arrivé jusqu'à nous : son défi est à lancer */
+    bool in_lab = false;          /* salle du labo de Cramois'Île entrée depuis Carmin */
+    bool lab_exit = false;        /* sortie du labo : on ressort devant sa porte à Carmin */
+} g_quest;
+
+bool quest_session() { return !g_quest.steps.empty(); }
+void quest_reset() {
+    g_quest.engaged = -1;
+    g_quest.steps.clear();
+    g_quest.battle = QB_NONE; /* combat perdu : on est ressorti ailleurs */
+}
+
+void quest_resume(Session& ses) {
+    if (g_quest.steps.empty()) {
+        ses.step_end(TextBuilder().text("...").done());
+        return;
+    }
+    QuestStep st = std::move(g_quest.steps.front());
+    g_quest.steps.pop_front();
+    st(ses);
+}
+/* Dernier texte du dialogue. */
+void quest_end(Session& ses, const std::vector<uint8_t>& text) {
+    g_quest.steps.clear();
+    ses.step_end(text);
+}
+void hide_quest_npc(GBContext* ctx, int game, const Symbols& s, QuestNpc n);
+/* Texte (à finir par prompt), écran noir ; dans le noir le PNJ n (ou personne :
+ * QN_COUNT) disparaît, puis l'image revient et le dialogue continue ou finit. */
+void quest_text_vanish(Session& ses, GBContext* ctx, const std::vector<uint8_t>& text, QuestNpc n) {
+    ses.step_text_then_black(text);
+    g_quest.steps.push_front([ctx, n](Session& ses) {
+        if (n != QN_COUNT) hide_quest_npc(ctx, ses.game(), symbols(ses.game()), n);
+        const bool end = g_quest.steps.empty();
+        ses.step_fade_in(end);
+    });
+}
+
+void start_quest_battle(GBContext* ctx, const Symbols& s, QuestBattle b) {
+    g_quest.battle = b;
+    gb_write8(ctx, s.wCurOpponent, kQuestTeams[b].opp);
+    gb_write8(ctx, s.wEnemyMonOrTrainerClass, kQuestTeams[b].opp);
+    gb_write8(ctx, s.wTrainerNo, 1);
+    gb_write8(ctx, s.wGymLeaderNo, 0);
+}
+
+/* Le PNJ s'en va : envoyé hors de la carte (le jeu ne le dessine plus et ne le
+ * heurte plus : image $FF). Son numéro de sprite reste : InitMapSprites (après
+ * chaque texte) lit la planche de chaque PNJ, et un numéro 0 lui ferait copier
+ * n'importe quoi en VRAM, jusque sur les tuiles de la carte. */
+void hide_quest_npc(GBContext* ctx, int game, const Symbols& s, QuestNpc n) {
+    const uint8_t count = gb_read8(ctx, s.wNumSprites);
+    for (uint8_t i = 1; i <= count; i++) {
+        if (!quest_npc_is(ctx, game, s, i, n)) continue;
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16 + 2), 0xFF); /* image cachée */
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4), 0);    /* case (-4, -4) */
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5), 0);
+    }
+}
+
+
+/* --- Pokémon volé : fichier à côté de la sauvegarde ------------------------ */
+std::string stolen_path(int game) {
+    std::string p = sav_path(game);
+    if (p.size() > 4 && p.compare(p.size() - 4, 4, ".sav") == 0) p.resize(p.size() - 4);
+    return p + ".stolen";
+}
+bool stolen_write(int game, const Mon& m) {
+    const std::string p = stolen_path(game);
+    FILE* f = fopen(p.c_str(), "wb");
+    if (!f) return false;
+    bool ok = fwrite(m.data, 1, PARTYMON_LENGTH, f) == (size_t)PARTYMON_LENGTH &&
+              fwrite(m.ot, 1, NAME_LENGTH, f) == (size_t)NAME_LENGTH &&
+              fwrite(m.nick, 1, NAME_LENGTH, f) == (size_t)NAME_LENGTH;
+    ok = fclose(f) == 0 && ok;
+    fprintf(stderr, "[SOLO] Céladopole : Pokémon volé gardé dans %s (%s)\n", p.c_str(), ok ? "OK" : "ÉCHEC");
+    return ok;
+}
+bool stolen_read(int game, Mon* m) {
+    FILE* f = fopen(stolen_path(game).c_str(), "rb");
+    if (!f) return false;
+    *m = Mon();
+    const bool ok = fread(m->data, 1, PARTYMON_LENGTH, f) == (size_t)PARTYMON_LENGTH &&
+                    fread(m->ot, 1, NAME_LENGTH, f) == (size_t)NAME_LENGTH &&
+                    fread(m->nick, 1, NAME_LENGTH, f) == (size_t)NAME_LENGTH;
+    fclose(f);
+    return ok && m->valid();
+}
+
+/* --- Qui est là, et quand ---------------------------------------------------- */
+bool npc_wanted(GBContext* ctx, const Symbols& s, QuestNpc n) {
+    switch (n) {
+        case QN_THIEF: return event_set(ctx, s, FLAG_OAK_CELADON) && !event_set(ctx, s, FLAG_MON_BACK);
+        case QN_ALPHA: return event_set(ctx, s, FLAG_DIGLETT_LEAD) && !event_set(ctx, s, FLAG_PZERO);
+        case QN_BETA: return event_set(ctx, s, FLAG_DIGLETT_LEAD) && !event_set(ctx, s, FLAG_BETA_BEATEN);
+        case QN_TERMINAL: return event_set(ctx, s, FLAG_DIGLETT_LEAD);
+        case QN_OPERATOR:
+        case QN_SCIENTIST: return g_quest.in_lab && !event_set(ctx, s, FLAG_LAB_DOCS);
+        default: return false;
+    }
+}
+bool nurse_redirected(GBContext* ctx, const Symbols& s) {
+    return event_set(ctx, s, FLAG_OAK_CELADON) && !event_set(ctx, s, FLAG_MON_BACK);
+}
+
+bool oak_celadon_due(GBContext* ctx, int game, const Symbols& s) {
+    if (event_set(ctx, s, FLAG_OAK_CELADON) || !event_set(ctx, s, FLAG_EEVEE2)) return false;
+    for (int g = 0; g < GYM1_COUNT; g++)
+        if (gym1_best(ctx, game, g) < GYM1_MAX_TIER) return false;
+    return true;
+}
+
+/* Au début d'un tour de la boucle du monde : dialogue à lancer tout seul ? */
+bool quest_due(GBContext* ctx, int game, const Symbols& s) {
+    g_quest.due = QD_NONE;
+    const uint8_t map = gb_read8(ctx, s.wCurMap);
+    const bool lead = event_set(ctx, s, FLAG_DIGLETT_LEAD);
+    if (g_quest.won != QB_NONE)
+        g_quest.due = QD_WIN;
+    else if (g_quest.engaged >= 0)
+        g_quest.due = QD_ENGAGE;
+    else if (oak_celadon_due(ctx, game, s))
+        g_quest.due = QD_OAK;
+    else if (map == MAP_DIGLETTS_CAVE && lead && !event_set(ctx, s, FLAG_CAVE_SEEN))
+        g_quest.due = QD_CAVE;
+    else if (event_set(ctx, s, FLAG_PZERO) && !event_set(ctx, s, FLAG_OAK_VERMILION) && map != MAP_DIGLETTS_CAVE &&
+             map != MAP_DIGLETT_ROUTE11)
+        g_quest.due = QD_OAK2;
+    else if (map == MAP_FORGOTTEN_LAB && g_quest.in_lab && !event_set(ctx, s, FLAG_LAB_SEEN))
+        g_quest.due = QD_LAB;
+    return g_quest.due != QD_NONE;
+}
+
+/* --- Carte : PNJ ajoutés, infirmière redirigée --------------------------------- */
+/* Texte id de la carte redirigé vers notre script, dans la table en WRAM
+ * (partagée avec inject_npc). Faux si la table d'origine était déjà remplacée. */
+bool redirect_text(GBContext* ctx, const Symbols& s, const RamLayout& ram, uint8_t id) {
+    const uint16_t table = (uint16_t)(ram.loop + AIDE_TABLE);
+    const uint16_t script = (uint16_t)(table + NPC_SCRIPT);
+    const uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
+    if (orig == table) {
+        gb_write16(ctx, (uint16_t)(table + 2 * (id - 1)), script);
+        return false;
+    }
+    uint8_t count = 0; /* textes de la carte (PNJ et panneaux) */
+    for (uint8_t i = 1; i <= gb_read8(ctx, s.wNumSprites); i++) {
+        const uint8_t t = gb_read8(ctx, (uint16_t)(s.wMapSpriteData + (i - 1) * 2 + 1));
+        if (t > count) count = t;
+    }
+    for (uint8_t i = 0; i < gb_read8(ctx, s.wNumSigns); i++) {
+        const uint8_t t = gb_read8(ctx, (uint16_t)(s.wSignTextIDs + i));
+        if (t > count) count = t;
+    }
+    if (count < id || count > 30) return false;
+    for (int i = 0; i < 2 * count; i++) gb_write8(ctx, (uint16_t)(table + i), gb_read8(ctx, (uint16_t)(orig + i)));
+    gb_write16(ctx, (uint16_t)(table + 2 * (id - 1)), script);
+    gb_write8(ctx, script, 0xF6); /* TX_SCRIPT_CABLE_CLUB_RECEPTIONIST */
+    gb_write16(ctx, s.wCurMapTextPtr, table);
+    return true;
+}
+
+/* Le joueur de l'entrée côté Route 11 (objet 1) s'inquiète pendant l'arc. */
+constexpr uint8_t GAMBLER_TEXT_ID = 1;
+constexpr int QN_GAMBLER = QN_COUNT + 1;
+constexpr int QN_LABPC = QN_COUNT + 2; /* PC du labo oublié (panneaux 3 et 4) */
+bool gambler_worried(GBContext* ctx, const Symbols& s) { return event_set(ctx, s, FLAG_DIGLETT_LEAD); }
+
+/* Labo oublié : porte et passage à Carmin, salle vidée, retour devant la porte. */
+constexpr uint8_t LAB_DOOR_X = 21, LAB_DOOR_Y = 3;
+constexpr uint8_t LAB_PC_TEXT1 = 3, LAB_PC_TEXT2 = 4; /* clavier et écran du PC de la salle */
+bool lab_door_open(GBContext* ctx, const Symbols& s) { return event_set(ctx, s, FLAG_OAK_VERMILION); }
+
+void lab_map_loaded(GBContext* ctx, const Symbols& s, const RamLayout& ram, uint8_t map) {
+    if (map == MAP_FORGOTTEN_LAB) {
+        g_quest.in_lab = lab_door_open(ctx, s) && gb_read8(ctx, s.wLastMap) == MAP_VERMILION_CITY;
+        if (!g_quest.in_lab) return;
+        gb_write8(ctx, s.wNumSprites, 0); /* plus de scientifiques de Cramois'Île */
+        const uint8_t nw = gb_read8(ctx, s.wNumberOfWarps);
+        for (uint8_t i = 0; i < nw && i < 32; i++) { /* sorties : vers Carmin */
+            gb_write8(ctx, (uint16_t)(s.wWarpEntries + i * 4 + 2), 0);
+            gb_write8(ctx, (uint16_t)(s.wWarpEntries + i * 4 + 3), MAP_VERMILION_CITY);
+        }
+        g_quest.lab_exit = true;
+        return;
+    }
+    g_quest.in_lab = false;
+    if (map != MAP_VERMILION_CITY) {
+        g_quest.lab_exit = false;
+        return;
+    }
+    if (g_quest.lab_exit) { /* devant la porte (le jeu fait ensuite le pas de sortie) */
+        g_quest.lab_exit = false;
+        const uint8_t w = gb_read8(ctx, s.wCurMapWidth);
+        gb_write16(ctx, s.wCurrentTileBlockMapViewPointer,
+                   (uint16_t)(s.wOverworldMap + 7 + w + (w + 6) * (LAB_DOOR_Y >> 1) + (LAB_DOOR_X >> 1)));
+        gb_write8(ctx, s.wYCoord, LAB_DOOR_Y);
+        gb_write8(ctx, s.wXCoord, LAB_DOOR_X);
+        gb_write8(ctx, s.wYBlockCoord, LAB_DOOR_Y & 1);
+        gb_write8(ctx, s.wXBlockCoord, LAB_DOOR_X & 1);
+    }
+    if (!lab_door_open(ctx, s)) return;
+    const uint8_t nw = gb_read8(ctx, s.wNumberOfWarps);
+    if (nw >= 32) return;
+    const uint16_t e = (uint16_t)(s.wWarpEntries + nw * 4);
+    gb_write8(ctx, e, LAB_DOOR_Y);
+    gb_write8(ctx, (uint16_t)(e + 1), LAB_DOOR_X);
+    gb_write8(ctx, (uint16_t)(e + 2), 0); /* 1re entrée de la salle */
+    gb_write8(ctx, (uint16_t)(e + 3), MAP_FORGOTTEN_LAB);
+    gb_write8(ctx, s.wNumberOfWarps, (uint8_t)(nw + 1));
+}
+
+/* Après LoadTileBlockMap : la porte du labo dans la carte de Carmin. */
+void quest_block_map(GBContext* ctx, const Symbols& s) {
+    if (gb_read8(ctx, s.wCurMap) != MAP_VERMILION_CITY || !lab_door_open(ctx, s)) return;
+    const uint8_t w = gb_read8(ctx, s.wCurMapWidth);
+    const uint16_t a = (uint16_t)(s.wOverworldMap + (LAB_DOOR_Y / 2 + 3) * (w + 6) + (LAB_DOOR_X / 2 + 3));
+    if (gb_read8(ctx, a) == 0x37) gb_write8(ctx, a, 0x7C); /* mur -> mur avec porte (à droite) */
+}
+
+void quest_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
+    const uint8_t map = gb_read8(ctx, s.wCurMap);
+    lab_map_loaded(ctx, s, ram, map);
+    static int last_map = -1;
+    const bool same_map = last_map == map;
+    last_map = map;
+    for (int n = 0; n < QN_COUNT; n++) {
+        const QuestNpcDef& d = kQuestNpcs[n];
+        const int hint = same_map ? g_npc_idx[n] : 0;
+        g_npc_idx[n] = 0;
+        if (d.map == map)
+            g_npc_idx[n] = (uint8_t)inject_npc(ctx, s, ram, npc_sprite(game, (QuestNpc)n), d.x, d.y, d.facing,
+                                               npc_wanted(ctx, s, (QuestNpc)n), hint);
+    }
+    if (map == MAP_FORGOTTEN_LAB && g_quest.in_lab) {
+        redirect_text(ctx, s, ram, LAB_PC_TEXT1);
+        redirect_text(ctx, s, ram, LAB_PC_TEXT2);
+    }
+    if (map == MAP_DIGLETT_ROUTE11 && gambler_worried(ctx, s)) redirect_text(ctx, s, ram, GAMBLER_TEXT_ID);
+    if (map != MAP_CELADON_POKECENTER || !nurse_redirected(ctx, s)) return;
+    const uint16_t orig = gb_read16(ctx, s.wCurMapTextPtr);
+    if (redirect_text(ctx, s, ram, NURSE_TEXT_ID)) g_quest.nurse_orig = orig;
+}
+
+/* PNJ de l'arc à qui le joueur parle (QN_COUNT : l'infirmière, -1 : personne). */
+int quest_talking_to(GBContext* ctx, int game, const Symbols& s) {
+    const int who = gb_read8(ctx, s.wSpriteIndex);
+    if (who <= 0) return -1;
+    if (gb_read8(ctx, s.wCurMap) == MAP_CELADON_POKECENTER)
+        return who == NURSE_TEXT_ID && nurse_redirected(ctx, s) ? QN_COUNT : -1;
+    const bool our_table = gb_read16(ctx, s.wCurMapTextPtr) == (uint16_t)(layout(s).loop + AIDE_TABLE);
+    if (gb_read8(ctx, s.wCurMap) == MAP_DIGLETT_ROUTE11 && who == GAMBLER_TEXT_ID && gambler_worried(ctx, s) &&
+        our_table)
+        return QN_GAMBLER;
+    if (gb_read8(ctx, s.wCurMap) == MAP_FORGOTTEN_LAB && g_quest.in_lab && our_table &&
+        (who == LAB_PC_TEXT1 || who == LAB_PC_TEXT2))
+        return QN_LABPC;
+    for (int n = 0; n < QN_COUNT; n++)
+        if (npc_wanted(ctx, s, (QuestNpc)n) && quest_npc_is(ctx, game, s, who, (QuestNpc)n)) return n;
+    return -1;
+}
+bool quest_talking(GBContext* ctx, int game, const Symbols& s) { return quest_talking_to(ctx, game, s) >= 0; }
+
+/* --- Dresseurs à vue ------------------------------------------------------------- */
+/* Prêt à nous arrêter : présent, pas encore battu, et sa scène d'arrivée vue. */
+bool engage_ready(GBContext* ctx, const Symbols& s, QuestNpc n) {
+    if (!npc_wanted(ctx, s, n)) return false;
+    switch (n) {
+        case QN_ALPHA: return !event_set(ctx, s, FLAG_ALPHA_BEATEN);
+        case QN_BETA: return event_set(ctx, s, FLAG_CAVE_SEEN) && !event_set(ctx, s, FLAG_BETA_BEATEN);
+        case QN_OPERATOR: return event_set(ctx, s, FLAG_LAB_SEEN) && !event_set(ctx, s, FLAG_OPERATOR_BEATEN);
+        case QN_SCIENTIST: return event_set(ctx, s, FLAG_LAB_SEEN) && !event_set(ctx, s, FLAG_SCIENTIST_BEATEN);
+        default: return false;
+    }
+}
+
+struct Engage {
+    int npc = -1;   /* dresseur en route vers nous */
+    int frames = 0; /* sécurité : marche bloquée */
+} g_engage;
+constexpr uint16_t ENGAGE_CODE = 0x60; /* zone de texte : libre hors dialogue */
+constexpr uint16_t ENGAGE_LIST = 0xC0;
+
+/* Direction de (fx,fy) vers (tx,ty) voisin : facing de sprite (0/4/8/C) et code de carte (D0..D3). */
+void face_toward(int fx, int fy, int tx, int ty, uint8_t* sprite_facing, uint8_t* map_facing) {
+    if (ty > fy) { *sprite_facing = 0x0; *map_facing = 0xD0; }
+    else if (ty < fy) { *sprite_facing = 0x4; *map_facing = 0xD1; }
+    else if (tx < fx) { *sprite_facing = 0x8; *map_facing = 0xD2; }
+    else { *sprite_facing = 0xC; *map_facing = 0xD3; }
+}
+
+/* Appelé au début de JoypadOverworld. Vrai : la boucle d'appels attend (dresseur en marche). */
+bool quest_engage(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
+    if (g_engage.npc >= 0) {
+        g_engage.frames++;
+        if ((gb_read8(ctx, s.wStatusFlags5) & 1) && g_engage.frames < 600) return true;
+        const int n = g_engage.npc;
+        g_engage.npc = -1;
+        if (gb_read8(ctx, s.wStatusFlags5) & 1) { /* bloqué en chemin : on arrête là */
+            gb_write8(ctx, s.wStatusFlags5, (uint8_t)(gb_read8(ctx, s.wStatusFlags5) & ~1));
+            if (g_npc_idx[n]) gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + g_npc_idx[n] * 16 + 6), 0xFF);
+        }
+        const int i = g_npc_idx[n];
+        if (i && quest_npc_is(ctx, game, s, i, (QuestNpc)n)) {
+            const int nx = gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5)) - 4;
+            const int ny = gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4)) - 4;
+            uint8_t sf, mf;
+            face_toward(nx, ny, gb_read8(ctx, s.wXCoord), gb_read8(ctx, s.wYCoord), &sf, &mf);
+            gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16 + 9), sf);
+            gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (i - 1) * 2), mf); /* garde cette direction */
+        }
+        gb_write8(ctx, s.wJoyIgnore, 0);
+        g_quest.engaged = n;
+        return false; /* phone_check lance le défi */
+    }
+    if (g_phone.pending || gb_read8(ctx, s.wJoyIgnore) || gb_read8(ctx, s.wCurOpponent)) return false;
+    if (gb_read8(ctx, s.wStatusFlags5) & 0x81) return false; /* déplacement scripté */
+    if (quest_session() || g_quest.engaged >= 0 || g_quest.won != QB_NONE) return false;
+    const uint8_t map = gb_read8(ctx, s.wCurMap);
+    const int px = gb_read8(ctx, s.wXCoord), py = gb_read8(ctx, s.wYCoord);
+    for (int n = 0; n < QN_COUNT; n++) {
+        const QuestNpcDef& d = kQuestNpcs[n];
+        if (d.map != map || !d.zx1) continue;
+        if (px < d.zx0 || px > d.zx1 || py < d.zy0 || py > d.zy1) continue;
+        const int i = g_npc_idx[n];
+        if (!i || !quest_npc_is(ctx, game, s, i, (QuestNpc)n) || !engage_ready(ctx, s, (QuestNpc)n)) continue;
+        const int nx = gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 5)) - 4;
+        const int ny = gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 4)) - 4;
+        const int dx = px - nx, dy = py - ny;
+        if (!dx && !dy) continue;
+        /* d'abord à la verticale, puis à l'horizontale ; arrêt sur la case voisine */
+        int vert = (dy < 0 ? -dy : dy) - (dx == 0 ? 1 : 0);
+        int horiz = (dx < 0 ? -dx : dx) - (dx != 0 ? 1 : 0);
+        if (vert < 0) vert = 0;
+        std::vector<uint8_t> list;
+        for (int k = 0; k < vert && list.size() < 30; k++) list.push_back(dy > 0 ? 0x00 : 0x40);
+        for (int k = 0; k < horiz && list.size() < 30; k++) list.push_back(dx > 0 ? 0xC0 : 0x80);
+        const bool walk = !list.empty();
+        list.push_back(0xFF);
+        write_block(ctx, (uint16_t)(ram.loop + ENGAGE_LIST), list);
+        Asm a;
+        a.ld_a((uint8_t)i);
+        a.st_a(s.wEmotionBubbleSpriteIndex);
+        a.xor_a(); /* EXCLAMATION_BUBBLE */
+        a.st_a(s.wWhichEmotionBubble);
+        a.callfar(s.EmotionBubble, s.Bankswitch);
+        if (walk) {
+            a.ld_a((uint8_t)i);
+            a.b.push_back(0xE0); /* ldh [hSpriteIndex], a */
+            a.b.push_back(0x8C);
+            a.ld_de((uint16_t)(ram.loop + ENGAGE_LIST));
+            a.call(s.MoveSprite);
+        }
+        const uint16_t sp = ctx->sp;
+        a.jp(gb_read16(ctx, sp));
+        write_block(ctx, (uint16_t)(ram.loop + ENGAGE_CODE), a.b);
+        gb_write16(ctx, sp, (uint16_t)(ram.loop + ENGAGE_CODE)); /* au retour de JoypadOverworld */
+        gb_write8(ctx, s.wJoyIgnore, 0xFF);
+        uint8_t sf, mf; /* le joueur se tourne vers lui */
+        face_toward(px, py, nx, ny, &sf, &mf);
+        if (dx && dy) face_toward(px, py, nx, py, &sf, &mf); /* il arrivera de côté */
+        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + 9), sf);
+        g_engage.npc = n;
+        g_engage.frames = 0;
+        fprintf(stderr, "[SOLO] Arc NEXUS : dresseur %d nous a vus (%d pas)\n", n, (int)list.size() - 1);
+        return true;
+    }
+    return false;
+}
+
+/* --- Graphismes du hacker ---------------------------------------------------- */
+/* Après DelayFrame : tuiles du sprite des hackers, si la VRAM contient celles
+ * du sprite d'origine (chargées par le jeu : carte, retour de menu ou de texte). */
+void quest_frame(GBContext* ctx, int game) {
+    const Symbols& s = symbols(game);
+    if (!ctx->vram || !ctx->rom || gb_read8(ctx, s.wIsInBattle)) return;
+    const uint8_t map = gb_read8(ctx, s.wCurMap);
+    if (map != MAP_CELADON_CITY && map != MAP_DIGLETT_ROUTE11 && map != MAP_DIGLETTS_CAVE &&
+        map != MAP_FORGOTTEN_LAB)
+        return;
+    const uint8_t count = gb_read8(ctx, s.wNumSprites);
+    for (uint8_t i = 1; i <= count && i < 16; i++) {
+        bool hacker = false;
+        for (int n = 0; n < QN_COUNT && !hacker; n++)
+            hacker = kQuestNpcs[n].hacker && quest_npc_is(ctx, game, s, i, (QuestNpc)n);
+        if (!hacker) continue;
+        const uint8_t slot = gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 0x0E));
+        const uint8_t pic = gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16));
+        if (slot < 2 || slot > 10 || pic == 0) continue;
+        const size_t e = rom_offset(s.SpriteSheetPointerTable) + (size_t)(pic - 1) * 4;
+        if (e + 4 > ctx->rom_size) continue;
+        const uint16_t ptr = (uint16_t)(ctx->rom[e] | ctx->rom[e + 1] << 8);
+        const size_t src = (size_t)ctx->rom[e + 3] * 0x4000u + (ptr - 0x4000u);
+        if (ptr < 0x4000 || src + 0x180 > ctx->rom_size) continue;
+        uint8_t* still = ctx->vram + (slot - 1) * 0xC0;
+        if (memcmp(still, ctx->rom + src, 0xC0) == 0) memcpy(still, kHackerSprite, 0xC0);
+        if (gb_read8(ctx, s.wFontLoaded) & 1) continue; /* moitié haute occupée par la police */
+        uint8_t* walk = ctx->vram + 0x800 + (slot - 1) * 0xC0;
+        if (memcmp(walk, ctx->rom + src + 0xC0, 0xC0) == 0) memcpy(walk, kHackerSprite + 0xC0, 0xC0);
+    }
+}
+
+/* Portrait du hacker (49 tuiles en colonnes, vFrontPic). _LoadTrainerPic finit
+ * par des sauts (jp) : on guette sa dernière étape, CopyVideoData vers vFrontPic
+ * de 49 tuiles, pendant un combat de l'arc et hors Pokémon adverse
+ * (wEnemyMonSpecies2 = classe + 200, ou 0 au retour du dresseur en fin de combat). */
+bool g_pic_pending = false;
+void quest_video_pre(GBContext* ctx, int game) {
+    const Symbols& s = symbols(game);
+    const uint16_t hl = (uint16_t)(ctx->h << 8 | ctx->l);
+    const uint8_t sp2 = gb_read8(ctx, s.wEnemyMonSpecies2);
+    g_pic_pending = ctx->vram && hl == 0x9000 && ctx->c == 49 && g_quest.battle != QB_NONE &&
+                    gb_read8(ctx, s.wCurOpponent) == OPP_QUEST && (sp2 == 0 || sp2 >= 200);
+}
+void quest_video_post(GBContext* ctx) {
+    if (!g_pic_pending) return;
+    g_pic_pending = false;
+    memcpy(ctx->vram + 0x1000, kHackerPic, sizeof(kHackerPic));
+}
+
+/* --- Décors de la Grotte Taupiqueur ---------------------------------------------
+ * Câbles au sol, générateurs et ordinateurs cassés (dessins : solo_cave_gfx.inc),
+ * visibles dès que la piste de la grotte est connue. Après LoadCurrentMapView,
+ * les tuiles des cases décorées sont remplacées dans wTileMap (l'écran que le
+ * jeu recopie en VRAM, et où il lit les collisions) ; leurs motifs sont écrits
+ * dans des numéros de tuiles que la carte n'utilise pas (réécrits après
+ * ReloadMapData / ReloadTilesetTilePatterns, remis d'origine en quittant la grotte : la maison
+ * de la Route 11 a le même jeu de tuiles). Écran : le joueur est en (8,8). */
+#include "solo_cave_gfx.inc"
+
+struct CaveDecoPos {
+    uint8_t x, y, piece; /* case de la carte (16x16) */
+};
+const CaveDecoPos kCaveDecos[] = {
+    /* sortie Route 11 : générateur, câble jusqu'à un ordinateur cassé près de BETA */
+    {37, 33, DECO_GEN}, {36, 33, DECO_H}, {35, 33, DECO_H}, {34, 33, DECO_UR}, {34, 32, DECO_V},
+    {34, 31, DECO_DL}, {33, 31, DECO_H}, {32, 31, DECO_H}, {31, 31, DECO_H}, {30, 31, DECO_H},
+    {29, 31, DECO_H}, {28, 31, DECO_H}, {27, 31, DECO_H}, {26, 31, DECO_SPARK}, {25, 31, DECO_PC},
+    /* le recoin du terminal */
+    {13, 24, DECO_PC}, {12, 25, DECO_MESS},
+    /* plus haut, côté Route 2 */
+    {9, 14, DECO_GEN}, {8, 14, DECO_H}, {7, 14, DECO_H}, {6, 14, DECO_SPARK},
+};
+bool g_cave_tiles = false; /* motifs des décors en VRAM */
+constexpr uint8_t CAVE_FLOOR_TILE = 0x20; /* sol de la grotte, sous chaque décor */
+
+bool cave_deco_on(GBContext* ctx, const Symbols& s) {
+    return gb_read8(ctx, s.wCurMap) == MAP_DIGLETTS_CAVE && event_set(ctx, s, FLAG_DIGLETT_LEAD);
+}
+void cave_write_tiles(GBContext* ctx) {
+    if (!ctx->vram) return;
+    for (size_t k = 0; k < sizeof(kCaveDecoTileIds); k++)
+        memcpy(ctx->vram + 0x1000 + kCaveDecoTileIds[k] * 16, kCaveDecoTiles + k * 16, 16);
+    g_cave_tiles = true;
+}
+/* Motifs d'origine du jeu de tuiles chargé (wTilesetBank:wTilesetGfxPtr). */
+void cave_restore_tiles(GBContext* ctx, const Symbols& s) {
+    g_cave_tiles = false;
+    if (!ctx->vram || !ctx->rom) return;
+    const uint16_t ptr = gb_read16(ctx, s.wTilesetGfxPtr);
+    if (ptr < 0x4000 || ptr >= 0x8000) return;
+    const size_t base = (size_t)gb_read8(ctx, s.wTilesetBank) * 0x4000u + (ptr - 0x4000u);
+    for (size_t k = 0; k < sizeof(kCaveDecoTileIds); k++) {
+        const size_t src = base + kCaveDecoTileIds[k] * 16u;
+        if (src + 16 <= ctx->rom_size) memcpy(ctx->vram + 0x1000 + kCaveDecoTileIds[k] * 16, ctx->rom + src, 16);
+    }
+}
+
+void quest_map_view(GBContext* ctx, const Symbols& s) {
+    if (!cave_deco_on(ctx, s)) {
+        if (g_cave_tiles) cave_restore_tiles(ctx, s);
+        return;
+    }
+    cave_write_tiles(ctx);
+    /* En marche, AdvancePlayerSprite redessine la vue au 1er pas (wWalkCounter = 7)
+     * mais ne met wXCoord/wYCoord à jour qu'à la fin du pas : on ajoute le pas. */
+    int px = gb_read8(ctx, s.wXCoord), py = gb_read8(ctx, s.wYCoord);
+    if (gb_read8(ctx, s.wWalkCounter) == 7) {
+        py += (int8_t)gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + 3)); /* YStepVector du joueur */
+        px += (int8_t)gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + 5)); /* XStepVector */
+    }
+    const int ox = 2 * px - 8, oy = 2 * py - 8;
+    for (const CaveDecoPos& d : kCaveDecos)
+        for (int k = 0; k < 4; k++) {
+            const int tx = 2 * d.x + (k & 1) - ox, ty = 2 * d.y + (k >> 1) - oy;
+            if (tx < 0 || tx >= 20 || ty < 0 || ty >= 18) continue;
+            /* uniquement sur le sol nu (tuile 0x20) : un décor mal placé ne
+             * doit jamais rendre un rocher franchissable */
+            const uint16_t at = (uint16_t)(s.wTileMap + ty * 20 + tx);
+            if (gb_read8(ctx, at) == CAVE_FLOOR_TILE) gb_write8(ctx, at, kCaveDecoQuads[d.piece][k]);
+        }
+}
+/* Les bords de l'estrade de la grotte sont des paires de tuiles interdites
+ * (sol 0x20 / sol bas 0x05, CheckForTilePairCollisions). Sous un câble, la tuile
+ * en bas à gauche n'est plus 0x20 : on rend 0x20 au test, le temps de l'appel. */
+bool cave_deco_floor(uint8_t t) {
+    for (int k = 0; k < DECO_GEN; k++)
+        if (kCaveDecoQuads[k][2] == t) return true;
+    return false;
+}
+int g_pair_saved = -1; /* tuile sous le joueur remise après le test */
+void quest_pair_check(GBContext* ctx, const Symbols& s, bool post) {
+    const uint16_t under = (uint16_t)(s.wTileMap + 9 * 20 + 8);
+    if (post) {
+        if (g_pair_saved >= 0) gb_write8(ctx, under, (uint8_t)g_pair_saved);
+        g_pair_saved = -1;
+        return;
+    }
+    g_pair_saved = -1;
+    if (!cave_deco_on(ctx, s)) return;
+    const uint8_t t = gb_read8(ctx, under);
+    if (cave_deco_floor(t)) {
+        g_pair_saved = t;
+        gb_write8(ctx, under, CAVE_FLOOR_TILE);
+    }
+    if (cave_deco_floor(gb_read8(ctx, s.wTileInFrontOfPlayer))) gb_write8(ctx, s.wTileInFrontOfPlayer, CAVE_FLOOR_TILE);
+}
+/* Après GetTileAndCoordsInFrontOfPlayer (appelé dans CheckForJumpingAndTilePairCollisions,
+ * qui enchaîne sans appel sur CheckForTilePairCollisions2) : la case devant, vue comme du sol. */
+void quest_front_tile(GBContext* ctx, const Symbols& s) {
+    if (cave_deco_on(ctx, s) && cave_deco_floor(gb_read8(ctx, s.wTileInFrontOfPlayer)))
+        gb_write8(ctx, s.wTileInFrontOfPlayer, CAVE_FLOOR_TILE);
+}
+
+void quest_tileset_loaded(GBContext* ctx, const Symbols& s) {
+    if (cave_deco_on(ctx, s)) cave_write_tiles(ctx);
+    else g_cave_tiles = false; /* jeu de tuiles rechargé en entier */
+}
+
+/* --- L'infirmière : soin, puis le Pokémon le plus faible disparaît --------- */
+void nurse_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    if (event_set(ctx, s, FLAG_STOLEN)) {
+        quest_end(ses, TextBuilder()
+                           .text("Oh no, oh no...")
+                           .line("I'm so sorry!")
+                           .para("Your #MON is")
+                           .line("still missing!")
+                           .para("That stranger who")
+                           .line("lurks outside...")
+                           .cont("It must be him!")
+                           .para("Please, get your")
+                           .line("#MON back!")
+                           .done());
+        return;
+    }
+    if (party_count(ctx, s) < 2) {
+        quest_end(ses, TextBuilder()
+                           .text("Welcome to our")
+                           .line("#MON CENTER!")
+                           .para("I'm sorry, our")
+                           .line("healing machine")
+                           .cont("is acting strange")
+                           .cont("today...")
+                           .para("Please come back")
+                           .line("later!")
+                           .done());
+        return;
+    }
+    const int game = ses.game();
+    ses.step_text(TextBuilder()
+                      .text("Welcome to our")
+                      .line("#MON CENTER!")
+                      .para("Oh, you're")
+                      .line("")
+                      .name(player)
+                      .text("?")
+                      .cont("PROF.OAK said")
+                      .cont("you'd come.")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("Our healing")
+                          .line("machine has been")
+                          .cont("acting strange")
+                          .cont("lately...")
+                          .para("I really don't")
+                          .line("understand what's")
+                          .cont("going on.")
+                          .para("Let me try to")
+                          .line("heal your #MON!")
+                          .prompt());
+    });
+    /* le soin, par les routines du Centre (soin, animation, musique de la carte) */
+    g_quest.steps.push_back([&s](Session& ses) {
+        Asm a;
+        ses.begin_step(a, TextBuilder().text("OK. I'll need").line("your #MON.").done());
+        a.ld_hl(ses.ram().text);
+        a.call(s.PrintText);
+        a.callfar(s.HealParty, s.Bankswitch);
+        a.callfar(s.AnimateHealingMachine, s.Bankswitch);
+        a.xor_a();
+        a.st_a(s.wAudioFadeOutControl);
+        a.ld_a_mem(s.wAudioSavedROMBank);
+        a.st_a(s.wAudioROMBank);
+        a.ld_a_mem(s.wMapMusicSoundID);
+        a.st_a(s.wLastMusicSoundID);
+        a.st_a(s.wNewSoundID);
+        a.call(s.PlaySound);
+        a.jp(ses.ram().loop);
+        ses.step_code(a);
+    });
+    /* une Poké Ball disparaît : le plus faible de l'équipe */
+    g_quest.steps.push_back([ctx, &s, game](Session& ses) {
+        const int n = party_count(ctx, s);
+        int weakest = n - 1;
+        for (int i = n - 1; i >= 0; i--)
+            if (gb_read8(ctx, (uint16_t)(s.wPartyMons + i * PARTYMON_LENGTH + MON_LEVEL)) <
+                gb_read8(ctx, (uint16_t)(s.wPartyMons + weakest * PARTYMON_LENGTH + MON_LEVEL)))
+                weakest = i;
+        const Mon m = read_party_mon(ctx, s, weakest);
+        if (n < 2 || !stolen_write(game, m)) {
+            quest_end(ses, TextBuilder()
+                               .text("Thank you for")
+                               .line("waiting.")
+                               .para("We hope to see")
+                               .line("you again!")
+                               .done());
+            return;
+        }
+        set_event(ctx, s, FLAG_STOLEN); /* elle reste paniquée jusqu'au retour du Pokémon */
+        ses.step_remove_then_text(weakest, TextBuilder()
+                                               .text("...Huh?!")
+                                               .para("")
+                                               .name(m.nick)
+                                               .text("'s")
+                                               .line("# BALL vanished")
+                                               .cont("from the machine!")
+                                               .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("Oh no! I'm so,")
+                          .line("so sorry!")
+                          .para("I don't know what")
+                          .line("happened...")
+                          .para("Here are the rest")
+                          .line("of your #MON.")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        quest_end(ses, TextBuilder()
+                           .text("Come to think of")
+                           .line("it...")
+                           .para("A strange person")
+                           .line("has been hanging")
+                           .cont("around outside")
+                           .cont("for a few days.")
+                           .para("Could it be...?")
+                           .done());
+    });
+}
+
+/* --- Le voleur de Céladopole ------------------------------------------------- */
+/* Voleur battu : il rend le Pokémon, marmonne, s'enfuit ; appel du Prof. Chen. */
+void thief_give_back(Session& ses, GBContext* ctx, const Symbols& s) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    const int game = ses.game();
+    Mon m;
+    const bool have = stolen_read(game, &m);
+    if (have) {
+        if (party_count(ctx, s) < PARTY_LENGTH) {
+            add_to_party(ctx, game, s, m);
+        } else if (gb_read8(ctx, s.wBoxDataStart) < MONS_PER_BOX) {
+            add_to_box(ctx, game, s, m);
+        } else {
+            quest_end(ses, TextBuilder()
+                               .text("SHADY MAN: Tch!")
+                               .para("Your party and")
+                               .line("your BOX are full!")
+                               .para("Make some room,")
+                               .line("then come back!")
+                               .done());
+            return;
+        }
+    }
+    set_event(ctx, s, FLAG_MON_BACK);
+    remove(stolen_path(game).c_str());
+    fprintf(stderr, "[SOLO] Céladopole : Pokémon rendu (%s)\n", have ? "OK" : "fichier absent");
+    TextBuilder t;
+    t.text("SHADY MAN: Ugh...").line("Fine! Take it!");
+    if (have) t.para("").name(player).text(" got").line("").name(m.nick).text(" back!");
+    ses.step_text(t.prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("SHADY MAN: ...")
+                          .para("...VERMILION...")
+                          .para("...DIGLETT's")
+                          .line("CAVE...")
+                          .prompt());
+    });
+    g_quest.steps.push_back([ctx](Session& ses) {
+        quest_text_vanish(ses, ctx, TextBuilder().text("The SHADY MAN").line("ran away!").prompt(), QN_THIEF);
+    });
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        uint8_t player[NAME_LENGTH];
+        read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+        ses.step_text(TextBuilder()
+                          .text("...Ring! Ring!")
+                          .para("PROF.OAK: ")
+                          .name(player)
+                          .text("!")
+                          .line("I heard what")
+                          .cont("happened!")
+                          .para("That man must use")
+                          .line("PORYGON to hack")
+                          .cont("the #MON")
+                          .cont("CENTER's system!")
+                          .para("That's how he")
+                          .line("stole your")
+                          .cont("#MON!")
+                          .prompt());
+    });
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        set_event(ctx, s, FLAG_DIGLETT_LEAD);
+        quest_end(ses, TextBuilder()
+                           .text("He mumbled about")
+                           .line("DIGLETT's CAVE?")
+                           .para("Then go and")
+                           .line("search DIGLETT's")
+                           .cont("CAVE!")
+                           .para("Be careful!")
+                           .para("...Click!")
+                           .done());
+    });
+}
+
+void thief_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    if (!event_set(ctx, s, FLAG_STOLEN)) {
+        quest_end(ses, TextBuilder()
+                           .text("Hey! What are you")
+                           .line("looking at?")
+                           .para("Get lost, kid!")
+                           .done());
+        return;
+    }
+    if (event_set(ctx, s, FLAG_THIEF_BEATEN)) { /* Pokémon pas encore rendu (pas de place) */
+        thief_give_back(ses, ctx, s);
+        return;
+    }
+    ses.step_text(TextBuilder()
+                      .text("...!")
+                      .para("How did you figure")
+                      .line("out it was me?!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_THIEF);
+        quest_end(ses, TextBuilder()
+                           .text("Heh! You'll never")
+                           .line("see that #MON")
+                           .cont("again!")
+                           .done());
+    });
+}
+
+/* --- Chapitre 1 : la Grotte Taupiqueur ----------------------------------------- */
+void alpha_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("HACKER ALPHA:")
+                      .line("Hey! Stop right")
+                      .cont("there!")
+                      .para("This cave is")
+                      .line("off-limits!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_ALPHA);
+        quest_end(ses, TextBuilder()
+                           .text("You're the kid who")
+                           .line("beat our agent in")
+                           .cont("CELADON?")
+                           .para("Our network will")
+                           .line("crush you!")
+                           .done());
+    });
+}
+
+void cave_description(Session& ses) {
+    quest_end(ses, TextBuilder()
+                       .text("What's this...?")
+                       .para("Broken screens")
+                       .line("and cables run")
+                       .cont("along the rock")
+                       .cont("walls!")
+                       .para("Generators hum,")
+                       .line("powered by")
+                       .cont("MAGNEMITE and")
+                       .cont("MAGNETON!")
+                       .done());
+}
+
+void beta_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("HACKER BETA: Halt!")
+                      .para("How did you get")
+                      .line("past ALPHA?!")
+                      .para("Nobody gets near")
+                      .line("our server room!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_BETA);
+        quest_end(ses, TextBuilder()
+                           .text("Initiating")
+                           .line("defense protocol!")
+                           .done());
+    });
+}
+
+/* --- Chapitre 2 : le labo oublié de Carmin ------------------------------------ */
+void oak_vermilion_call(Session& ses, GBContext* ctx, const Symbols& s) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    set_event(ctx, s, FLAG_OAK_VERMILION);
+    fprintf(stderr, "[SOLO] Arc NEXUS : chapitre 2 (labo oublié de Carmin)\n");
+    quest_end(ses, TextBuilder()
+                       .text("...Ring! Ring!")
+                       .para("PROF.OAK: ")
+                       .name(player)
+                       .text("!")
+                       .line("That P-ZERO file")
+                       .cont("you found...")
+                       .para("I've picked up")
+                       .line("strange signals")
+                       .cont("in VERMILION,")
+                       .cont("near the port!")
+                       .para("An old warehouse")
+                       .line("that was sealed")
+                       .cont("for years...")
+                       .para("Its door is open")
+                       .line("again. Please be")
+                       .cont("careful!")
+                       .para("...Click!")
+                       .done());
+}
+
+void lab_description(Session& ses) {
+    quest_end(ses, TextBuilder()
+                       .text("What is this")
+                       .line("place...?")
+                       .para("Old machines hum")
+                       .line("in the dark.")
+                       .para("Someone has been")
+                       .line("working here")
+                       .cont("in secret!")
+                       .done());
+}
+
+void operator_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("NET OPERATOR:")
+                      .line("Intruder alert!")
+                      .para("You've been")
+                      .line("tracking us since")
+                      .cont("CELADON, huh?")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_OPERATOR);
+        quest_end(ses, TextBuilder()
+                           .text("Connection")
+                           .line("established...")
+                           .para("Prepare to be")
+                           .line("disconnected!")
+                           .done());
+    });
+}
+
+void scientist_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("SCIENTIST: So you")
+                      .line("made it this far.")
+                      .para("These files are")
+                      .line("not for children!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_SCIENTIST);
+        quest_end(ses, TextBuilder()
+                           .text("I won't let you")
+                           .line("ruin his work!")
+                           .done());
+    });
+}
+
+/* Les PC de la salle : les documents P-ZERO, une fois les deux gardiens battus. */
+void lab_pc_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    if (!event_set(ctx, s, FLAG_OPERATOR_BEATEN) || !event_set(ctx, s, FLAG_SCIENTIST_BEATEN)) {
+        quest_end(ses, TextBuilder()
+                           .text("The PC is on.")
+                           .para("LOGIN REQUIRED.")
+                           .line("ACCESS DENIED.")
+                           .done());
+        return;
+    }
+    if (event_set(ctx, s, FLAG_LAB_DOCS)) {
+        quest_end(ses, TextBuilder()
+                           .text("PROJECT P-ZERO")
+                           .line("logs. Nothing")
+                           .cont("new...")
+                           .done());
+        return;
+    }
+    ses.step_text(TextBuilder()
+                      .text("PROJECT P-ZERO")
+                      .line("Research log 01")
+                      .para("A young")
+                      .line("researcher wanted")
+                      .cont("to heal #MON")
+                      .cont("from afar...")
+                      .para("...through the PC")
+                      .line("transfer system")
+                      .cont("of every #MON")
+                      .cont("CENTER!")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("Research log 07")
+                          .para("Test failed.")
+                          .para("A PORYGON was")
+                          .line("sent into the")
+                          .cont("network...")
+                          .para("It never came")
+                          .line("back out.")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("Research log 13")
+                          .para("PORYGON is still")
+                          .line("alive, trapped in")
+                          .cont("the network of")
+                          .cont("every #MON")
+                          .cont("CENTER!")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("Last log")
+                          .para("The researcher")
+                          .line("became obsessed...")
+                          .para("...and now leads")
+                          .line("the hackers!")
+                          .prompt());
+    });
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        set_event(ctx, s, FLAG_LAB_DOCS);
+        fprintf(stderr, "[SOLO] Arc NEXUS : chapitre 2 terminé (documents P-ZERO)\n");
+        quest_end(ses, TextBuilder()
+                           .text("There's a note:")
+                           .para("NEXT: POWER PLANT")
+                           .done());
+    });
+}
+
+/* Le vaincu parle au retour sur la carte. */
+void quest_win_show(Session& ses, GBContext* ctx, const Symbols& s, QuestBattle b) {
+    const int game = ses.game();
+    if (b == QB_THIEF) {
+        thief_give_back(ses, ctx, s);
+        return;
+    }
+    if (b == QB_OPERATOR) {
+        quest_end(ses, TextBuilder()
+                           .text("NET OPERATOR:")
+                           .line("My connection...")
+                           .cont("lost?!")
+                           .para("The doc will")
+                           .line("stop you!")
+                           .done());
+        return;
+    }
+    if (b == QB_SCIENTIST) {
+        quest_end(ses, TextBuilder()
+                           .text("SCIENTIST: ...")
+                           .para("He only wanted")
+                           .line("to help #MON...")
+                           .para("Read the files.")
+                           .line("You'll see.")
+                           .done());
+        return;
+    }
+    if (b == QB_ALPHA) {
+        quest_end(ses, TextBuilder()
+                           .text("HACKER ALPHA:")
+                           .line("Impossible! My")
+                           .cont("data... corrupted!")
+                           .para("Hmph! Go ahead.")
+                           .line("You'll never get")
+                           .cont("past BETA!")
+                           .done());
+        return;
+    }
+    ses.step_text(TextBuilder()
+                      .text("HACKER BETA: Our")
+                      .line("firewall...")
+                      .cont("broken?!")
+                      .para("I have to warn")
+                      .line("the boss!")
+                      .prompt());
+    g_quest.steps.push_back([ctx](Session& ses) {
+        quest_text_vanish(ses, ctx, TextBuilder().text("HACKER BETA").line("ran away!").prompt(), QN_BETA);
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        quest_end(ses, TextBuilder()
+                           .text("A faint glow comes")
+                           .line("from a hidden")
+                           .cont("nook of the cave.")
+                           .done());
+    });
+}
+
+/* Le terminal caché : données volées, PROJECT P-ZERO, vidéo du voleur. */
+void terminal_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    if (!event_set(ctx, s, FLAG_ALPHA_BEATEN) || !event_set(ctx, s, FLAG_BETA_BEATEN)) {
+        quest_end(ses, TextBuilder()
+                           .text("A hidden terminal!")
+                           .para("The screen says:")
+                           .line("ACCESS DENIED.")
+                           .done());
+        return;
+    }
+    if (event_set(ctx, s, FLAG_PZERO)) {
+        quest_end(ses, TextBuilder()
+                           .text("The screen shows")
+                           .line("the PROJECT P-ZERO")
+                           .cont("file...")
+                           .para("Nothing more can")
+                           .line("be read.")
+                           .done());
+        return;
+    }
+    ses.step_text(TextBuilder()
+                      .text("A secret terminal")
+                      .line("in the rock!")
+                      .para("It holds data on")
+                      .line("dozens of #MON")
+                      .cont("stolen all across")
+                      .cont("KANTO!")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("One file is named:")
+                          .para("PROJECT P-ZERO")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("...!")
+                          .para("A video starts on")
+                          .line("the screen!")
+                          .para("It's the man from")
+                          .line("CELADON!")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("If you're watching")
+                          .line("this, you've gone")
+                          .cont("further than")
+                          .cont("anyone else.")
+                          .prompt());
+    });
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        set_event(ctx, s, FLAG_PZERO);
+        fprintf(stderr, "[SOLO] Arc NEXUS : chapitre 1 terminé (P-ZERO)\n");
+        quest_end(ses, TextBuilder()
+                           .text("But you still")
+                           .line("don't understand")
+                           .cont("what's really")
+                           .cont("going on.")
+                           .para("...The video cut")
+                           .line("out!")
+                           .done());
+    });
+}
+
+void quest_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    g_npc.first_step = true;
+    g_quest.steps.clear();
+    switch (quest_talking_to(ctx, ses.game(), s)) {
+        case QN_COUNT: nurse_begin(ses, ctx, s); return;
+        case QN_THIEF: thief_begin(ses, ctx, s); return;
+        case QN_ALPHA:
+            if (!event_set(ctx, s, FLAG_ALPHA_BEATEN)) {
+                alpha_challenge(ses, ctx, s);
+            } else {
+                quest_end(ses, TextBuilder()
+                                   .text("HACKER ALPHA:").line("Grr...")
+                                   .para("The boss will hear")
+                                   .line("about this!")
+                                   .done());
+            }
+            return;
+        case QN_BETA: beta_challenge(ses, ctx, s); return;
+        case QN_TERMINAL: terminal_begin(ses, ctx, s); return;
+        case QN_OPERATOR:
+            if (!event_set(ctx, s, FLAG_OPERATOR_BEATEN)) operator_challenge(ses, ctx, s);
+            else quest_end(ses, TextBuilder().text("NET OPERATOR:").line("Signal lost...").done());
+            return;
+        case QN_SCIENTIST:
+            if (!event_set(ctx, s, FLAG_SCIENTIST_BEATEN)) scientist_challenge(ses, ctx, s);
+            else
+                quest_end(ses, TextBuilder()
+                                   .text("SCIENTIST:")
+                                   .line("Read the files.")
+                                   .cont("You'll understand.")
+                                   .done());
+            return;
+        case QN_LABPC: lab_pc_begin(ses, ctx, s); return;
+        case QN_GAMBLER:
+            quest_end(ses, TextBuilder()
+                               .text("Oh my...")
+                               .line("Those people...")
+                               .para("Whatever they're")
+                               .line("up to, it can't")
+                               .cont("be good.")
+                               .para("Be careful out")
+                               .line("there, kid...")
+                               .done());
+            return;
+        default: quest_end(ses, TextBuilder().text("...").done()); return;
+    }
+}
+
+/* Dialogue lancé par phone_check (appel, vaincu, hackers qui nous arrêtent). */
+void quest_phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
+    g_npc.first_step = true;
+    g_quest.steps.clear();
+    const QuestDue due = g_quest.due;
+    g_quest.due = QD_NONE;
+    switch (due) {
+        case QD_WIN: {
+            const QuestBattle b = g_quest.won;
+            g_quest.won = QB_NONE;
+            quest_win_show(ses, ctx, s, b);
+            return;
+        }
+        case QD_ENGAGE: {
+            const int n = g_quest.engaged;
+            g_quest.engaged = -1;
+            switch (n) {
+                case QN_ALPHA: alpha_challenge(ses, ctx, s); return;
+                case QN_BETA: beta_challenge(ses, ctx, s); return;
+                case QN_OPERATOR: operator_challenge(ses, ctx, s); return;
+                case QN_SCIENTIST: scientist_challenge(ses, ctx, s); return;
+                default: quest_end(ses, TextBuilder().text("...").done()); return;
+            }
+        }
+        case QD_CAVE:
+            set_event(ctx, s, FLAG_CAVE_SEEN);
+            cave_description(ses);
+            return;
+        case QD_OAK2: oak_vermilion_call(ses, ctx, s); return;
+        case QD_LAB:
+            set_event(ctx, s, FLAG_LAB_SEEN);
+            lab_description(ses);
+            return;
+        case QD_OAK: break;
+        default: quest_end(ses, TextBuilder().text("...").done()); return;
+    }
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    set_event(ctx, s, FLAG_OAK_CELADON);
+    quest_end(ses, TextBuilder()
+                       .text("...Ring! Ring!")
+                       .para("PROF.OAK: Hello,")
+                       .line("")
+                       .name(player)
+                       .text("!")
+                       .para("Something odd")
+                       .line("happened at the")
+                       .cont("CELADON #MON")
+                       .cont("CENTER.")
+                       .para("Could you go and")
+                       .line("look into it?")
+                       .para("...Click!")
+                       .done());
+}
+
 }  // namespace
 }  // namespace solo
 
@@ -2191,6 +3567,49 @@ void jessica_won(GBContext* ctx, int game) {
     }
 }
 
+/* Combats de l'arc NEXUS (solo_gym1.cpp : ReadTrainer et victoire). */
+void custom_team_dex(GBContext* ctx, int game, const uint8_t* dex, const int* lv, int count, const char* name);
+bool quest_battle_team(GBContext* ctx, int game) {
+    if (game_gen(game) != 1 || g_quest.battle == QB_NONE ||
+        gb_read8(ctx, symbols(game).wCurOpponent) != kQuestTeams[g_quest.battle].opp)
+        return false;
+    const QuestTeam& t = kQuestTeams[g_quest.battle];
+    custom_team_dex(ctx, game, t.dex, t.lv, t.count, t.name);
+    return true;
+}
+bool quest_battle_won(GBContext* ctx, int game) {
+    if (game_gen(game) != 1 || g_quest.battle == QB_NONE ||
+        gb_read8(ctx, symbols(game).wCurOpponent) != kQuestTeams[g_quest.battle].opp)
+        return false;
+    set_event(ctx, symbols(game), kQuestTeams[g_quest.battle].flag);
+    g_quest.won = g_quest.battle;
+    g_quest.battle = QB_NONE;
+    return true;
+}
+void quest_frame_hook(GBContext* ctx, int game) {
+    if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_frame(ctx, game);
+}
+void quest_map_view_hook(GBContext* ctx, int game) {
+    if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_map_view(ctx, symbols(game));
+}
+void quest_block_map_hook(GBContext* ctx, int game) {
+    if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_block_map(ctx, symbols(game));
+}
+void quest_pair_hook(GBContext* ctx, int game, bool post) {
+    if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_pair_check(ctx, symbols(game), post);
+}
+void quest_front_hook(GBContext* ctx, int game) {
+    if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_front_tile(ctx, symbols(game));
+}
+void quest_tileset_hook(GBContext* ctx, int game) {
+    if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_tileset_loaded(ctx, symbols(game));
+}
+void quest_video_hook(GBContext* ctx, int game, bool post) {
+    if (game < 0 || game >= GAME_COUNT || game_gen(game) != 1) return;
+    if (post) quest_video_post(ctx);
+    else quest_video_pre(ctx, game);
+}
+
 void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g, int tier) {
     const Symbols& s = symbols(game);
     if (g != GYM_VIRIDIAN) gym_route_leader(ctx, s, layout(s), g, false); /* Giovanni : reste chez nous */
@@ -2200,3 +3619,41 @@ void gym1_leader_beaten_in_rematch(GBContext* ctx, int game, int g, int tier) {
 }
 
 }  // namespace solo
+
+/* Gen 1 : avant / après CopyVideoData -> portrait du hacker en combat. */
+extern "C" GBNativeStatus solo_video_pre(GBNativeCall* call, int game) {
+    solo::quest_video_hook(gb_native_context(call), game, false);
+    return GB_NATIVE_STATUS_OK;
+}
+extern "C" GBNativeStatus solo_video_post(GBNativeCall* call, int game) {
+    solo::quest_video_hook(gb_native_context(call), game, true);
+    return GB_NATIVE_STATUS_OK;
+}
+
+/* Gen 1 : après LoadCurrentMapView / ReloadMapData / ReloadTilesetTilePatterns -> décors de la grotte. */
+extern "C" GBNativeStatus solo_map_view(GBNativeCall* call, int game) {
+    solo::quest_map_view_hook(gb_native_context(call), game);
+    return GB_NATIVE_STATUS_OK;
+}
+/* Gen 1 : autour de CheckForJumpingAndTilePairCollisions / CheckForTilePairCollisions2 -> bords de l'estrade sous les câbles. */
+extern "C" GBNativeStatus solo_pair_pre(GBNativeCall* call, int game) {
+    solo::quest_pair_hook(gb_native_context(call), game, false);
+    return GB_NATIVE_STATUS_OK;
+}
+extern "C" GBNativeStatus solo_pair_post(GBNativeCall* call, int game) {
+    solo::quest_pair_hook(gb_native_context(call), game, true);
+    return GB_NATIVE_STATUS_OK;
+}
+extern "C" GBNativeStatus solo_front_tile(GBNativeCall* call, int game) {
+    solo::quest_front_hook(gb_native_context(call), game);
+    return GB_NATIVE_STATUS_OK;
+}
+/* Gen 1 : après LoadTileBlockMap -> porte du labo oublié à Carmin. */
+extern "C" GBNativeStatus solo_block_map(GBNativeCall* call, int game) {
+    solo::quest_block_map_hook(gb_native_context(call), game);
+    return GB_NATIVE_STATUS_OK;
+}
+extern "C" GBNativeStatus solo_tileset_loaded(GBNativeCall* call, int game) {
+    solo::quest_tileset_hook(gb_native_context(call), game);
+    return GB_NATIVE_STATUS_OK;
+}
