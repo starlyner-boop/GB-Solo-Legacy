@@ -156,9 +156,13 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   d'après-Ligue, **L'Ombre du Réseau**. Le Prof. Chen t'appelle à Céladopole,
   où un Pokémon est volé au Centre Pokémon ; la piste mène à des hackers dans
   la Grotte Taupiqueur (câbles, générateurs, écrans cassés) puis à un
-  laboratoire oublié à Carmin-sur-Mer. Dresseurs niveau 60 à 67, avec leur
-  propre sprite, qui te repèrent et viennent vers toi. D'autres chapitres
-  arrivent.
+  laboratoire oublié à Carmin-sur-Mer, puis à la Centrale, où quatre
+  commandants de NEXUS gardent une machine qui ouvre un portail vers le
+  Cyberespace (couleurs inversées, Porygon sauvages, deux gardiens) et son
+  cœur, repaire du CHEF de NEXUS et de GLITCH-0. Dresseurs niveau 60 à 85,
+  avec leur propre sprite, qui te repèrent et viennent vers toi. Épilogue :
+  le Prof. Chen te donne un Porygon unique niveau 70 (Triplattaque,
+  Soin, Ultralaser, Conversion), shiny une fois transféré en Gen 2.
 - 8 arènes dans Rouge / Bleu / Jaune, 16 dans Or / Argent / Cristal, 8 dans
   chaque jeu de 3e génération (Lévy et Tatia : combat double).
 

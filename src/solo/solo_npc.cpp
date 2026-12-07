@@ -656,6 +656,7 @@ void quest_begin(Session& ses, GBContext* ctx, const Symbols& s);
 void quest_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram);
 void quest_reset();
 bool quest_engage(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram);
+void quest_test_warp(GBContext* ctx, const Symbols& s);
 
 /* Texte de la carte redirigé vers notre script (même mécanique que l'appel :
  * DisplayTextID(PHONE_TEXT_ID) -> réceptionniste du Cable Club -> nous). */
@@ -1914,6 +1915,7 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
             gb_write16(ctx, s.wCurMapTextPtr, g_phone.saved_text_ptr);
             g_phone.pending = false;
         }
+        quest_test_warp(ctx, s);
         if (!quest_engage(ctx, game, s, layout(s))) phone_check(ctx, game, s, layout(s));
     }
     return gb_native_call_original(call);
@@ -2021,6 +2023,24 @@ bool jessica_waits(GBContext* ctx, const Symbols& s) {
            second_event(ctx, s);
 }
 
+/* PNJ posé dans l'emplacement idx (case x, y ; direction de carte D0..D3). */
+void place_npc_slot(GBContext* ctx, const Symbols& s, int idx, uint8_t sprite, uint8_t x, uint8_t y, uint8_t facing) {
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), sprite);
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(y + 4));
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(x + 4));
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 6), 0xFF); /* STAY */
+    /* position à l'écran (InitializeSpriteScreenPosition) : sinon celle du
+     * précédent occupant de l'emplacement, le temps qu'il bouge */
+    const uint8_t py = gb_read8(ctx, s.wYCoord), px = gb_read8(ctx, s.wXCoord);
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16 + 4), (uint8_t)(((y + 4 - py) << 4) - 4));
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16 + 6), (uint8_t)((x + 4 - px) << 4));
+    static const uint8_t kFacing[4] = {0x0, 0x4, 0x8, 0xC}; /* D0 bas, D1 haut, D2 gauche, D3 droite */
+    gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16 + 9), kFacing[facing & 3]);
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), facing);
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2), 0);
+    gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
+}
+
 /* Après LoadMapHeader : PNJ ajouté à la carte (ou déjà là au retour d'un
  * combat), son texte redirigé vers notre script. want = il doit être là. */
 int inject_npc(GBContext* ctx, const Symbols& s, const RamLayout& ram, uint8_t sprite, uint8_t x, uint8_t y,
@@ -2048,18 +2068,7 @@ int inject_npc(GBContext* ctx, const Symbols& s, const RamLayout& ram, uint8_t s
     if (!idx) {
         if (n >= 15) return 0;
         idx = n + 1;
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16), sprite);
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 4), (uint8_t)(y + 4));
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 5), (uint8_t)(x + 4));
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData2 + idx * 16 + 6), 0xFF); /* STAY */
-        /* position à l'écran (InitializeSpriteScreenPosition) : sinon celle du
-         * précédent occupant de l'emplacement, le temps qu'il bouge */
-        const uint8_t py = gb_read8(ctx, s.wYCoord), px = gb_read8(ctx, s.wXCoord);
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16 + 4), (uint8_t)(((y + 4 - py) << 4) - 4));
-        gb_write8(ctx, (uint16_t)(s.wSpriteStateData1 + idx * 16 + 6), (uint8_t)((x + 4 - px) << 4));
-        gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2), facing);
-        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2), 0);
-        gb_write8(ctx, (uint16_t)(s.wMapSpriteExtraData + (idx - 1) * 2 + 1), 0);
+        place_npc_slot(ctx, s, idx, sprite, x, y, facing);
         gb_write8(ctx, s.wNumSprites, (uint8_t)idx);
     }
     gb_write8(ctx, (uint16_t)(s.wMapSpriteData + (idx - 1) * 2 + 1), text_id);
@@ -2297,37 +2306,66 @@ void jessica_phone_show(Session& ses, GBContext* ctx, const Symbols& s, int what
  * (EmotionBubble et MoveSprite du jeu, lancés au retour de JoypadOverworld),
  * puis leur dialogue de défi. Les PNJ de l'arc sont suivis par leur indice. */
 #include "solo_hacker_gfx.inc"
+#include "solo_porygon_gfx.inc"
 
 constexpr uint8_t MAP_CELADON_CITY = 0x06, MAP_CELADON_POKECENTER = 0x85, MAP_DIGLETT_ROUTE11 = 0x55,
                   MAP_DIGLETTS_CAVE = 0xC5, MAP_VERMILION_CITY = 0x05, MAP_FORGOTTEN_LAB = 0xA9;
+/* Chapitres 3 à 5 : la Centrale, puis le Cyberespace (les deux Souterrains, entrés
+ * par le portail de la Centrale : wLastMap = Centrale), et le labo du Prof. Chen. */
+constexpr uint8_t MAP_POWER_PLANT = 0x53, MAP_CYBER_PATH = 0x77 /* Souterrain nord-sud */,
+                  MAP_CYBER_CORE = 0x79 /* Souterrain ouest-est */, MAP_ROUTE_10 = 0x15, MAP_PALLET_TOWN = 0x00;
+constexpr uint8_t OPP_GLITCH0 = 200 + 0x2B; /* classe RIVAL3 : musique du combat final */
 constexpr uint8_t OPP_QUEST = 200 + 0x08;     /* classe SUPER_NERD (nom et portrait remplacés) */
 constexpr uint8_t OPP_SCIENTIST = 200 + 0x1C; /* classe SCIENTIST (nom remplacé) */
 constexpr uint8_t NURSE_TEXT_ID = 1;
 constexpr int FLAG_OAK_CELADON = 0x7C6, FLAG_STOLEN = 0x7C7, FLAG_THIEF_BEATEN = 0x7C8, FLAG_MON_BACK = 0x7C9,
               FLAG_DIGLETT_LEAD = 0x7CA, FLAG_ALPHA_BEATEN = 0x7CB, FLAG_BETA_BEATEN = 0x7CC, FLAG_CAVE_SEEN = 0x7CD,
               FLAG_PZERO = 0x7CE, FLAG_OAK_VERMILION = 0x7CF, FLAG_LAB_SEEN = 0x7D0, FLAG_OPERATOR_BEATEN = 0x7D1,
-              FLAG_SCIENTIST_BEATEN = 0x7D2, FLAG_LAB_DOCS = 0x7D3;
+              FLAG_SCIENTIST_BEATEN = 0x7D2, FLAG_LAB_DOCS = 0x7D3, FLAG_OAK_PLANT = 0x7D4, FLAG_PLANT_SEEN = 0x7D5,
+              FLAG_VOLT_BEATEN = 0x7D6, FLAG_PIXEL_BEATEN = 0x7D7, FLAG_PROXY_BEATEN = 0x7D8,
+              FLAG_GLITCH_BEATEN = 0x7D9, FLAG_PORTAL = 0x7DA, FLAG_CYBER_SEEN = 0x7DB, FLAG_FIREWALL_BEATEN = 0x7DC,
+              FLAG_ANTIVIRUS_BEATEN = 0x7DD, FLAG_CORE_SEEN = 0x7DE, FLAG_CHIEF_BEATEN = 0x7DF,
+              FLAG_GLITCH0_BEATEN = 0x7E0, FLAG_EPILOGUE = 0x7E1;
 
 /* PNJ de l'arc */
-enum QuestNpc { QN_THIEF, QN_ALPHA, QN_BETA, QN_TERMINAL, QN_OPERATOR, QN_SCIENTIST, QN_COUNT };
+enum QuestNpc {
+    QN_THIEF, QN_ALPHA, QN_BETA, QN_TERMINAL, QN_OPERATOR, QN_SCIENTIST,
+    QN_VOLT, QN_PIXEL, QN_PROXY, QN_GLITCH, QN_MACHINE, /* Centrale : l'un après l'autre, même emplacement */
+    QN_FIREWALL, QN_ANTIVIRUS, QN_CHIEF, QN_PORYGON, QN_COUNT
+};
+enum NpcGfx : uint8_t { GFX_NONE, GFX_HACKER, GFX_PORYGON }; /* tuiles remplacées (ROCKET / FAIRY) */
 struct QuestNpcDef {
     uint8_t map, x, y, facing;
-    bool hacker;
+    uint8_t gfx;
     uint8_t zx0, zy0, zx1, zy1; /* zone où il nous voit (zx1 = 0 : aucune) */
 };
 const QuestNpcDef kQuestNpcs[QN_COUNT] = {
-    {MAP_CELADON_CITY, 44, 9, 0xD0, true, 0, 0, 0, 0},       /* voleur, à droite du Centre, face vers le bas */
-    {MAP_DIGLETT_ROUTE11, 4, 5, 0xD0, true, 1, 5, 6, 6},     /* Alpha, devant l'échelle de la grotte */
-    {MAP_DIGLETTS_CAVE, 26, 30, 0xD3, true, 22, 28, 29, 33}, /* Bêta, face à droite (vers la Route 11) */
-    {MAP_DIGLETTS_CAVE, 12, 24, 0xD0, false, 0, 0, 0, 0},    /* terminal, dans un recoin */
-    {MAP_FORGOTTEN_LAB, 3, 5, 0xD0, true, 1, 6, 5, 7},       /* opérateur, face à l'entrée */
-    {MAP_FORGOTTEN_LAB, 6, 3, 0xD2, false, 1, 2, 5, 3},      /* scientifique, au fond, face à gauche */
+    {MAP_CELADON_CITY, 44, 9, 0xD0, GFX_HACKER, 0, 0, 0, 0},       /* voleur, à droite du Centre, face vers le bas */
+    {MAP_DIGLETT_ROUTE11, 4, 5, 0xD0, GFX_HACKER, 1, 5, 6, 6},     /* Alpha, devant l'échelle de la grotte */
+    {MAP_DIGLETTS_CAVE, 26, 30, 0xD3, GFX_HACKER, 22, 28, 29, 33}, /* Bêta, face à droite (vers la Route 11) */
+    {MAP_DIGLETTS_CAVE, 12, 24, 0xD0, GFX_NONE, 0, 0, 0, 0},       /* terminal, dans un recoin */
+    {MAP_FORGOTTEN_LAB, 3, 5, 0xD0, GFX_HACKER, 1, 6, 5, 7},       /* opérateur, face à l'entrée */
+    {MAP_FORGOTTEN_LAB, 6, 3, 0xD2, GFX_NONE, 1, 2, 5, 3},         /* scientifique, au fond, face à gauche */
+    {MAP_POWER_PLANT, 1, 24, 0xD3, GFX_HACKER, 2, 24, 6, 25},      /* VOLT : couloir après l'entrée */
+    {MAP_POWER_PLANT, 7, 19, 0xD2, GFX_HACKER, 2, 19, 6, 21},      /* PIXEL : salle de gauche */
+    {MAP_POWER_PLANT, 19, 11, 0xD2, GFX_HACKER, 16, 10, 21, 11},   /* PROXY : couloir du milieu */
+    {MAP_POWER_PLANT, 9, 2, 0xD0, GFX_HACKER, 6, 3, 12, 3},        /* GLITCH : passage du haut */
+    {MAP_POWER_PLANT, 6, 8, 0xD0, GFX_NONE, 0, 0, 0, 0},           /* la machine, salle d'Électhor */
+    {MAP_CYBER_PATH, 3, 28, 0xD0, GFX_PORYGON, 2, 29, 5, 34},      /* FIREWALL */
+    {MAP_CYBER_PATH, 4, 14, 0xD0, GFX_PORYGON, 2, 15, 5, 20},      /* ANTIVIRUS */
+    {MAP_CYBER_CORE, 38, 3, 0xD2, GFX_NONE, 28, 1, 37, 5},         /* chef de NEXUS (scientifique) */
+    {MAP_CYBER_CORE, 44, 3, 0xD2, GFX_PORYGON, 0, 0, 0, 0},        /* PORYGON enchaîné */
 };
 uint8_t npc_sprite(int game, QuestNpc n) {
     switch (n) {
         case QN_THIEF: return 0x0A; /* SPRITE_MIDDLE_AGED_MAN : dans le jeu de sprites de Céladopole (R/B/J) */
         case QN_TERMINAL: return game == GAME_YELLOW ? 0x4B : 0x41; /* SPRITE_POKEDEX */
-        case QN_SCIENTIST: return 0x20;                     /* SPRITE_SCIENTIST */
+        case QN_SCIENTIST:
+        case QN_CHIEF: return 0x20;                         /* SPRITE_SCIENTIST */
+        case QN_MACHINE: return game == GAME_YELLOW ? 0x4B : 0x41; /* SPRITE_POKEDEX */
+        case QN_FIREWALL:
+        case QN_ANTIVIRUS:
+        case QN_PORYGON: return 0x38;                       /* SPRITE_FAIRY, tuiles de PORYGON */
         default: return 0x18;                               /* SPRITE_ROCKET */
     }
 }
@@ -2340,26 +2378,54 @@ bool quest_npc_is(GBContext* ctx, int game, const Symbols& s, int i, QuestNpc n)
 }
 
 /* Combats de l'arc */
-enum QuestBattle { QB_NONE, QB_THIEF, QB_ALPHA, QB_BETA, QB_OPERATOR, QB_SCIENTIST };
+enum QuestBattle {
+    QB_NONE, QB_THIEF, QB_ALPHA, QB_BETA, QB_OPERATOR, QB_SCIENTIST,
+    QB_VOLT, QB_PIXEL, QB_PROXY, QB_GLITCH, QB_FIREWALL, QB_ANTIVIRUS, QB_CHIEF, QB_GLITCH0
+};
+enum QuestPic : uint8_t { PIC_CLASS, PIC_HACKER, PIC_GLITCH }; /* portrait : celui de la classe, du hacker, brouillé */
 struct QuestTeam {
     const char* name;
     int count;
     uint8_t dex[6];
     int lv[6];
     int flag;
-    uint8_t opp; /* classe : OPP_QUEST = sprite et portrait du hacker */
+    uint8_t opp;    /* classe du dresseur (musique, IA) */
+    uint8_t pic;    /* portrait */
+    bool boss;      /* musique des champions d'arène */
+    bool weak_last; /* dernier Pokémon affaibli (Mewtwo « prototype raté ») */
 };
 const QuestTeam kQuestTeams[] = {
-    {"", 0, {}, {}, 0, 0},
-    {"SHADY MAN", 2, {137, 25}, {60, 63}, FLAG_THIEF_BEATEN, OPP_QUEST},              /* Porygon, Pikachu */
-    {"HACKER ALPHA", 3, {82, 101, 137}, {61, 62, 60}, FLAG_ALPHA_BEATEN, OPP_QUEST},  /* Magnéton, Électrode, Porygon */
-    {"HACKER BETA", 3, {26, 101, 125}, {64, 63, 64}, FLAG_BETA_BEATEN, OPP_QUEST},    /* Raichu, Électrode, Élektek */
-    {"NET OPERATOR", 3, {125, 82, 137}, {65, 66, 65}, FLAG_OPERATOR_BEATEN, OPP_QUEST}, /* Élektek, Magnéton, Porygon */
-    {"RENEGADE SCI", 3, {137, 51, 65}, {67, 66, 67}, FLAG_SCIENTIST_BEATEN, OPP_SCIENTIST}, /* Porygon, Triopikeur, Alakazam */
+    {"", 0, {}, {}, 0, 0, PIC_CLASS, false, false},
+    {"SHADY MAN", 2, {137, 25}, {60, 63}, FLAG_THIEF_BEATEN, OPP_QUEST, PIC_HACKER, false, false}, /* Porygon, Pikachu */
+    {"HACKER ALPHA", 3, {82, 101, 137}, {61, 62, 60}, FLAG_ALPHA_BEATEN, OPP_QUEST, PIC_HACKER, false, false},
+    {"HACKER BETA", 3, {26, 101, 125}, {64, 63, 64}, FLAG_BETA_BEATEN, OPP_QUEST, PIC_HACKER, false, false},
+    {"NET OPERATOR", 3, {125, 82, 137}, {65, 66, 65}, FLAG_OPERATOR_BEATEN, OPP_QUEST, PIC_HACKER, false, false},
+    {"RENEGADE SCI", 3, {137, 51, 65}, {67, 66, 67}, FLAG_SCIENTIST_BEATEN, OPP_SCIENTIST, PIC_CLASS, false, false},
+    /* Raichu, Élektek, Électrode, Électhor */
+    {"CMDR. VOLT", 4, {26, 125, 101, 145}, {68, 69, 68, 70}, FLAG_VOLT_BEATEN, OPP_QUEST, PIC_HACKER, true, false},
+    /* Porygon, Alakazam, Staross, Mewtwo (clone raté) */
+    {"CMDR. PIXEL", 4, {137, 65, 121, 150}, {68, 69, 69, 71}, FLAG_PIXEL_BEATEN, OPP_QUEST, PIC_HACKER, true, true},
+    /* Persian, Grodoudou, Ectoplasma, Noadkoko */
+    {"CMDR. PROXY", 4, {53, 40, 94, 103}, {68, 68, 69, 71}, FLAG_PROXY_BEATEN, OPP_QUEST, PIC_HACKER, true, false},
+    /* Ectoplasma, Staross, Magnéton, Porygon */
+    {"CMDR. GLITCH", 4, {94, 121, 82, 137}, {69, 69, 70, 72}, FLAG_GLITCH_BEATEN, OPP_QUEST, PIC_HACKER, true, false},
+    /* Magnéton, Électrode, Porygon */
+    {"FIREWALL", 3, {82, 101, 137}, {72, 73, 73}, FLAG_FIREWALL_BEATEN, OPP_QUEST, PIC_GLITCH, false, false},
+    /* Alakazam, Staross, Porygon */
+    {"ANTIVIRUS", 3, {65, 121, 137}, {74, 74, 75}, FLAG_ANTIVIRUS_BEATEN, OPP_QUEST, PIC_GLITCH, false, false},
+    /* Porygon, Alakazam, Magnéton, Électhor, Ectoplasma, Mewtwo */
+    {"NEXUS CHIEF", 6, {137, 65, 82, 145, 94, 150}, {78, 78, 79, 79, 80, 80}, FLAG_CHIEF_BEATEN, OPP_SCIENTIST,
+     PIC_CLASS, true, false},
+    /* Porygon, Magnéton, Alakazam, Électhor, Ectoplasma, Mewtwo */
+    {"GLITCH-0", 6, {137, 82, 65, 145, 94, 150}, {82, 82, 83, 83, 84, 85}, FLAG_GLITCH0_BEATEN, OPP_GLITCH0,
+     PIC_GLITCH, false, false},
 };
 
 /* Dialogues déclenchés tout seuls (mécanique des appels) */
-enum QuestDue { QD_NONE, QD_OAK, QD_WIN, QD_CAVE, QD_ENGAGE, QD_OAK2, QD_LAB };
+enum QuestDue {
+    QD_NONE, QD_OAK, QD_WIN, QD_CAVE, QD_ENGAGE, QD_OAK2, QD_LAB,
+    QD_OAK3, QD_PLANT, QD_CYBER, QD_CORE, QD_EPILOGUE
+};
 
 using QuestStep = std::function<void(Session&)>;
 struct Quest {
@@ -2371,6 +2437,10 @@ struct Quest {
     int engaged = -1;             /* dresseur arrivé jusqu'à nous : son défi est à lancer */
     bool in_lab = false;          /* salle du labo de Cramois'Île entrée depuis Carmin */
     bool lab_exit = false;        /* sortie du labo : on ressort devant sa porte à Carmin */
+    bool in_cyber = false;        /* Souterrain nord-sud entré par le portail : Cyberespace */
+    bool in_core = false;         /* Souterrain ouest-est entré depuis le Cyberespace : le cœur */
+    bool boss = false;            /* combat avec la musique des champions : wGymLeaderNo à remettre */
+    bool epi_tried = false;       /* épilogue proposé sur cette carte (équipe et boîte pleines) */
 } g_quest;
 
 bool quest_session() { return !g_quest.steps.empty(); }
@@ -2395,12 +2465,19 @@ void quest_end(Session& ses, const std::vector<uint8_t>& text) {
     ses.step_end(text);
 }
 void hide_quest_npc(GBContext* ctx, int game, const Symbols& s, QuestNpc n);
+void plant_refill(GBContext* ctx, int game, const Symbols& s, int idx);
 /* Texte (à finir par prompt), écran noir ; dans le noir le PNJ n (ou personne :
- * QN_COUNT) disparaît, puis l'image revient et le dialogue continue ou finit. */
+ * QN_COUNT) disparaît, puis l'image revient et le dialogue continue ou finit.
+ * À la Centrale, le PNJ suivant (commandant, puis la machine) prend sa place. */
 void quest_text_vanish(Session& ses, GBContext* ctx, const std::vector<uint8_t>& text, QuestNpc n) {
     ses.step_text_then_black(text);
     g_quest.steps.push_front([ctx, n](Session& ses) {
-        if (n != QN_COUNT) hide_quest_npc(ctx, ses.game(), symbols(ses.game()), n);
+        const Symbols& s = symbols(ses.game());
+        if (n != QN_COUNT) {
+            const int idx = g_npc_idx[n];
+            hide_quest_npc(ctx, ses.game(), s, n);
+            if (idx && gb_read8(ctx, s.wCurMap) == MAP_POWER_PLANT) plant_refill(ctx, ses.game(), s, idx);
+        }
         const bool end = g_quest.steps.empty();
         ses.step_fade_in(end);
     });
@@ -2408,10 +2485,20 @@ void quest_text_vanish(Session& ses, GBContext* ctx, const std::vector<uint8_t>&
 
 void start_quest_battle(GBContext* ctx, const Symbols& s, QuestBattle b) {
     g_quest.battle = b;
+    g_quest.boss = kQuestTeams[b].boss;
     gb_write8(ctx, s.wCurOpponent, kQuestTeams[b].opp);
     gb_write8(ctx, s.wEnemyMonOrTrainerClass, kQuestTeams[b].opp);
     gb_write8(ctx, s.wTrainerNo, 1);
-    gb_write8(ctx, s.wGymLeaderNo, 0);
+    gb_write8(ctx, s.wGymLeaderNo, kQuestTeams[b].boss ? 1 : 0); /* 1 : musique des champions */
+}
+
+/* Téléportation à la fin du dialogue (comme le script de M. Fuji) : la boucle du
+ * monde suit le warp n de la carte map ; wLastMap = carte des sorties LAST_MAP. */
+void quest_warp(GBContext* ctx, const Symbols& s, uint8_t map, uint8_t warp, uint8_t last) {
+    gb_write8(ctx, s.hWarpDestinationMap, map);
+    gb_write8(ctx, s.wDestinationWarpID, warp);
+    gb_write8(ctx, s.wLastMap, last);
+    gb_write8(ctx, s.wStatusFlags3, (uint8_t)(gb_read8(ctx, s.wStatusFlags3) | 0x08)); /* BIT_WARP_FROM_CUR_SCRIPT */
 }
 
 /* Le PNJ s'en va : envoyé hors de la carte (le jeu ne le dessine plus et ne le
@@ -2428,6 +2515,21 @@ void hide_quest_npc(GBContext* ctx, int game, const Symbols& s, QuestNpc n) {
     }
 }
 
+
+bool npc_wanted(GBContext* ctx, const Symbols& s, QuestNpc n);
+void place_npc_slot(GBContext* ctx, const Symbols& s, int idx, uint8_t sprite, uint8_t x, uint8_t y, uint8_t facing);
+uint8_t npc_sprite(int game, QuestNpc n);
+void plant_refill(GBContext* ctx, int game, const Symbols& s, int idx) {
+    for (int n = QN_VOLT; n <= QN_MACHINE; n++) {
+        if (!npc_wanted(ctx, s, (QuestNpc)n)) continue;
+        for (int m = QN_VOLT; m <= QN_MACHINE; m++)
+            if (g_npc_idx[m] == idx) g_npc_idx[m] = 0;
+        const QuestNpcDef& d = kQuestNpcs[n];
+        place_npc_slot(ctx, s, idx, npc_sprite(game, (QuestNpc)n), d.x, d.y, d.facing);
+        g_npc_idx[n] = (uint8_t)idx;
+        return;
+    }
+}
 
 /* --- Pokémon volé : fichier à côté de la sauvegarde ------------------------ */
 std::string stolen_path(int game) {
@@ -2457,6 +2559,24 @@ bool stolen_read(int game, Mon* m) {
     return ok && m->valid();
 }
 
+/* Tests automatiques : GBSOLO_TEST_WARP=carte,warp,wLastMap (décimal) téléporte
+ * le joueur une fois, au premier tour de la boucle du monde. */
+void quest_test_warp(GBContext* ctx, const Symbols& s) {
+    /* "carte,warp,précédente[;carte,warp,précédente]" : la 2e téléportation part de la 1re carte */
+    static int step = 0;
+    if (step >= 2) return;
+    const char* e = getenv("GBSOLO_TEST_WARP");
+    int m[2] = {-1, -1}, w[2] = {0, 0}, l[2] = {0, 0};
+    const int n = e ? sscanf(e, "%d,%d,%d;%d,%d,%d", &m[0], &w[0], &l[0], &m[1], &w[1], &l[1]) : 0;
+    if (n < 3 || (step == 1 && (n < 6 || gb_read8(ctx, s.wCurMap) != m[0]))) {
+        if (n < 6) step = 2;
+        return;
+    }
+    fprintf(stderr, "[SOLO] test : téléportation vers la carte %d (warp %d)\n", m[step], w[step]);
+    quest_warp(ctx, s, (uint8_t)m[step], (uint8_t)w[step], (uint8_t)l[step]);
+    step++;
+}
+
 /* --- Qui est là, et quand ---------------------------------------------------- */
 bool npc_wanted(GBContext* ctx, const Symbols& s, QuestNpc n) {
     switch (n) {
@@ -2466,6 +2586,16 @@ bool npc_wanted(GBContext* ctx, const Symbols& s, QuestNpc n) {
         case QN_TERMINAL: return event_set(ctx, s, FLAG_DIGLETT_LEAD);
         case QN_OPERATOR:
         case QN_SCIENTIST: return g_quest.in_lab && !event_set(ctx, s, FLAG_LAB_DOCS);
+        /* Centrale : 14 objets sur 15 places, donc un seul PNJ à la fois */
+        case QN_VOLT: return event_set(ctx, s, FLAG_OAK_PLANT) && !event_set(ctx, s, FLAG_VOLT_BEATEN);
+        case QN_PIXEL: return event_set(ctx, s, FLAG_VOLT_BEATEN) && !event_set(ctx, s, FLAG_PIXEL_BEATEN);
+        case QN_PROXY: return event_set(ctx, s, FLAG_PIXEL_BEATEN) && !event_set(ctx, s, FLAG_PROXY_BEATEN);
+        case QN_GLITCH: return event_set(ctx, s, FLAG_PROXY_BEATEN) && !event_set(ctx, s, FLAG_GLITCH_BEATEN);
+        case QN_MACHINE: return event_set(ctx, s, FLAG_GLITCH_BEATEN);
+        case QN_FIREWALL: return g_quest.in_cyber && !event_set(ctx, s, FLAG_FIREWALL_BEATEN);
+        case QN_ANTIVIRUS: return g_quest.in_cyber && !event_set(ctx, s, FLAG_ANTIVIRUS_BEATEN);
+        case QN_CHIEF:
+        case QN_PORYGON: return g_quest.in_core && !event_set(ctx, s, FLAG_GLITCH0_BEATEN);
         default: return false;
     }
 }
@@ -2498,6 +2628,17 @@ bool quest_due(GBContext* ctx, int game, const Symbols& s) {
         g_quest.due = QD_OAK2;
     else if (map == MAP_FORGOTTEN_LAB && g_quest.in_lab && !event_set(ctx, s, FLAG_LAB_SEEN))
         g_quest.due = QD_LAB;
+    else if (event_set(ctx, s, FLAG_LAB_DOCS) && !event_set(ctx, s, FLAG_OAK_PLANT) && map != MAP_FORGOTTEN_LAB)
+        g_quest.due = QD_OAK3;
+    else if (map == MAP_POWER_PLANT && event_set(ctx, s, FLAG_OAK_PLANT) && !event_set(ctx, s, FLAG_PLANT_SEEN))
+        g_quest.due = QD_PLANT;
+    else if (map == MAP_CYBER_PATH && g_quest.in_cyber && !event_set(ctx, s, FLAG_CYBER_SEEN))
+        g_quest.due = QD_CYBER;
+    else if (map == MAP_CYBER_CORE && g_quest.in_core && !event_set(ctx, s, FLAG_CORE_SEEN))
+        g_quest.due = QD_CORE;
+    else if (map == MAP_OAKS_LAB && event_set(ctx, s, FLAG_GLITCH0_BEATEN) && !event_set(ctx, s, FLAG_EPILOGUE) &&
+             !g_quest.epi_tried)
+        g_quest.due = QD_EPILOGUE;
     return g_quest.due != QD_NONE;
 }
 
@@ -2579,6 +2720,60 @@ void lab_map_loaded(GBContext* ctx, const Symbols& s, const RamLayout& ram, uint
     gb_write8(ctx, s.wNumberOfWarps, (uint8_t)(nw + 1));
 }
 
+/* Sorties du Cyberespace. Souterrain nord-sud : warp 0 en haut (5,4), warp 1 en
+ * bas (2,41) ; ouest-est : warp 0 à l'ouest (2,5), warp 1 à l'est (47,2).
+ * Entrée (y, x, warp d'arrivée, carte) ; une sortie fermée est envoyée en (0,0). */
+void set_warp(GBContext* ctx, const Symbols& s, int i, uint8_t y, uint8_t x, uint8_t dest_warp, uint8_t dest_map) {
+    if (i >= gb_read8(ctx, s.wNumberOfWarps)) return;
+    const uint16_t e = (uint16_t)(s.wWarpEntries + i * 4);
+    gb_write8(ctx, e, y);
+    gb_write8(ctx, (uint16_t)(e + 1), x);
+    gb_write8(ctx, (uint16_t)(e + 2), dest_warp);
+    gb_write8(ctx, (uint16_t)(e + 3), dest_map);
+}
+bool guardians_beaten(GBContext* ctx, const Symbols& s) {
+    return event_set(ctx, s, FLAG_FIREWALL_BEATEN) && event_set(ctx, s, FLAG_ANTIVIRUS_BEATEN);
+}
+void cyber_warps(GBContext* ctx, const Symbols& s) {
+    const uint8_t map = gb_read8(ctx, s.wCurMap);
+    if (map == MAP_CYBER_PATH && g_quest.in_cyber) {
+        if (guardians_beaten(ctx, s)) set_warp(ctx, s, 0, 4, 5, 0, MAP_CYBER_CORE); /* vers le cœur */
+        else set_warp(ctx, s, 0, 0, 0, 0, MAP_CYBER_CORE);                          /* fermé */
+        set_warp(ctx, s, 1, 41, 2, 0, MAP_POWER_PLANT);                              /* retour à la Centrale */
+    } else if (map == MAP_CYBER_CORE && g_quest.in_core) {
+        set_warp(ctx, s, 0, 5, 2, 0, MAP_CYBER_PATH); /* retour en haut du Cyberespace */
+        set_warp(ctx, s, 1, 0, 0, 0, MAP_CYBER_PATH); /* fermé */
+    }
+}
+/* Pokémon sauvages du Cyberespace : (niveau, espèce interne) x 10, du plus courant au plus rare. */
+const uint8_t kCyberWild[20] = {70, 0xAA, 68, 0x36, 68, 0x06, 70, 0x8D, 73, 0xAA,
+                                71, 0x36, 72, 0x06, 72, 0x4C, 75, 0x8D, 76, 0x4C};
+void cyber_map_loaded(GBContext* ctx, const Symbols& s, uint8_t map) {
+    const bool via_portal = event_set(ctx, s, FLAG_PORTAL) && gb_read8(ctx, s.wLastMap) == MAP_POWER_PLANT;
+    g_quest.in_cyber = map == MAP_CYBER_PATH && via_portal;
+    g_quest.in_core = map == MAP_CYBER_CORE && via_portal && guardians_beaten(ctx, s);
+    if (map == MAP_POWER_PLANT && gb_read8(ctx, s.wLastMap) == MAP_POWER_PLANT)
+        gb_write8(ctx, s.wLastMap, MAP_ROUTE_10); /* revenu du Cyberespace : sorties vers la Route 10 */
+    if (!g_quest.in_cyber && !g_quest.in_core) return;
+    gb_write8(ctx, s.wNumSprites, 0);
+    cyber_warps(ctx, s);
+    if (g_quest.in_cyber) { /* après LoadWildData (appelé par LoadMapHeader) */
+        gb_write8(ctx, s.wGrassRate, 25);
+        for (int i = 0; i < 20; i++) gb_write8(ctx, (uint16_t)(s.wGrassMons + i), kCyberWild[i]);
+    } else {
+        gb_write8(ctx, s.wGrassRate, 0);
+    }
+}
+bool cyber_view(GBContext* ctx, const Symbols& s) {
+    const uint8_t map = gb_read8(ctx, s.wCurMap);
+    return (map == MAP_CYBER_PATH && g_quest.in_cyber) || (map == MAP_CYBER_CORE && g_quest.in_core);
+}
+/* Après LoadGBPal (à chaque tour de la boucle du monde) : couleurs inversées dans le Cyberespace. */
+void quest_gbpal(GBContext* ctx, const Symbols& s) {
+    if (!cyber_view(ctx, s) || gb_read8(ctx, s.wIsInBattle)) return;
+    if (gb_read8(ctx, 0xFF47) == 0xE4) gb_write8(ctx, 0xFF47, 0x1B);
+}
+
 /* Après LoadTileBlockMap : la porte du labo dans la carte de Carmin. */
 void quest_block_map(GBContext* ctx, const Symbols& s) {
     if (gb_read8(ctx, s.wCurMap) != MAP_VERMILION_CITY || !lab_door_open(ctx, s)) return;
@@ -2590,6 +2785,12 @@ void quest_block_map(GBContext* ctx, const Symbols& s) {
 void quest_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram) {
     const uint8_t map = gb_read8(ctx, s.wCurMap);
     lab_map_loaded(ctx, s, ram, map);
+    cyber_map_loaded(ctx, s, map);
+    g_quest.epi_tried = false;
+    if (g_quest.boss) { /* combat de boss perdu : plus de musique des champions */
+        g_quest.boss = false;
+        gb_write8(ctx, s.wGymLeaderNo, 0);
+    }
     static int last_map = -1;
     const bool same_map = last_map == map;
     last_map = map;
@@ -2639,6 +2840,13 @@ bool engage_ready(GBContext* ctx, const Symbols& s, QuestNpc n) {
         case QN_BETA: return event_set(ctx, s, FLAG_CAVE_SEEN) && !event_set(ctx, s, FLAG_BETA_BEATEN);
         case QN_OPERATOR: return event_set(ctx, s, FLAG_LAB_SEEN) && !event_set(ctx, s, FLAG_OPERATOR_BEATEN);
         case QN_SCIENTIST: return event_set(ctx, s, FLAG_LAB_SEEN) && !event_set(ctx, s, FLAG_SCIENTIST_BEATEN);
+        case QN_VOLT:
+        case QN_PIXEL:
+        case QN_PROXY:
+        case QN_GLITCH: return event_set(ctx, s, FLAG_PLANT_SEEN); /* présent = pas encore battu */
+        case QN_FIREWALL:
+        case QN_ANTIVIRUS: return event_set(ctx, s, FLAG_CYBER_SEEN);
+        case QN_CHIEF: return event_set(ctx, s, FLAG_CORE_SEEN) && !event_set(ctx, s, FLAG_CHIEF_BEATEN);
         default: return false;
     }
 }
@@ -2745,14 +2953,16 @@ void quest_frame(GBContext* ctx, int game) {
     if (!ctx->vram || !ctx->rom || gb_read8(ctx, s.wIsInBattle)) return;
     const uint8_t map = gb_read8(ctx, s.wCurMap);
     if (map != MAP_CELADON_CITY && map != MAP_DIGLETT_ROUTE11 && map != MAP_DIGLETTS_CAVE &&
-        map != MAP_FORGOTTEN_LAB)
+        map != MAP_FORGOTTEN_LAB && map != MAP_POWER_PLANT && map != MAP_CYBER_PATH && map != MAP_CYBER_CORE)
         return;
     const uint8_t count = gb_read8(ctx, s.wNumSprites);
     for (uint8_t i = 1; i <= count && i < 16; i++) {
-        bool hacker = false;
-        for (int n = 0; n < QN_COUNT && !hacker; n++)
-            hacker = kQuestNpcs[n].hacker && quest_npc_is(ctx, game, s, i, (QuestNpc)n);
-        if (!hacker) continue;
+        const uint8_t* gfx = nullptr;
+        for (int n = 0; n < QN_COUNT && !gfx; n++) {
+            if (kQuestNpcs[n].gfx == GFX_NONE || !quest_npc_is(ctx, game, s, i, (QuestNpc)n)) continue;
+            gfx = kQuestNpcs[n].gfx == GFX_HACKER ? kHackerSprite : kPorygonSprite;
+        }
+        if (!gfx) continue;
         const uint8_t slot = gb_read8(ctx, (uint16_t)(s.wSpriteStateData2 + i * 16 + 0x0E));
         const uint8_t pic = gb_read8(ctx, (uint16_t)(s.wSpriteStateData1 + i * 16));
         if (slot < 2 || slot > 10 || pic == 0) continue;
@@ -2762,10 +2972,10 @@ void quest_frame(GBContext* ctx, int game) {
         const size_t src = (size_t)ctx->rom[e + 3] * 0x4000u + (ptr - 0x4000u);
         if (ptr < 0x4000 || src + 0x180 > ctx->rom_size) continue;
         uint8_t* still = ctx->vram + (slot - 1) * 0xC0;
-        if (memcmp(still, ctx->rom + src, 0xC0) == 0) memcpy(still, kHackerSprite, 0xC0);
+        if (memcmp(still, ctx->rom + src, 0xC0) == 0) memcpy(still, gfx, 0xC0);
         if (gb_read8(ctx, s.wFontLoaded) & 1) continue; /* moitié haute occupée par la police */
         uint8_t* walk = ctx->vram + 0x800 + (slot - 1) * 0xC0;
-        if (memcmp(walk, ctx->rom + src + 0xC0, 0xC0) == 0) memcpy(walk, kHackerSprite + 0xC0, 0xC0);
+        if (memcmp(walk, ctx->rom + src + 0xC0, 0xC0) == 0) memcpy(walk, gfx + 0xC0, 0xC0);
     }
 }
 
@@ -2773,18 +2983,38 @@ void quest_frame(GBContext* ctx, int game) {
  * par des sauts (jp) : on guette sa dernière étape, CopyVideoData vers vFrontPic
  * de 49 tuiles, pendant un combat de l'arc et hors Pokémon adverse
  * (wEnemyMonSpecies2 = classe + 200, ou 0 au retour du dresseur en fin de combat). */
-bool g_pic_pending = false;
+uint8_t g_pic_pending = PIC_CLASS;
 void quest_video_pre(GBContext* ctx, int game) {
     const Symbols& s = symbols(game);
     const uint16_t hl = (uint16_t)(ctx->h << 8 | ctx->l);
     const uint8_t sp2 = gb_read8(ctx, s.wEnemyMonSpecies2);
-    g_pic_pending = ctx->vram && hl == 0x9000 && ctx->c == 49 && g_quest.battle != QB_NONE &&
-                    gb_read8(ctx, s.wCurOpponent) == OPP_QUEST && (sp2 == 0 || sp2 >= 200);
+    g_pic_pending = PIC_CLASS;
+    if (ctx->vram && hl == 0x9000 && ctx->c == 49 && g_quest.battle != QB_NONE &&
+        gb_read8(ctx, s.wCurOpponent) == kQuestTeams[g_quest.battle].opp && (sp2 == 0 || sp2 >= 200))
+        g_pic_pending = kQuestTeams[g_quest.battle].pic;
 }
 void quest_video_post(GBContext* ctx) {
-    if (!g_pic_pending) return;
-    g_pic_pending = false;
-    memcpy(ctx->vram + 0x1000, kHackerPic, sizeof(kHackerPic));
+    const uint8_t pic = g_pic_pending;
+    g_pic_pending = PIC_CLASS;
+    if (pic == PIC_CLASS) return;
+    uint8_t* v = ctx->vram + 0x1000;
+    memcpy(v, kHackerPic, sizeof(kHackerPic));
+    if (pic != PIC_GLITCH) return;
+    /* programme brouillé : tuiles inversées, décalées ou échangées, toujours les mêmes */
+    for (int t = 0; t < 49; t++) {
+        uint8_t* p = v + t * 16;
+        const int k = (t * 5 + t / 7) % 9;
+        if (k == 0 || k == 4) {
+            for (int b = 0; b < 16; b++) p[b] = (uint8_t)~p[b];
+        } else if (k == 2) {
+            for (int b = 0; b < 16; b++) p[b] = (uint8_t)(p[b] << 3 | p[b] >> 5);
+        } else if (k == 7 && t + 7 < 49) {
+            uint8_t tmp[16];
+            memcpy(tmp, p, 16);
+            memcpy(p, v + (t + 7) * 16, 16);
+            memcpy(v + (t + 7) * 16, tmp, 16);
+        }
+    }
 }
 
 /* --- Décors de la Grotte Taupiqueur ---------------------------------------------
@@ -3320,9 +3550,547 @@ void lab_pc_begin(Session& ses, GBContext* ctx, const Symbols& s) {
     });
 }
 
+/* --- Chapitre 3 : NEXUS à la Centrale ---------------------------------------------- */
+void oak_plant_call(Session& ses, GBContext* ctx, const Symbols& s) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    set_event(ctx, s, FLAG_OAK_PLANT);
+    fprintf(stderr, "[SOLO] Arc NEXUS : chapitre 3 (Centrale)\n");
+    quest_end(ses, TextBuilder()
+                       .text("...Ring! Ring!")
+                       .para("PROF.OAK: ")
+                       .name(player)
+                       .text("!")
+                       .line("The POWER PLANT")
+                       .cont("on ROUTE 10...")
+                       .para("It was shut down")
+                       .line("years ago, but it")
+                       .cont("is draining huge")
+                       .cont("amounts of power!")
+                       .para("The hackers call")
+                       .line("themselves NEXUS.")
+                       .para("That must be")
+                       .line("their base!")
+                       .para("Please, be very")
+                       .line("careful!")
+                       .para("...Click!")
+                       .done());
+}
+
+void plant_description(Session& ses) {
+    ses.step_text(TextBuilder()
+                      .text("The POWER PLANT")
+                      .line("is humming again!")
+                      .para("Cables run along")
+                      .line("every wall...")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        quest_end(ses, TextBuilder()
+                           .text("LOUDSPEAKER:")
+                           .line("Intruder alert!")
+                           .para("We are NEXUS!")
+                           .line("We will free all")
+                           .cont("digital #MON")
+                           .cont("from humans!")
+                           .para("Commanders! Stop")
+                           .line("that kid!")
+                           .done());
+    });
+}
+
+void volt_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("VOLT: So you're")
+                      .line("the brat who beat")
+                      .cont("our hackers!")
+                      .para("I'm VOLT, one of")
+                      .line("NEXUS's four")
+                      .cont("commanders!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_VOLT);
+        quest_end(ses, TextBuilder()
+                           .text("Feel the power")
+                           .line("of this PLANT!")
+                           .done());
+    });
+}
+void pixel_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("PIXEL: Every")
+                      .line("#MON in a PC is")
+                      .cont("a prisoner of")
+                      .cont("data!")
+                      .para("Let me show you")
+                      .line("our prototype:")
+                      .cont("a cloned #MON!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_PIXEL);
+        quest_end(ses, TextBuilder()
+                           .text("Rendering your")
+                           .line("defeat...")
+                           .done());
+    });
+}
+void proxy_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("PROXY: I route")
+                      .line("all of NEXUS's")
+                      .cont("traffic.")
+                      .para("And your")
+                      .line("connection ends")
+                      .cont("right here!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_PROXY);
+        quest_end(ses, TextBuilder()
+                           .text("Request denied!")
+                           .done());
+    });
+}
+void glitch_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("GLITCH: Heh heh...")
+                      .line("I'm the bug in")
+                      .cont("the system!")
+                      .para("Nobody gets near")
+                      .line("the boss's")
+                      .cont("machine!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_GLITCH);
+        quest_end(ses, TextBuilder()
+                           .text("Let's crash")
+                           .line("together!")
+                           .done());
+    });
+}
+
+/* La machine : quatre commandants battus, puis le portail vers le Cyberespace. */
+void machine_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    if (event_set(ctx, s, FLAG_GLITCH0_BEATEN)) {
+        quest_end(ses, TextBuilder()
+                           .text("The machine is")
+                           .line("silent now.")
+                           .done());
+        return;
+    }
+    if (event_set(ctx, s, FLAG_PORTAL)) {
+        ses.step_text(TextBuilder()
+                          .text("The portal is")
+                          .line("still flickering!")
+                          .para("PORYGON is still")
+                          .line("trapped inside...")
+                          .prompt());
+    } else {
+        ses.step_text(TextBuilder()
+                          .text("A huge machine,")
+                          .line("wired to every")
+                          .cont("generator...")
+                          .para("???: So you made")
+                          .line("it this far.")
+                          .prompt());
+        g_quest.steps.push_back([](Session& ses) {
+            ses.step_text(TextBuilder()
+                              .text("A man in a lab")
+                              .line("coat steps out of")
+                              .cont("the shadows!")
+                              .para("NEXUS CHIEF: I am")
+                              .line("the leader of")
+                              .cont("NEXUS.")
+                              .prompt());
+        });
+        g_quest.steps.push_back([](Session& ses) {
+            ses.step_text(TextBuilder()
+                              .text("Years ago, I sent")
+                              .line("my PORYGON into")
+                              .cont("the network...")
+                              .para("It never came")
+                              .line("back. This")
+                              .cont("machine will")
+                              .cont("free it!")
+                              .prompt());
+        });
+        g_quest.steps.push_back([](Session& ses) {
+            ses.step_text(TextBuilder()
+                              .text("The machine whirs")
+                              .line("louder and")
+                              .cont("louder...")
+                              .para("CHIEF: What?!")
+                              .line("The portal is")
+                              .cont("unstable!")
+                              .prompt());
+        });
+    }
+    g_quest.steps.push_back([ctx](Session& ses) { /* téléportation à la fermeture du texte */
+        const Symbols& s = symbols(ses.game());
+        set_event(ctx, s, FLAG_PORTAL);
+        fputs("[SOLO] Arc NEXUS : chapitre 4 (Cyberespace)\n", stderr);
+        quest_warp(ctx, s, MAP_CYBER_PATH, 1, MAP_POWER_PLANT);
+        quest_end(ses, TextBuilder()
+                           .text("A blinding light!")
+                           .para("You were pulled")
+                           .line("into the portal!")
+                           .done());
+    });
+}
+
+/* --- Chapitre 4 : le Cyberespace ------------------------------------------------------ */
+void cyber_description(Session& ses) {
+    ses.step_text(TextBuilder()
+                      .text("Where is this...?")
+                      .para("Lines of light")
+                      .line("stretch into the")
+                      .cont("distance...")
+                      .para("This is the")
+                      .line("network itself!")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        quest_end(ses, TextBuilder()
+                           .text("CHIEF's VOICE:")
+                           .line("PORYGON is at the")
+                           .cont("core of the")
+                           .cont("network!")
+                           .para("Its guardians")
+                           .line("won't let you")
+                           .cont("through, kid!")
+                           .done());
+    });
+}
+void firewall_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("FIREWALL:")
+                      .line("INTRUDER")
+                      .cont("DETECTED.")
+                      .para("ACCESS DENIED.")
+                      .line("BLOCKING ALL")
+                      .cont("PORTS.")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_FIREWALL);
+        quest_end(ses, TextBuilder()
+                           .text("COUNTERMEASURES")
+                           .line("ENGAGED.")
+                           .done());
+    });
+}
+void antivirus_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("ANTIVIRUS:")
+                      .line("SCANNING...")
+                      .para("THREAT FOUND.")
+                      .line("STARTING")
+                      .cont("QUARANTINE.")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_ANTIVIRUS);
+        quest_end(ses, TextBuilder()
+                           .text("DELETING THREAT.")
+                           .done());
+    });
+}
+
+/* --- Chapitre 5 : la Vérité, au cœur du réseau ------------------------------------ */
+void core_description(Session& ses) {
+    quest_end(ses, TextBuilder()
+                       .text("At the end of the")
+                       .line("light...")
+                       .para("A PORYGON, bound")
+                       .line("by chains of red")
+                       .cont("data!")
+                       .done());
+}
+void chief_challenge(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("CHIEF: You came")
+                      .line("all the way here?")
+                      .para("PORYGON is mine")
+                      .line("to save!")
+                      .cont("Stand aside!")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_CHIEF);
+        quest_end(ses, TextBuilder()
+                           .text("Behold the power")
+                           .line("I built!")
+                           .done());
+    });
+}
+void glitch0_battle(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("WARNING.")
+                      .line("SECURITY BREACH.")
+                      .para("GLITCH-0: I AM")
+                      .line("THE GUARDIAN OF")
+                      .cont("THIS NETWORK.")
+                      .prompt());
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        start_quest_battle(ctx, s, QB_GLITCH0);
+        quest_end(ses, TextBuilder()
+                           .text("ALL INTRUDERS")
+                           .line("WILL BE DELETED.")
+                           .done());
+    });
+}
+void chief_truth(Session& ses, GBContext* ctx, const Symbols& s) {
+    ses.step_text(TextBuilder()
+                      .text("CHIEF: I lost...?")
+                      .para("Look at the")
+                      .line("chains... They're")
+                      .cont("even stronger!")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("Every hack...")
+                          .line("Every stolen")
+                          .cont("#MON...")
+                          .para("They only made")
+                          .line("its prison")
+                          .cont("stronger!")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("PORYGON is held")
+                          .line("by an old test")
+                          .cont("program...")
+                          .para("...MY program.")
+                          .line("I built its cage")
+                          .cont("myself...")
+                          .para("The CHIEF falls")
+                          .line("to his knees...")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("CHIEF: Wait...")
+                          .line("That signal...")
+                          .para("GLITCH-0! My old")
+                          .line("security AI...")
+                          .cont("It has gone")
+                          .cont("rogue!")
+                          .prompt());
+    });
+    g_quest.steps.push_back([ctx, &s](Session& ses) { glitch0_battle(ses, ctx, s); });
+}
+void glitch0_won(Session& ses, GBContext* ctx) {
+    ses.step_text(TextBuilder()
+                      .text("GLITCH-0: SYSTEM")
+                      .line("FAILURE...")
+                      .cont("SHUTTING DOWN...")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("The chains around")
+                          .line("PORYGON vanished!")
+                          .para("PORYGON slowly")
+                          .line("floats toward")
+                          .cont("you...")
+                          .prompt());
+    });
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("CHIEF: ...")
+                          .line("Thank you.")
+                          .para("I'll shut the")
+                          .line("network down for")
+                          .cont("good.")
+                          .para("Take care of it")
+                          .line("for me, kid.")
+                          .prompt());
+    });
+    g_quest.steps.push_back([ctx](Session& ses) {
+        const Symbols& s = symbols(ses.game());
+        hide_quest_npc(ctx, ses.game(), s, QN_CHIEF);
+        hide_quest_npc(ctx, ses.game(), s, QN_PORYGON);
+        gb_write8(ctx, s.wStatusFlags7, (uint8_t)(gb_read8(ctx, s.wStatusFlags7) & ~0x02)); /* musique */
+        fputs("[SOLO] Arc NEXUS : GLITCH-0 battu, épilogue au labo\n", stderr);
+        quest_warp(ctx, s, MAP_OAKS_LAB, 0, MAP_PALLET_TOWN);
+        quest_end(ses, TextBuilder()
+                           .text("The network fades")
+                           .line("into light...")
+                           .done());
+    });
+}
+
+/* --- Épilogue : au labo du Prof. Chen, PORYGON choisit le joueur ------------------ */
+constexpr uint8_t PORYGON_SPECIES = 0xAA, PORYGON_LEVEL = 70;
+struct Epilogue {
+    int party_before = 0, box_before = 0;
+} g_epi;
+/* PORYGON unique : Triplattaque, Soin, Ultralaser, Adaptation ; DV 10 partout
+ * (chromatique une fois transféré en 2e génération) et stats recalculées. */
+void customize_porygon(GBContext* ctx, const Symbols& s, uint16_t mon, bool party) {
+    static const uint8_t kMoves[4] = {0xA1, 0x69, 0x3F, 0xA0};
+    static const uint8_t kPP[4] = {10, 20, 5, 30};
+    for (int k = 0; k < 4; k++) {
+        gb_write8(ctx, (uint16_t)(mon + 8 + k), kMoves[k]);
+        gb_write8(ctx, (uint16_t)(mon + 29 + k), kPP[k]);
+    }
+    gb_write8(ctx, (uint16_t)(mon + 27), 0xAA); /* Attaque 10, Défense 10 */
+    gb_write8(ctx, (uint16_t)(mon + 28), 0xAA); /* Vitesse 10, Spécial 10 (PV : 0) */
+    if (!party) return;
+    /* niveau 70, sans expérience de stats : PV 171, Att 103, Déf 117, Vit 75, Spé 124 */
+    static const uint16_t kStats[5] = {171, 103, 117, 75, 124};
+    gb_write8(ctx, (uint16_t)(mon + 1), kStats[0] >> 8);
+    gb_write8(ctx, (uint16_t)(mon + 2), kStats[0] & 0xFF);
+    for (int k = 0; k < 5; k++) {
+        gb_write8(ctx, (uint16_t)(mon + 34 + 2 * k), (uint8_t)(kStats[k] >> 8));
+        gb_write8(ctx, (uint16_t)(mon + 35 + 2 * k), (uint8_t)(kStats[k] & 0xFF));
+    }
+}
+void epilogue_begin(Session& ses, GBContext* ctx, const Symbols& s) {
+    uint8_t player[NAME_LENGTH];
+    read_block(ctx, s.wPlayerName, player, NAME_LENGTH);
+    g_quest.epi_tried = true;
+    ses.step_text(TextBuilder()
+                      .text("PROF.OAK: ")
+                      .name(player)
+                      .text("!")
+                      .line("You're back!")
+                      .para("And this #MON")
+                      .line("came with you...")
+                      .cont("A PORYGON?")
+                      .prompt());
+    g_quest.steps.push_back([](Session& ses) {
+        ses.step_text(TextBuilder()
+                          .text("Incredible...")
+                          .para("This PORYGON")
+                          .line("refuses to go")
+                          .cont("back into the")
+                          .cont("network.")
+                          .para("It seems it has")
+                          .line("chosen you.")
+                          .prompt());
+    });
+    g_quest.steps.push_back([ctx, &s](Session& ses) {
+        g_epi.party_before = gb_read8(ctx, s.wPartyCount);
+        g_epi.box_before = gb_read8(ctx, s.wBoxDataStart);
+        if (g_epi.party_before >= PARTY_LENGTH && g_epi.box_before >= MONS_PER_BOX) {
+            quest_end(ses, TextBuilder()
+                               .text("Oh! Your party and")
+                               .line("your BOX are full!")
+                               .para("Make some room,")
+                               .line("then come back!")
+                               .done());
+            return;
+        }
+        ses.step_text(TextBuilder().text("PORYGON jumped").line("into a # BALL!").prompt());
+        g_quest.steps.push_back([](Session& ses) { ses.step_give(PORYGON_SPECIES, PORYGON_LEVEL); });
+        g_quest.steps.push_back([ctx, &s](Session& ses) {
+            const int pc = gb_read8(ctx, s.wPartyCount), bc = gb_read8(ctx, s.wBoxDataStart);
+            if (pc > g_epi.party_before)
+                customize_porygon(ctx, s, (uint16_t)(s.wPartyMons + (pc - 1) * PARTYMON_LENGTH), true);
+            else if (bc > g_epi.box_before)
+                customize_porygon(ctx, s, (uint16_t)(s.wBoxMons + (bc - 1) * BOXMON_LENGTH), false);
+            else {
+                quest_end(ses, TextBuilder().text("...").done());
+                return;
+            }
+            set_event(ctx, s, FLAG_EPILOGUE);
+            fprintf(stderr, "[SOLO] Arc NEXUS : terminé, PORYGON niv. 70 donné\n");
+            quest_end(ses, TextBuilder()
+                               .text("PORYGON was freed")
+                               .line("from the network!")
+                               .para("PROF.OAK: Take")
+                               .line("good care of it,")
+                               .cont("won't you?")
+                               .done());
+        });
+    });
+}
+
 /* Le vaincu parle au retour sur la carte. */
 void quest_win_show(Session& ses, GBContext* ctx, const Symbols& s, QuestBattle b) {
     const int game = ses.game();
+    switch (b) {
+        case QB_VOLT:
+            ses.step_text(TextBuilder()
+                              .text("VOLT: My circuits")
+                              .line("are fried?!")
+                              .para("PIXEL won't go")
+                              .line("easy on you!")
+                              .prompt());
+            g_quest.steps.push_back([ctx](Session& ses) {
+                quest_text_vanish(ses, ctx, TextBuilder().text("VOLT ran off!").prompt(), QN_VOLT);
+            });
+            return;
+        case QB_PIXEL:
+            ses.step_text(TextBuilder()
+                              .text("PIXEL: My")
+                              .line("prototype... a")
+                              .cont("failed clone")
+                              .cont("after all.")
+                              .para("PROXY is waiting")
+                              .line("for you ahead!")
+                              .prompt());
+            g_quest.steps.push_back([ctx](Session& ses) {
+                quest_text_vanish(ses, ctx, TextBuilder().text("PIXEL ran off!").prompt(), QN_PIXEL);
+            });
+            return;
+        case QB_PROXY:
+            ses.step_text(TextBuilder()
+                              .text("PROXY: Request...")
+                              .line("timed out...")
+                              .para("GLITCH guards the")
+                              .line("boss's machine!")
+                              .prompt());
+            g_quest.steps.push_back([ctx](Session& ses) {
+                quest_text_vanish(ses, ctx, TextBuilder().text("PROXY ran off!").prompt(), QN_PROXY);
+            });
+            return;
+        case QB_GLITCH:
+            ses.step_text(TextBuilder()
+                              .text("GLITCH: Fatal")
+                              .line("error?!")
+                              .para("Fine... Go see the")
+                              .line("machine. The boss")
+                              .cont("is waiting.")
+                              .prompt());
+            g_quest.steps.push_back([ctx](Session& ses) {
+                quest_text_vanish(ses, ctx, TextBuilder().text("GLITCH ran off!").prompt(), QN_GLITCH);
+            });
+            g_quest.steps.push_back([](Session& ses) {
+                quest_end(ses, TextBuilder()
+                                   .text("A loud hum comes")
+                                   .line("from the room")
+                                   .cont("with the bird")
+                                   .cont("statue...")
+                                   .done());
+            });
+            return;
+        case QB_FIREWALL:
+        case QB_ANTIVIRUS: {
+            const QuestNpc n = b == QB_FIREWALL ? QN_FIREWALL : QN_ANTIVIRUS;
+            ses.step_text(b == QB_FIREWALL ? TextBuilder()
+                                                 .text("FIREWALL: PORT")
+                                                 .line("OPEN... CONNECTION")
+                                                 .cont("LOST...")
+                                                 .prompt()
+                                           : TextBuilder()
+                                                 .text("ANTIVIRUS: SCAN")
+                                                 .line("FAILED... SELF-")
+                                                 .cont("DELETING...")
+                                                 .prompt());
+            g_quest.steps.push_back([ctx, n](Session& ses) {
+                quest_text_vanish(ses, ctx, TextBuilder().text("It dissolved into").line("data!").prompt(), n);
+            });
+            if (guardians_beaten(ctx, s)) {
+                cyber_warps(ctx, s);
+                g_quest.steps.push_back([](Session& ses) {
+                    quest_end(ses, TextBuilder()
+                                       .text("The path to the")
+                                       .line("core is open!")
+                                       .done());
+                });
+            }
+            return;
+        }
+        case QB_CHIEF: chief_truth(ses, ctx, s); return;
+        case QB_GLITCH0: glitch0_won(ses, ctx); return;
+        default: break;
+    }
     if (b == QB_THIEF) {
         thief_give_back(ses, ctx, s);
         return;
@@ -3475,6 +4243,30 @@ void quest_begin(Session& ses, GBContext* ctx, const Symbols& s) {
                                    .done());
             return;
         case QN_LABPC: lab_pc_begin(ses, ctx, s); return;
+        case QN_VOLT: volt_challenge(ses, ctx, s); return;
+        case QN_PIXEL: pixel_challenge(ses, ctx, s); return;
+        case QN_PROXY: proxy_challenge(ses, ctx, s); return;
+        case QN_GLITCH: glitch_challenge(ses, ctx, s); return;
+        case QN_MACHINE: machine_begin(ses, ctx, s); return;
+        case QN_FIREWALL: firewall_challenge(ses, ctx, s); return;
+        case QN_ANTIVIRUS: antivirus_challenge(ses, ctx, s); return;
+        case QN_CHIEF:
+            if (!event_set(ctx, s, FLAG_CHIEF_BEATEN)) chief_challenge(ses, ctx, s);
+            else glitch0_battle(ses, ctx, s); /* revanche après une défaite contre GLITCH-0 */
+            return;
+        case QN_PORYGON:
+            if (event_set(ctx, s, FLAG_CHIEF_BEATEN)) {
+                glitch0_battle(ses, ctx, s);
+            } else {
+                quest_end(ses, TextBuilder()
+                                   .text("PORYGON is bound")
+                                   .line("by chains of")
+                                   .cont("data...")
+                                   .para("It looks at you")
+                                   .line("in silence.")
+                                   .done());
+            }
+            return;
         case QN_GAMBLER:
             quest_end(ses, TextBuilder()
                                .text("Oh my...")
@@ -3511,6 +4303,13 @@ void quest_phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
                 case QN_BETA: beta_challenge(ses, ctx, s); return;
                 case QN_OPERATOR: operator_challenge(ses, ctx, s); return;
                 case QN_SCIENTIST: scientist_challenge(ses, ctx, s); return;
+                case QN_VOLT: volt_challenge(ses, ctx, s); return;
+                case QN_PIXEL: pixel_challenge(ses, ctx, s); return;
+                case QN_PROXY: proxy_challenge(ses, ctx, s); return;
+                case QN_GLITCH: glitch_challenge(ses, ctx, s); return;
+                case QN_FIREWALL: firewall_challenge(ses, ctx, s); return;
+                case QN_ANTIVIRUS: antivirus_challenge(ses, ctx, s); return;
+                case QN_CHIEF: chief_challenge(ses, ctx, s); return;
                 default: quest_end(ses, TextBuilder().text("...").done()); return;
             }
         }
@@ -3523,6 +4322,20 @@ void quest_phone_show(Session& ses, GBContext* ctx, const Symbols& s) {
             set_event(ctx, s, FLAG_LAB_SEEN);
             lab_description(ses);
             return;
+        case QD_OAK3: oak_plant_call(ses, ctx, s); return;
+        case QD_PLANT:
+            set_event(ctx, s, FLAG_PLANT_SEEN);
+            plant_description(ses);
+            return;
+        case QD_CYBER:
+            set_event(ctx, s, FLAG_CYBER_SEEN);
+            cyber_description(ses);
+            return;
+        case QD_CORE:
+            set_event(ctx, s, FLAG_CORE_SEEN);
+            core_description(ses);
+            return;
+        case QD_EPILOGUE: epilogue_begin(ses, ctx, s); return;
         case QD_OAK: break;
         default: quest_end(ses, TextBuilder().text("...").done()); return;
     }
@@ -3575,13 +4388,29 @@ bool quest_battle_team(GBContext* ctx, int game) {
         return false;
     const QuestTeam& t = kQuestTeams[g_quest.battle];
     custom_team_dex(ctx, game, t.dex, t.lv, t.count, t.name);
+    if (t.weak_last) { /* clone raté : stats aux trois quarts */
+        const Symbols& s = symbols(game);
+        const uint16_t m = (uint16_t)(s.wEnemyMons + (t.count - 1) * PARTYMON_LENGTH);
+        static const int kOff[6] = {1, 34, 36, 38, 40, 42}; /* PV, PV max, Att, Déf, Vit, Spé */
+        for (int k = 0; k < 6; k++) {
+            const uint16_t a = (uint16_t)(m + kOff[k]);
+            const int v = (gb_read8(ctx, a) << 8 | gb_read8(ctx, (uint16_t)(a + 1))) * 3 / 4;
+            gb_write8(ctx, a, (uint8_t)(v >> 8));
+            gb_write8(ctx, (uint16_t)(a + 1), (uint8_t)(v & 0xFF));
+        }
+    }
     return true;
 }
 bool quest_battle_won(GBContext* ctx, int game) {
     if (game_gen(game) != 1 || g_quest.battle == QB_NONE ||
         gb_read8(ctx, symbols(game).wCurOpponent) != kQuestTeams[g_quest.battle].opp)
         return false;
-    set_event(ctx, symbols(game), kQuestTeams[g_quest.battle].flag);
+    const Symbols& s = symbols(game);
+    set_event(ctx, s, kQuestTeams[g_quest.battle].flag);
+    if (g_quest.boss) gb_write8(ctx, s.wGymLeaderNo, 0);
+    g_quest.boss = false;
+    if (g_quest.battle == QB_GLITCH0) /* classe RIVAL3 : le jeu coupe la musique de la carte */
+        gb_write8(ctx, s.wStatusFlags7, (uint8_t)(gb_read8(ctx, s.wStatusFlags7) & ~0x02));
     g_quest.won = g_quest.battle;
     g_quest.battle = QB_NONE;
     return true;
@@ -3600,6 +4429,9 @@ void quest_pair_hook(GBContext* ctx, int game, bool post) {
 }
 void quest_front_hook(GBContext* ctx, int game) {
     if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_front_tile(ctx, symbols(game));
+}
+void quest_gbpal_hook(GBContext* ctx, int game) {
+    if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_gbpal(ctx, symbols(game));
 }
 void quest_tileset_hook(GBContext* ctx, int game) {
     if (game >= 0 && game < GAME_COUNT && game_gen(game) == 1) quest_tileset_loaded(ctx, symbols(game));
@@ -3646,6 +4478,11 @@ extern "C" GBNativeStatus solo_pair_post(GBNativeCall* call, int game) {
 }
 extern "C" GBNativeStatus solo_front_tile(GBNativeCall* call, int game) {
     solo::quest_front_hook(gb_native_context(call), game);
+    return GB_NATIVE_STATUS_OK;
+}
+/* Gen 1 : après LoadGBPal -> couleurs du Cyberespace. */
+extern "C" GBNativeStatus solo_gbpal(GBNativeCall* call, int game) {
+    solo::quest_gbpal_hook(gb_native_context(call), game);
     return GB_NATIVE_STATUS_OK;
 }
 /* Gen 1 : après LoadTileBlockMap -> porte du labo oublié à Carmin. */

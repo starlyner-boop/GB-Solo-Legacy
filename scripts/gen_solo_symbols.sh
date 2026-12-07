@@ -45,7 +45,8 @@ NEAR=(Bankswitch PrintText DisplayPartyMenu YesNoChoice RemovePokemon
       wFontLoaded wYCoord wXCoord wTilesetBank wTilesetGfxPtr wWalkCounter
       LoadMapData GBFadeOutToBlack GBFadeInFromBlack
       MoveSprite wNumberOfWarps wWarpEntries wOverworldMap wCurrentTileBlockMapViewPointer
-      wYBlockCoord wXBlockCoord wEmotionBubbleSpriteIndex wWhichEmotionBubble wLastMap wCurMapWidth)
+      wYBlockCoord wXBlockCoord wEmotionBubbleSpriteIndex wWhichEmotionBubble wLastMap wCurMapWidth
+      hWarpDestinationMap wDestinationWarpID wGrassRate wGrassMons wStatusFlags7)
 
 # --- Génération 2 (Or, Argent, Cristal) ------------------------------------
 FAR2=(SetBitsForLinkTradeRequest SplashScreen TradeAnimation SelectMonFromParty

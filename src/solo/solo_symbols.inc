@@ -186,6 +186,11 @@ uint16_t wEmotionBubbleSpriteIndex;
 uint16_t wWhichEmotionBubble;
 uint16_t wLastMap;
 uint16_t wCurMapWidth;
+uint16_t hWarpDestinationMap;
+uint16_t wDestinationWarpID;
+uint16_t wGrassRate;
+uint16_t wGrassMons;
+uint16_t wStatusFlags7;
 #else
     /* red (pokered.sym) */
     {
@@ -375,6 +380,11 @@ uint16_t wCurMapWidth;
         .wWhichEmotionBubble = 0xcd50,
         .wLastMap = 0xd365,
         .wCurMapWidth = 0xd369,
+        .hWarpDestinationMap = 0xff8b,
+        .wDestinationWarpID = 0xd42f,
+        .wGrassRate = 0xd887,
+        .wGrassMons = 0xd888,
+        .wStatusFlags7 = 0xd733,
     },
     /* blue (pokeblue.sym) */
     {
@@ -564,6 +574,11 @@ uint16_t wCurMapWidth;
         .wWhichEmotionBubble = 0xcd50,
         .wLastMap = 0xd365,
         .wCurMapWidth = 0xd369,
+        .hWarpDestinationMap = 0xff8b,
+        .wDestinationWarpID = 0xd42f,
+        .wGrassRate = 0xd887,
+        .wGrassMons = 0xd888,
+        .wStatusFlags7 = 0xd733,
     },
     /* yellow (pokeyellow.sym) */
     {
@@ -753,5 +768,10 @@ uint16_t wCurMapWidth;
         .wWhichEmotionBubble = 0xcd50,
         .wLastMap = 0xd364,
         .wCurMapWidth = 0xd368,
+        .hWarpDestinationMap = 0xff8b,
+        .wDestinationWarpID = 0xd42e,
+        .wGrassRate = 0xd886,
+        .wGrassMons = 0xd887,
+        .wStatusFlags7 = 0xd732,
     },
 #endif

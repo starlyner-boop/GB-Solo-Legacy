@@ -151,8 +151,12 @@ folder and **trading between your own save files**:
   **The Network's Shadow**. PROF.OAK calls you to Celadon City, where a
   Pokémon is stolen from the Pokémon Center; the trail leads to hackers in
   Diglett's Cave (cables, generators, broken screens) and to a forgotten lab
-  in Vermilion City. Trainers level 60 to 67, with their own sprite, who spot
-  you and walk up to you. More chapters to come.
+  in Vermilion City, then to the Power Plant, where four NEXUS commanders
+  guard a machine that opens a portal into Cyberspace (inverted colors,
+  wild Porygon, two guardians) and its core, home of the NEXUS CHIEF and
+  GLITCH-0. Trainers level 60 to 85, with their own sprite, who spot you and
+  walk up to you. Epilogue: PROF.OAK gives you a unique level 70 Porygon
+  (Tri Attack, Recover, Hyper Beam, Conversion), shiny once moved to Gen 2.
 - 8 gyms in Red / Blue / Yellow, 16 in Gold / Silver / Crystal, 8 in each Gen 3
   game (Tate & Liza's is a double battle).
 

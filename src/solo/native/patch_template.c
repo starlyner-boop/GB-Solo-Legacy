@@ -150,6 +150,11 @@ GBNativeStatus solo_block_map(GBNativeCall* call, int game);
 GBNativeStatus solo_pair_pre(GBNativeCall* call, int game);
 GBNativeStatus solo_pair_post(GBNativeCall* call, int game);
 GBNativeStatus solo_front_tile(GBNativeCall* call, int game);
+GBNativeStatus solo_gbpal(GBNativeCall* call, int game);
+
+GB_NATIVE_HOOK(solo_@ID@_gbpal) {
+    return solo_gbpal(call, @GAME@);
+}
 
 GB_NATIVE_HOOK(solo_@ID@_front_tile) {
     return solo_front_tile(call, @GAME@);
