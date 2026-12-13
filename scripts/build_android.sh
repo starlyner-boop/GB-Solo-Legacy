@@ -3,13 +3,19 @@
 # générés par scripts/build.sh --keep (build/gen).
 #   scripts/build_android.sh            APK arm64 (téléphones)
 #   scripts/build_android.sh --emulator APK arm64 + x86_64 (émulateur du PC)
+#   scripts/build_android.sh --debug-red <save>  APK de débogage : Rouge seul, sans
+#       lanceur, sauvegarde de test <save>, journal dans Download (appli séparée)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -f "$ROOT/toolchain/android/env.sh" ]] || { echo "lance d'abord scripts/setup_android.sh --accept-licenses"; exit 1; }
 . "$ROOT/toolchain/android/env.sh"
 GEN="$ROOT/build/gen"
 GAMES=()
+DEBUG_RED=0; DEBUG_SAVE=""
+if [[ "${1:-}" == "--debug-red" ]]; then DEBUG_RED=1; DEBUG_SAVE="${2:?sauvegarde de test}"; fi
+export SOLO_DEBUG_RED=$DEBUG_RED
 for g in red blue yellow gold silver crystal; do [[ -d "$GEN/$g" ]] && GAMES+=("$g"); done
+[[ $DEBUG_RED == 1 ]] && GAMES=(red)
 [[ ${#GAMES[@]} -gt 0 ]] || { echo "aucun jeu généré dans build/gen : lance d'abord scripts/build.sh --keep"; exit 1; }
 win() { cygpath -m "$1" 2>/dev/null || echo "$1"; }
 export SOLO_SRC_DIR="$(win "$ROOT/src")" SOLO_GEN_DIR="$(win "$GEN")" GBRT_DIR="$(win "$ROOT/third_party/gb-recompiled/runtime")"
@@ -31,6 +37,7 @@ GBA_SRC="$DIST/saves"
 RECOMP="$DIST/gba/recomp.exe"
 GBA_IDS=()
 for id in ruby sapphire emerald firered leafgreen; do [[ -f "$GBA_SRC/$id.gba" ]] && GBA_IDS+=("$id"); done
+[[ $DEBUG_RED == 1 ]] && GBA_IDS=()
 if [[ ${#GBA_IDS[@]} -gt 0 && -x "$RECOMP" ]]; then
     echo "3e génération : ${GBA_IDS[*]}"
     mkdir -p "$JNI" "$ASSETS" "$ROOT/build/android-gba"
@@ -73,12 +80,18 @@ if [[ -d "$SH_SRC" ]]; then
     done
     echo "   ${#presets[@]} presets, $(find "$SH_DST" -type f | wc -l) fichiers"
 fi
+DEBUG_ASSETS="$ROOT/android/app/src/main/assets/debug"
+rm -rf "$DEBUG_ASSETS"
+if [[ $DEBUG_RED == 1 ]]; then mkdir -p "$DEBUG_ASSETS"; cp "$DEBUG_SAVE" "$DEBUG_ASSETS/red.sav"; fi
 gradle -p "$ROOT/android" --no-daemon :app:assembleRelease
+rm -rf "$DEBUG_ASSETS"
 # APK nommé avec la version (GBSoloLegacy-v1.0.4.apk) ; les anciens du même dossier sont retirés
 APK_DIR="${GBSOLO_APK_DIR:-$ROOT/dist}"
 APK="$APK_DIR/GBSoloLegacy-v$VERSION.apk"
+[[ $DEBUG_RED == 1 ]] && APK="$APK_DIR/GBSoloDEBUG-Rouge-v$VERSION.apk"
 mkdir -p "$APK_DIR"
 for old in "$APK_DIR"/GBSoloLegacy*.apk; do
+    [[ $DEBUG_RED == 1 ]] && break # APK de débogage : on ne retire pas les APK normaux
     [[ -f "$old" && "$old" != "$APK" ]] && rm -f "$old"
 done
 cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$APK"

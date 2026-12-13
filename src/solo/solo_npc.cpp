@@ -657,6 +657,8 @@ void quest_inject(GBContext* ctx, int game, const Symbols& s, const RamLayout& r
 void quest_reset();
 bool quest_engage(GBContext* ctx, int game, const Symbols& s, const RamLayout& ram);
 void quest_test_warp(GBContext* ctx, const Symbols& s);
+void quest_apply_warp(GBContext* ctx, const Symbols& s);
+void quest_trace_pos(GBContext* ctx, const Symbols& s);
 
 /* Texte de la carte redirigé vers notre script (même mécanique que l'appel :
  * DisplayTextID(PHONE_TEXT_ID) -> réceptionniste du Cable Club -> nous). */
@@ -1916,6 +1918,8 @@ extern "C" GBNativeReplaceResult solo_overworld(GBNativeCall* call, int game) {
             g_phone.pending = false;
         }
         quest_test_warp(ctx, s);
+        quest_apply_warp(ctx, s);
+        quest_trace_pos(ctx, s);
         if (!quest_engage(ctx, game, s, layout(s))) phone_check(ctx, game, s, layout(s));
     }
     return gb_native_call_original(call);
@@ -2494,10 +2498,21 @@ void start_quest_battle(GBContext* ctx, const Symbols& s, QuestBattle b) {
 
 /* Téléportation à la fin du dialogue (comme le script de M. Fuji) : la boucle du
  * monde suit le warp n de la carte map ; wLastMap = carte des sorties LAST_MAP. */
-void quest_warp(GBContext* ctx, const Symbols& s, uint8_t map, uint8_t warp, uint8_t last) {
-    gb_write8(ctx, s.hWarpDestinationMap, map);
-    gb_write8(ctx, s.wDestinationWarpID, warp);
-    gb_write8(ctx, s.wLastMap, last);
+/* Téléportation par script. hWarpDestinationMap est en HRAM, partagée avec le
+ * moteur de texte : écrite pendant un dialogue, elle serait écrasée avant que la
+ * boucle du monde ne l'utilise. On la garde donc ici et on l'écrit au prochain
+ * JoypadOverworld (quest_apply_warp), juste avant le test du bit. */
+struct PendingWarp { bool on = false; uint8_t map = 0, warp = 0, last = 0; };
+PendingWarp g_pending_warp;
+void quest_warp(GBContext*, const Symbols&, uint8_t map, uint8_t warp, uint8_t last) {
+    g_pending_warp = {true, map, warp, last};
+}
+void quest_apply_warp(GBContext* ctx, const Symbols& s) {
+    if (!g_pending_warp.on) return;
+    g_pending_warp.on = false;
+    gb_write8(ctx, s.hWarpDestinationMap, g_pending_warp.map);
+    gb_write8(ctx, s.wDestinationWarpID, g_pending_warp.warp);
+    gb_write8(ctx, s.wLastMap, g_pending_warp.last);
     gb_write8(ctx, s.wStatusFlags3, (uint8_t)(gb_read8(ctx, s.wStatusFlags3) | 0x08)); /* BIT_WARP_FROM_CUR_SCRIPT */
 }
 
@@ -2575,6 +2590,19 @@ void quest_test_warp(GBContext* ctx, const Symbols& s) {
     fprintf(stderr, "[SOLO] test : téléportation vers la carte %d (warp %d)\n", m[step], w[step]);
     quest_warp(ctx, s, (uint8_t)m[step], (uint8_t)w[step], (uint8_t)l[step]);
     step++;
+}
+
+/* Débogage (GBSOLO_TRACE_POS=1) : chaque changement de case dans le journal. */
+void quest_trace_pos(GBContext* ctx, const Symbols& s) {
+    static int on = -1, last = -1;
+    if (on < 0) on = getenv("GBSOLO_TRACE_POS") != nullptr;
+    if (!on) return;
+    const int map = gb_read8(ctx, s.wCurMap), x = gb_read8(ctx, s.wXCoord), y = gb_read8(ctx, s.wYCoord);
+    const int key = map << 16 | y << 8 | x;
+    if (key == last) return;
+    last = key;
+    fprintf(stderr, "[POS] carte %d x=%d y=%d cyber=%d coeur=%d sprites=%d\n", map, x, y, g_quest.in_cyber,
+            g_quest.in_core, gb_read8(ctx, s.wNumSprites));
 }
 
 /* --- Qui est là, et quand ---------------------------------------------------- */
@@ -2827,6 +2855,11 @@ int quest_talking_to(GBContext* ctx, int game, const Symbols& s) {
         return QN_LABPC;
     for (int n = 0; n < QN_COUNT; n++)
         if (npc_wanted(ctx, s, (QuestNpc)n) && quest_npc_is(ctx, game, s, who, (QuestNpc)n)) return n;
+    /* labo oublié : l'opérateur et le scientifique restent jusqu'à la sortie,
+     * même une fois les fichiers lus (sinon : textes d'origine de la carte) */
+    if (gb_read8(ctx, s.wCurMap) == MAP_FORGOTTEN_LAB && g_quest.in_lab)
+        for (QuestNpc n : {QN_OPERATOR, QN_SCIENTIST})
+            if (quest_npc_is(ctx, game, s, who, n)) return n;
     return -1;
 }
 bool quest_talking(GBContext* ctx, int game, const Symbols& s) { return quest_talking_to(ctx, game, s) >= 0; }

@@ -104,6 +104,10 @@ target_sources(GBSoloLegacy PRIVATE
 )
 target_include_directories(GBSoloLegacy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/solo ${CMAKE_CURRENT_SOURCE_DIR}/launcher)
 target_link_libraries(GBSoloLegacy PRIVATE gbrt)
+option(SOLO_DEBUG_RED "APK de débogage : Rouge seul, journal dans Download" OFF)
+if(SOLO_DEBUG_RED)
+    target_compile_definitions(GBSoloLegacy PRIVATE SOLO_DEBUG_RED)
+endif()
 
 foreach(game IN LISTS SOLO_GAMES)
     file(GLOB game_sources

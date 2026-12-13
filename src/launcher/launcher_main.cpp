@@ -1819,6 +1819,115 @@ static bool play_trade_animation(int index, const solo::TradeAnimRequest& req, c
     return finished;
 }
 
+#if defined(__ANDROID__) && defined(SOLO_DEBUG_RED)
+/* ------------------------------------------------------------------------ */
+/* APK de débogage (SOLO_DEBUG_RED) : Rouge seul, journal dans Download,      */
+/* trace en cas de plantage (adresses relatives à libmain.so).               */
+/* ------------------------------------------------------------------------ */
+#include <csignal>
+#include <ctime>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <ucontext.h>
+#include <unistd.h>
+namespace debugred {
+static int g_log_fd = 2;
+static void put(const char* s) { if (write(g_log_fd, s, strlen(s)) < 0) {} }
+static void put_hex(uint64_t v) {
+    char b[19] = "0x";
+    for (int i = 0; i < 16; i++) b[2 + i] = "0123456789abcdef"[(v >> (60 - 4 * i)) & 15];
+    b[18] = 0;
+    put(b);
+}
+static void put_addr(const char* label, uint64_t a) {
+    put(label);
+    put_hex(a);
+    Dl_info info;
+    if (a && dladdr((void*)a, &info) && info.dli_fname) {
+        put("  ");
+        const char* slash = strrchr(info.dli_fname, '/');
+        put(slash ? slash + 1 : info.dli_fname);
+        put("+");
+        put_hex(a - (uint64_t)info.dli_fbase);
+        if (info.dli_sname) { put(" "); put(info.dli_sname); }
+    }
+    put("\n");
+}
+static void on_crash(int sig, siginfo_t* si, void* uc_void) {
+    put("\n[CRASH] signal ");
+    char n[8];
+    snprintf(n, sizeof(n), "%d", sig);
+    put(n);
+    put_addr(" adresse fautive ", (uint64_t)si->si_addr);
+#if defined(__aarch64__)
+    const ucontext_t* uc = (const ucontext_t*)uc_void;
+    put_addr("pc ", uc->uc_mcontext.pc);
+    put_addr("lr ", uc->uc_mcontext.regs[30]);
+    put_addr("sp ", uc->uc_mcontext.sp);
+    /* pile d'appels : chaîne des pointeurs de cadre (x29) */
+    uint64_t fp = uc->uc_mcontext.regs[29];
+    for (int i = 0; i < 40 && fp && (fp & 7) == 0; i++) {
+        const uint64_t* frame = (const uint64_t*)fp;
+        const uint64_t next = frame[0], ret = frame[1];
+        put_addr("  #", ret);
+        if (next <= fp) break;
+        fp = next;
+    }
+#else
+    (void)uc_void;
+#endif
+    put("[CRASH] fin\n");
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void install(const std::string& save_dir) {
+    char name[64];
+    const time_t now = time(nullptr);
+    strftime(name, sizeof(name), "GBSolo_log_%Y%m%d_%H%M%S.txt", localtime(&now));
+    const std::string paths[] = {std::string("/storage/emulated/0/Download/") + name,
+                                 std::string("/sdcard/Download/") + name, save_dir + "/" + name};
+    for (const std::string& path : paths) {
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) continue;
+        dup2(fd, 2);
+        dup2(fd, 1);
+        g_log_fd = fd;
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        setvbuf(stdout, nullptr, _IONBF, 0);
+        fprintf(stderr, "[DEBUG] GB Solo Legacy %s, journal : %s\n", GBSOLO_VERSION, path.c_str());
+        break;
+    }
+    Dl_info info;
+    if (dladdr((void*)&install, &info)) put_addr("[DEBUG] libmain chargée, install = ", (uint64_t)(void*)&install);
+    static uint8_t alt_stack[64 * 1024]; /* débordement de pile : le gestionnaire a sa propre pile */
+    stack_t ss = {};
+    ss.ss_sp = alt_stack;
+    ss.ss_size = sizeof(alt_stack);
+    sigaltstack(&ss, nullptr);
+    struct sigaction sa = {};
+    sa.sa_sigaction = on_crash;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP}) sigaction(sig, &sa, nullptr);
+}
+/* Sauvegarde de test (assets/debug/red.sav) copiée si le jeu n'en a pas encore. */
+static void seed_save(const std::string& save_dir) {
+    const std::string dst = save_dir + "/red.sav";
+    std::error_code ec;
+    if (fs::exists(dst, ec)) return;
+    SDL_RWops* rw = SDL_RWFromFile("debug/red.sav", "rb");
+    if (!rw) { fprintf(stderr, "[DEBUG] pas de sauvegarde de test dans l'APK\n"); return; }
+    std::vector<uint8_t> data((size_t)SDL_RWsize(rw));
+    data.resize(SDL_RWread(rw, data.data(), 1, data.size()));
+    SDL_RWclose(rw);
+    if (std::FILE* f = std::fopen(dst.c_str(), "wb")) {
+        std::fwrite(data.data(), 1, data.size(), f);
+        std::fclose(f);
+        fprintf(stderr, "[DEBUG] sauvegarde de test installée (%zu octets)\n", data.size());
+    }
+}
+} // namespace debugred
+#endif
+
 int main(int argc, char* argv[]) {
 #if defined(_WIN32)
     /* Écran à 125 % / 150 % : sans ça Windows étire la fenêtre comme une image (flou). */
@@ -1861,6 +1970,14 @@ int main(int argc, char* argv[]) {
     }
 
     if (!user_save_dir) g_save_dir = resolve_save_dir();
+#if defined(__ANDROID__) && defined(SOLO_DEBUG_RED)
+    debugred::install(g_save_dir);
+    debugred::seed_save(g_save_dir);
+    selected = find_game_by_id("red");
+    /* à chaque lancement : en haut du Cyberespace, devant l'entrée du Cœur */
+    setenv("GBSOLO_TEST_WARP", "83,0,21;119,0,83", 1);
+    setenv("GBSOLO_TRACE_POS", "1", 1);
+#endif
     solo::set_save_dir(g_save_dir);
     solo::cloud::init(g_save_dir);
     if (!user_save_dir) {
@@ -1946,7 +2063,11 @@ int main(int argc, char* argv[]) {
         }
         solo::settings_apply(g_settings, false);
         fprintf(stderr, "[SOLO] Lancement de %s (sauvegardes : %s)\n", g_games[selected].name, g_save_dir.c_str());
+#if defined(__ANDROID__) && defined(SOLO_DEBUG_RED)
+        gb_platform_set_launcher_return_enabled(false); /* pas de lanceur */
+#else
         gb_platform_set_launcher_return_enabled(true);
+#endif
         solo::cloud::set_playing(true);
         int rc = run_game(selected, (int)fwd.size() - 1, fwd.data());
         solo::cloud::set_playing(false);
