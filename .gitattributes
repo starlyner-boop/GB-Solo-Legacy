@@ -1,5 +1,8 @@
-* text=auto
-*.sh text eol=lf
-*.patch text eol=lf
-*.sym text eol=lf
-*.inc text eol=lf
+# Fins de ligne : LF partout (dépôt, copie de travail, archives), même sous
+# Windows avec core.autocrlf=true. Les patchs de scripts/build.sh exigent que
+# les sources aient les mêmes fins de ligne qu'eux.
+* text=auto eol=lf
+# Fichiers Windows : CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf

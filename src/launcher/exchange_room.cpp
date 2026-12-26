@@ -1,14 +1,18 @@
 #include "exchange_room.h"
 
+#include "mon_icons.h"
 #include "solo_convert.h"
 #include "solo_gen3.h"
 #include "solo_store.h"
 
 #include <string.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace solo {
+
+using namespace look;
 
 static Store g_store;
 
@@ -17,13 +21,23 @@ void ExchangeRoom::reload() {
     store_recover(&g_store);
 }
 
-void ExchangeRoom::open(const std::string& message) {
-    focus_ = 0;
-    selected_[0] = selected_[1] = -1;
-    confirming_ = false;
-    message_ = message;
-    message_ok_ = true;
+void ExchangeRoom::open() {
+    picked_[0] = picked_[1] = -1;
+    changed_ = false;
+    scroll_ = Scroll();
     reload();
+}
+
+bool ExchangeRoom::clear_pick() {
+    if (picked_[0] < 0) return false;
+    picked_[0] = picked_[1] = -1;
+    return true;
+}
+
+Id ExchangeRoom::first_id() const {
+    for (int g = 0; g < GAME_COUNT; g++)
+        if (g_store.rec[g].state == REC_DEPOSITED) return make_id("ex.row", g);
+    return 0;
 }
 
 bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* error, TradeAnimRequest* anim) {
@@ -83,247 +97,207 @@ bool ExchangeRoom::commit_trade(int a, int b, const RomSet& roms, std::string* e
     return true;
 }
 
-static std::string mon_title(const GameInfo& gi, int game, const Mon& m) {
+/* Surnom, ou nom de l'espèce. */
+static std::string mon_name(const Mon& m) { return m.gen == 3 ? decode3(m.data + 8, 10) : decode(m.nick, NAME_LENGTH); }
+
+/* Espèce, si le surnom ne la donne pas déjà. */
+static std::string mon_species(const GameInfo& gi, int game, const Mon& m) {
+    if (!gi.available || !gi.rom) return "";
     if (m.gen == 3) {
         Mon3 n;
         const Gen3Rom* r = gen3_rom(game, gi.rom, gi.rom_size);
-        if (!mon3_unpack(m.data, &n)) return "?";
-        const std::string nick = decode3(n.head + 8, 10);
-        if (!r) return nick;
-        const std::string species = n.egg() ? "Egg" : species3_name(gi.rom, gi.rom_size, *r, n.species());
-        return nick == species ? nick : nick + " (" + species + ")";
+        if (!r || !mon3_unpack(m.data, &n)) return "";
+        return n.egg() ? "Egg" : species3_name(gi.rom, gi.rom_size, *r, n.species());
     }
-    std::string nick = decode(m.nick, NAME_LENGTH);
-    std::string species = species_name(game, gi.rom, gi.rom_size, (uint8_t)m.species());
-    std::string s = nick;
-    if (nick != species) s += " (" + species + ")";
-    return s;
+    return species_name(game, gi.rom, gi.rom_size, (uint8_t)m.species());
 }
 
-ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT], float title_scale, const NavInput& nav) {
+/* Échange confirmé : écrit la fiche, puis prépare l'animation (Gen 1 / 2). */
+void ExchangeRoom::trade(int a, int b, const RomSet& roms, ExchangeRoomAction* action) {
+    std::string error;
+    TradeAnimRequest evo;
+    if (!commit_trade(a, b, roms, &error, &evo)) {
+        toast(error, false);
+        return;
+    }
+    changed_ = action->traded = true;
+    if (game_gen(a) == 3 || game_gen(b) == 3) {
+        /* pas d'animation pour la 3e génération : le Pokémon attend au comptoir */
+        toast("Trade complete. Collect each Pok\xC3\xA9mon at the trade counter in its game.");
+        return;
+    }
+    action->start_animation = true;
+    action->anim_game = a;
+    /* L'animation se joue dans le jeu de A : les deux Pokémon doivent être au
+     * format de A (le sien, et celui de B converti). */
+    const Mon& ma = g_store.rec[a].mon;
+    const Mon& mb = g_store.rec[a].recv;
+    action->anim.left_species = ma.species();
+    action->anim.right_species = evo.right_species ? evo.right_species : (uint8_t)mb.species();
+    action->anim.evo[0] = evo.evo[0];
+    action->anim.evo[1] = evo.evo[1];
+    memcpy(action->anim.left_trainer, g_store.rec[a].trainer, NAME_LENGTH);
+    memcpy(action->anim.right_trainer, g_store.rec[b].trainer, NAME_LENGTH);
+    memcpy(action->anim.left_ot, ma.ot, NAME_LENGTH);
+    memcpy(action->anim.right_ot, mb.ot, NAME_LENGTH);
+    memcpy(action->anim.left_otid, ma.otid(), 2);
+    memcpy(action->anim.right_otid, mb.otid(), 2);
+    if (ma.gen == 2) memcpy(action->anim.left_dvs, ma.data + MON2_DVS, 2);
+    if (mb.gen == 2) memcpy(action->anim.right_dvs, mb.data + MON2_DVS, 2);
+}
+
+ExchangeRoomAction ExchangeRoom::draw(const GameInfo games[GAME_COUNT]) {
     ExchangeRoomAction action;
     RomSet roms;
     for (int g = 0; g < GAME_COUNT; g++) {
         roms.rom[g] = games[g].available ? games[g].rom : nullptr;
         roms.size[g] = games[g].rom_size;
     }
+    const Page p = page();
+    page_title(p.head, "Exchange Room", "Trade Pok\xC3\xA9mon you left with a trade receptionist.");
 
-    const int a = selected_[0], b = selected_[1];
-    /* Règle de la Capsule Temporelle : de la 2e vers la 1re génération,
-     * seulement les Pokémon n°1-151 sans attaque de 2e génération. */
-    std::string block;
+    std::vector<int> waiting, ready;
+    for (int g = 0; g < GAME_COUNT; g++) {
+        if (g_store.rec[g].state == REC_DEPOSITED) waiting.push_back(g);
+        if (g_store.rec[g].state == REC_TRADED) ready.push_back(g);
+    }
+
+    /* --- à gauche : Pokémon laissés au comptoir, puis ceux à récupérer --- */
+    const float lw = compact ? 300.0f : 380.0f, gap = compact ? 12.0f : 20.0f;
+    const Rect list = {p.body.x, p.body.y, lw, p.body.h};
+    const Type foot = compact ? kNote : kFoot;
+    const std::string help = waiting.empty()
+                                 ? "Nothing is waiting. Talk to the trade receptionist in any game to leave a Pok\xC3\xA9mon here."
+                                 : "To add one, talk to the trade receptionist in any game.";
+    const float rh = row_h() + (compact ? 2.0f : 8.0f), pad = 16.0f;
+    const float help_h = text_wrap(foot, {0, 0, lw - 2 * pad, 0}, LEFT, 0, help, false);
+    float total = (float)waiting.size() * rh + 8.0f + help_h + 18.0f;
+    if (!ready.empty()) total += 18.0f + 10.0f + (float)ready.size() * rh;
+    zone(10);
+    float y = scroll_begin(scroll_, list, total, 8.0f);
+    auto card = [&](const std::vector<int>& rows, bool collect) {
+        if (rows.empty()) return;
+        box({list.x, y, lw, rh * (float)rows.size()}, T.cell, compact ? 18.0f : 22.0f);
+        for (size_t i = 0; i < rows.size(); i++, y += rh) {
+            const int g = rows[i];
+            const Record& rec = g_store.rec[g];
+            const Mon& m = collect ? rec.recv : rec.mon;
+            const Rect r = {list.x, y, lw, rh};
+            const bool on = !collect && (picked_[0] == g || picked_[1] == g);
+            const Id id = make_id(collect ? "ex.ready" : "ex.row", g);
+            Hit hit;
+            if (!collect) hit = item(id, r);
+            row_bg(r, hit, on, i == 0);
+            const bool pic = mon_icons::draw(mon_icons::slot_of(g, m), {r.x + 12.0f, r.cy() - 20.0f, 40.0f, 40.0f});
+            const float tx = r.x + (pic ? 62.0f : pad), tw = r.r() - tx - (on ? 84.0f : pad);
+            const std::string sub = collect ? std::string("Collect it in ") + art(g).name
+                                            : "Level " + std::to_string(m.level()) + ", " + art(g).name;
+            row_text({tx, r.y, tw, r.h}, printable(mon_name(m)), sub, T.ink, on);
+            if (on) {
+                icon(I_CHECK, r.r() - 72.0f, r.cy(), T.ink, 18.0f);
+                text_in(kFootB, {r.r() - 60.0f, r.y, 46.0f, r.h}, LEFT, T.ink, "Picked");
+            }
+            if (hit.click) {
+                if (picked_[0] == g) {
+                    picked_[0] = picked_[1];
+                    picked_[1] = -1;
+                } else if (picked_[1] == g) {
+                    picked_[1] = -1;
+                } else if (picked_[0] < 0) {
+                    picked_[0] = g;
+                } else {
+                    if (picked_[1] >= 0) picked_[0] = picked_[1]; /* un 3e choix remplace le plus ancien */
+                    picked_[1] = g;
+                }
+            }
+        }
+    };
+    card(waiting, false);
+    y += 8.0f;
+    text_wrap(foot, {list.x + pad, y, lw - 2 * pad, help_h}, LEFT, T.ink2, help);
+    y += help_h + 18.0f;
+    if (!ready.empty()) {
+        text(kNoteB, list.x + pad, y - 6.0f, T.ink2, "Ready to collect");
+        y += 18.0f + 4.0f;
+        card(ready, true);
+    }
+    scroll_end();
+
+    /* --- à droite : les deux Pokémon choisis --- */
+    const int a = picked_[0], b = picked_[1];
+    const Rect area = {list.r() + gap, p.body.y, p.body.r() - list.r() - gap, p.body.h};
+    const float slot_h = compact ? 158.0f : 300.0f, mid = compact ? 36.0f : 64.0f, mgap = compact ? 8.0f : 12.0f;
+    const float msg_h = compact ? 34.0f : 40.0f, btn_h = compact ? 44.0f : 52.0f;
+    const float block = slot_h + (compact ? 8.0f : 24.0f) + btn_h + (compact ? 6.0f : 12.0f) + msg_h;
+    float sy = area.y + std::max(0.0f, (area.h - block) * 0.5f);
+    const float sw = std::min(340.0f, (area.w - mid - 2 * mgap) * 0.5f);
+    const float sx = area.x + (area.w - 2 * sw - mid - 2 * mgap) * 0.5f;
+    for (int i = 0; i < 2; i++) {
+        const Rect r = {sx + (float)i * (sw + mid + 2 * mgap), sy, sw, slot_h};
+        const int g = picked_[i];
+        if (g < 0) {
+            dashed(r, T.line, 22.0f);
+            text_in(kSec, r.in(12.0f, 0), CENTER, T.ink2, i == 0 ? "Pick a Pok\xC3\xA9mon" : "Pick another one");
+            continue;
+        }
+        box(r, T.cell, 22.0f);
+        const Mon& m = g_store.rec[g].mon;
+        const home::Slot s = mon_icons::slot_of(g, m);
+        const float pic = compact ? 64.0f : 128.0f;
+        const Type name = compact ? Type{SEMI, 18, 22} : Type{SEMI, 22, 28};
+        const std::string nick = printable(mon_name(m)), species = printable(mon_species(games[g], g, m));
+        const bool two = species != nick && !species.empty();
+        const float th = name.lh + (compact ? 18.0f : 20.0f) * (two ? 2.0f : 1.0f);
+        const bool has_pic = mon_icons::available() && !s.egg;
+        float ty = r.y + (r.h - th - (has_pic ? pic + 6.0f : 0.0f)) * 0.5f;
+        if (has_pic) {
+            mon_icons::draw_front(s, {r.cx() - pic * 0.5f, ty, pic, pic});
+            ty += pic + 6.0f;
+        }
+        const Rect line = {r.x + 12.0f, ty, r.w - 24.0f, name.lh};
+        text_in(name, line, CENTER, T.ink, nick);
+        const Type sub = compact ? kNote : kSec;
+        ty += name.lh;
+        if (two) {
+            text_in(sub, {line.x, ty, line.w, sub.lh}, CENTER, T.ink2, species);
+            ty += sub.lh;
+        }
+        text_in(sub, {line.x, ty, line.w, sub.lh}, CENTER, T.ink2,
+                "Level " + std::to_string(m.level()) + ", from " + art(g).name);
+        if (home::mon_shiny(s)) {
+            const float w = text_w(kTinyB, "Shiny") + 20.0f;
+            icon(I_SPARK, r.r() - w - 6.0f, r.y + 20.0f, T.ink, 14.0f);
+            text(kTinyB, r.r() - w + 4.0f, r.y + 12.0f, T.ink, "Shiny");
+        }
+    }
+    icon(I_EXCHANGE, sx + sw + mgap + mid * 0.5f, sy + slot_h * 0.5f, T.ink, compact ? 28.0f : 40.0f);
+
+    /* règle qui empêche l'échange (Capsule Temporelle, Pokédex...) */
+    std::string block_why;
     if (a >= 0 && b >= 0) {
         std::string why;
         if (!can_trade(g_store.rec[a], a, g_store.rec[b], b, roms, &why))
-            block = mon_title(games[a], a, g_store.rec[a].mon) + " cannot go to " + game_display_name(b) + ": " + why + ".";
+            block_why = mon_name(g_store.rec[a].mon) + " can\xE2\x80\x99t go to " + art(b).name + ": " + why + ".";
         else if (!can_trade(g_store.rec[b], b, g_store.rec[a], a, roms, &why))
-            block = mon_title(games[b], b, g_store.rec[b].mon) + " cannot go to " + game_display_name(a) + ": " + why + ".";
+            block_why = mon_name(g_store.rec[b].mon) + " can\xE2\x80\x99t go to " + art(a).name + ": " + why + ".";
     }
-    /* Boutons du bas : [Trade / Confirm] [Cancel] [Back], ou moins. */
-    const bool can_trade = a >= 0 && b >= 0 && block.empty();
-    std::vector<int> buttons; /* 0 = trade, 1 = cancel, 2 = back */
-    if (can_trade) buttons = {0, 1, 2};
-    else if (a >= 0) buttons = {1, 2};
-    else buttons = {2};
-    if (focus_ >= GAME_COUNT + (int)buttons.size()) focus_ = GAME_COUNT + (int)buttons.size() - 1;
+    const bool ok = a >= 0 && b >= 0 && block_why.empty();
+    sy += slot_h + (compact ? 8.0f : 24.0f);
+    zone(11);
+    const float bw = compact ? 160.0f : 200.0f;
+    if (button(make_id("ex.trade"), {area.cx() - bw * 0.5f, sy, bw, btn_h}, "Trade", GO, ok, I_NONE, kBodyB, compact ? 14.0f : 17.0f)) {
+        const std::string na = printable(mon_name(g_store.rec[a].mon)), nb = printable(mon_name(g_store.rec[b].mon));
+        confirm_.open("Trade " + na + " for " + nb + "?",
+                      na + " goes to " + art(b).name + " and " + nb + " goes to " + art(a).name + ". You can\xE2\x80\x99t undo this.",
+                      "Trade", GO);
+    }
+    sy += btn_h + (compact ? 6.0f : 12.0f);
+    const Type mt = compact ? kNote : kSec;
+    if (!block_why.empty()) text_wrap(mt, {area.x + 8.0f, sy, area.w - 16.0f, msg_h}, CENTER, T.bad, printable(block_why));
 
-    /* navigation : 2 rangées de 3 emplacements, puis la rangée de boutons */
-    /* rangées : Gen 1 (3), Gen 2 (3), Gen 3 (5) */
-    static const int kRowStart[3] = {0, GAME_GOLD, GAME_RUBY}, kRowLen[3] = {3, 3, 5};
-    auto row_of = [](int g) { return g >= GAME_RUBY ? 2 : g >= GAME_GOLD ? 1 : 0; };
-    auto slot = [&](int row, int col) { return kRowStart[row] + (col < kRowLen[row] ? col : kRowLen[row] - 1); };
-    if (nav.left) {
-        if (focus_ < GAME_COUNT) {
-            const int r = row_of(focus_), c = focus_ - kRowStart[r];
-            focus_ = kRowStart[r] + (c + kRowLen[r] - 1) % kRowLen[r];
-        } else if (focus_ > GAME_COUNT) {
-            focus_--;
-        }
-    }
-    if (nav.right) {
-        if (focus_ < GAME_COUNT) {
-            const int r = row_of(focus_), c = focus_ - kRowStart[r];
-            focus_ = kRowStart[r] + (c + 1) % kRowLen[r];
-        } else if (focus_ + 1 < GAME_COUNT + (int)buttons.size()) {
-            focus_++;
-        }
-    }
-    if (nav.down) {
-        if (focus_ < GAME_COUNT) {
-            const int r = row_of(focus_);
-            focus_ = r < 2 ? slot(r + 1, focus_ - kRowStart[r]) : GAME_COUNT;
-        }
-    }
-    if (nav.up) {
-        if (focus_ >= GAME_COUNT) focus_ = GAME_RUBY;
-        else if (row_of(focus_) > 0) focus_ = slot(row_of(focus_) - 1, focus_ - kRowStart[row_of(focus_)]);
-    }
-    if (nav.back) {
-        if (a >= 0) {
-            selected_[0] = selected_[1] = -1;
-            confirming_ = false;
-        } else {
-            action.back = true;
-        }
-    }
-    auto toggle_slot = [&](int g) {
-        if (!games[g].available || g_store.rec[g].state != REC_DEPOSITED || confirming_) return;
-        if (selected_[0] == g) {
-            selected_[0] = selected_[1];
-            selected_[1] = -1;
-        } else if (selected_[1] == g) {
-            selected_[1] = -1;
-        } else if (selected_[0] < 0) {
-            selected_[0] = g;
-        } else {
-            selected_[1] = g;
-        }
-        message_.clear();
-        if (selected_[0] >= 0 && selected_[1] >= 0) focus_ = GAME_COUNT; /* aller au bouton Trade */
-    };
-    auto press_button = [&](int which) {
-        if (which == 2) {
-            action.back = true;
-        } else if (which == 1) {
-            selected_[0] = selected_[1] = -1;
-            confirming_ = false;
-        } else if (!confirming_) {
-            confirming_ = true;
-        } else {
-            std::string error;
-            TradeAnimRequest evo;
-            if (commit_trade(a, b, roms, &error, &evo) && (game_gen(a) == 3 || game_gen(b) == 3)) {
-                /* pas d'animation pour la 3e génération : le Pokémon attend au comptoir */
-                message_ = "Trade done! Collect each Pokémon from the desk in its game.";
-                message_ok_ = true;
-            } else if (error.empty()) {
-                action.start_animation = true;
-                action.anim_game = a;
-                /* L'animation se joue dans le jeu de A : les deux Pokémon
-                 * doivent être au format de A (le sien, et celui de B converti). */
-                const Mon& ma = g_store.rec[a].mon;
-                const Mon& mb = g_store.rec[a].recv;
-                action.anim.left_species = ma.species();
-                action.anim.right_species = evo.right_species ? evo.right_species : (uint8_t)mb.species();
-                action.anim.evo[0] = evo.evo[0];
-                action.anim.evo[1] = evo.evo[1];
-                memcpy(action.anim.left_trainer, g_store.rec[a].trainer, NAME_LENGTH);
-                memcpy(action.anim.right_trainer, g_store.rec[b].trainer, NAME_LENGTH);
-                memcpy(action.anim.left_ot, ma.ot, NAME_LENGTH);
-                memcpy(action.anim.right_ot, mb.ot, NAME_LENGTH);
-                memcpy(action.anim.left_otid, ma.otid(), 2);
-                memcpy(action.anim.right_otid, mb.otid(), 2);
-                if (ma.gen == 2) memcpy(action.anim.left_dvs, ma.data + MON2_DVS, 2);
-                if (mb.gen == 2) memcpy(action.anim.right_dvs, mb.data + MON2_DVS, 2);
-            } else {
-                message_ = error;
-                message_ok_ = false;
-            }
-            selected_[0] = selected_[1] = -1;
-            confirming_ = false;
-        }
-    };
-    if (nav.accept) {
-        if (focus_ < GAME_COUNT) toggle_slot(focus_);
-        else press_button(buttons[focus_ - GAME_COUNT]);
-    }
-
-    /* --- dessin --- */
-    const float k = breath(ImGui::GetTime());
-    title_begin(title_scale);
-    ImGui::TextUnformatted("Exchange Room");
-    title_end();
-    ImGui::TextDisabled("Leave a Pok\xC3\xA9mon with a trade receptionist, then pick two of them here.");
-    ImGui::Spacing();
-    ImGui::Spacing();
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float spacing = 26.0f;
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float spacing_y = 16.0f;
-    const float card_w = (avail - spacing * 4) / 5;
-    float card_h = (ImGui::GetContentRegionAvail().y - 150.0f - spacing_y * 2) / 3;
-    if (card_h < 120.0f) card_h = 120.0f;
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const ImU32 text_col = ImGui::GetColorU32(ImGuiCol_Text);
-    const ImU32 dim_col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-
-    for (int g = 0; g < GAME_COUNT; g++) {
-        const GameInfo& gi = games[g];
-        const Record& r = g_store.rec[g];
-        const bool selected = selected_[0] == g || selected_[1] == g;
-        const int row = g >= GAME_RUBY ? 2 : g >= GAME_GOLD ? 1 : 0;
-        const int col = g - (row == 2 ? GAME_RUBY : row == 1 ? GAME_GOLD : 0);
-        const ImVec2 min(origin.x + col * (card_w + spacing), origin.y + row * (card_h + spacing_y));
-        const ImVec2 max(min.x + card_w, min.y + card_h);
-        dl->AddRectFilled(min, max, solo::card(selected ? 16 : 7), 12.0f);
-        if (selected) dl->AddRect(min, max, solo::ink(gi.accent), 12.0f, 0, 2.5f);
-        if (focus_ == g) draw_neon(dl, min, max, gi.accent, 12.0f, k);
-        if (ImGui::IsMouseHoveringRect(min, max) && ImGui::IsMouseClicked(0)) { /* tap / clic */
-            focus_ = g;
-            toggle_slot(g);
-        }
-
-        float y = min.y + 16.0f;
-        auto line = [&](const std::string& t, ImU32 col, float scale) {
-            text_centered(dl, min.x, card_w, y, col, t.c_str(), scale);
-            y += ImGui::GetFontSize() * scale + 8.0f;
-        };
-        line(game_display_name(g), solo::ink(gi.accent), 1.1f);
-        y += 6.0f;
-        if (!gi.available) {
-            line("Not installed", dim_col, 1.0f);
-        } else if (r.state == REC_DEPOSITED) {
-            line(mon_title(gi, g, r.mon), text_col, 1.2f);
-            line("Lv. " + std::to_string(r.mon.level()) + "  \xC2\xB7  " + (game_gen(g) == 3 ? decode3(r.trainer, 8) : decode(r.trainer, NAME_LENGTH)), dim_col, 1.0f);
-            y = max.y - 34.0f;
-            line(selected ? "Selected" : "Ready to trade",
-                 selected ? solo::ink(gi.accent) : solo::kGood, 1.0f);
-        } else if (r.state == REC_TRADED) {
-            line(mon_title(gi, g, r.recv), text_col, 1.2f);
-            line(std::string("from ") + (r.recv_from >= 0 ? game_display_name(r.recv_from) : "?"), dim_col, 1.0f);
-            y = max.y - 34.0f;
-            line("Collect it in game", solo::kWarn, 1.0f);
-        } else {
-            y = min.y + card_h * 0.45f;
-            line("Empty", dim_col, 1.0f);
-        }
-    }
-
-    /* message + boutons */
-    float y = origin.y + 3 * (card_h + spacing_y) + 4.0f;
-    std::string info;
-    ImU32 info_col = dim_col;
-    if (!block.empty()) {
-        info = block;
-        info_col = solo::kBad;
-    } else if (a >= 0 && b >= 0) {
-        info = mon_title(games[a], a, g_store.rec[a].mon) + "   \xE2\x86\x94   " + mon_title(games[b], b, g_store.rec[b].mon);
-        info_col = text_col;
-        if (confirming_) info += "      This trade is final.";
-    } else if (!message_.empty()) {
-        info = message_;
-        info_col = message_ok_ ? solo::kGood : solo::kBad;
-    } else {
-        info = "Select two Pok\xC3\xA9mon to trade.";
-    }
-    dl->AddText(ImVec2(origin.x, y), info_col, info.c_str());
-    y += ImGui::GetTextLineHeight() + 18.0f;
-
-    float x = origin.x;
-    for (size_t i = 0; i < buttons.size(); i++) {
-        const char* label = buttons[i] == 0 ? (confirming_ ? "Confirm trade" : "Trade") : buttons[i] == 1 ? "Cancel" : "Back";
-        const ImVec2 ts = ImGui::CalcTextSize(label);
-        const ImVec2 bmin(x, y), bmax(x + ts.x + 48.0f, y + ts.y + 18.0f);
-        const ImVec4 col = buttons[i] == 0 ? ImVec4(0.30f, 0.78f, 0.62f, 1.0f) : ImVec4(0.60f, 0.64f, 0.74f, 1.0f);
-        dl->AddRectFilled(bmin, bmax, solo::card(10), 10.0f);
-        if (focus_ == GAME_COUNT + (int)i) draw_neon(dl, bmin, bmax, col, 10.0f, k);
-        if (ImGui::IsMouseHoveringRect(bmin, bmax) && ImGui::IsMouseClicked(0)) {
-            focus_ = GAME_COUNT + (int)i;
-            press_button(buttons[i]);
-        }
-        dl->AddText(ImVec2(x + 24.0f, y + 9.0f), text_col, label);
-        x = bmax.x + 22.0f;
+    if (confirm_.active() && confirm_.draw() == Dialog::CONFIRMED) {
+        trade(a, b, roms, &action);
+        picked_[0] = picked_[1] = -1;
     }
     return action;
 }

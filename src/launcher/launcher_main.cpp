@@ -1,9 +1,10 @@
 /*
  * GB Solo Legacy — lanceur multi-versions.
  *
- * Accueil : une carte par version (Rouge, Bleu, Jaune) + l'Exchange Room.
- * Toutes les sauvegardes sont regroupées dans un seul dossier "saves/"
- * (à côté de l'exécutable sur PC), avec le fichier des échanges.
+ * Quatre onglets : Library (les jeux installés), Exchange (échanges entre les
+ * sauvegardes), Boxes (Legacy Home) et Options. L'apparence et les contrôles
+ * sont dans look.h. Toutes les sauvegardes sont regroupées dans un seul dossier
+ * "saves/" (à côté de l'exécutable sur PC), avec le fichier des échanges.
  */
 #if !defined(__ANDROID__)
 #define SDL_MAIN_HANDLED /* Android : main devient SDL_main, appelé par SDLActivity */
@@ -55,11 +56,13 @@ void crystal__gb_dispatch_call(GBContext* ctx, uint16_t addr);
 
 #include <SDL.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <ctype.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -69,24 +72,22 @@ bool solo_run_and_wait(const std::wstring& exe, const std::wstring& args, const 
                        const std::wstring& env_value);
 #endif
 
+#include "cloud.h"
+#include "dialog.h"
 #include "exchange_room.h"
-#include "legacy_home.h"
-#include "solo_dexsync.h"
-#include "platform_sdl.h"
+#include "gba_player.h"
 #include "imgui.h"
-#include "backends/imgui_impl_sdl2.h"
-#include "backends/imgui_impl_sdlrenderer2.h"
+#include "legacy_home.h"
+#include "library.h"
+#include "look.h"
+#include "mon_icons.h"
+#include "platform_sdl.h"
+#include "settings.h"
+#include "shader.h"
 #include "solo_gen1.h"
+#include "solo_gen3.h"
 #include "solo_npc.h"
 #include "solo_store.h"
-#include "solo_gen3.h"
-#include "settings.h"
-#include "ui.h"
-#include "gba_player.h"
-#include "cloud.h"
-#include "confirm.h"
-#include "../third_party/stb_image.h"
-#include "shader.h"
 #include "version.h"
 
 #if defined(__ANDROID__)
@@ -101,9 +102,7 @@ typedef int (*GameMainFn)(int argc, char* argv[]);
 
 struct SoloGame {
     int game;              /* solo::GAME_* */
-    const char* name;      /* nom affiché */
-    const char* subtitle;
-    ImVec4 accent;
+    const char* name;      /* pour --list-games ; le lanceur affiche look::art() */
     GameMainFn main_fn;
     const uint8_t* rom;
     const size_t* rom_size;
@@ -111,38 +110,24 @@ struct SoloGame {
     void (*dispatch_call)(GBContext*, uint16_t);
 };
 
-static const ImVec4 kAccent[solo::GB_GAME_COUNT] = {
-    ImVec4(0.86f, 0.20f, 0.20f, 1.0f),
-    ImVec4(0.22f, 0.42f, 0.88f, 1.0f),
-    ImVec4(0.96f, 0.78f, 0.16f, 1.0f),
-    ImVec4(0.85f, 0.66f, 0.22f, 1.0f),
-    ImVec4(0.70f, 0.74f, 0.80f, 1.0f),
-    ImVec4(0.40f, 0.72f, 0.92f, 1.0f),
-};
-static const ImVec4 kExchangeAccent(0.30f, 0.78f, 0.62f, 1.0f);
-
 static SoloGame g_games[] = {
 #ifdef PS_HAS_RED
-    {solo::GAME_RED, "Pokémon Red Version", "Game Boy · 1996", kAccent[0], red_main, red__rom_data, &red__rom_size, red__gb_dispatch, red__gb_dispatch_call},
+    {solo::GAME_RED, "Pokémon Red Version", red_main, red__rom_data, &red__rom_size, red__gb_dispatch, red__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_BLUE
-    {solo::GAME_BLUE, "Pokémon Blue Version", "Game Boy · 1996", kAccent[1], blue_main, blue__rom_data, &blue__rom_size, blue__gb_dispatch, blue__gb_dispatch_call},
+    {solo::GAME_BLUE, "Pokémon Blue Version", blue_main, blue__rom_data, &blue__rom_size, blue__gb_dispatch, blue__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_YELLOW
-    {solo::GAME_YELLOW, "Pokémon Yellow Version", "Game Boy Color · 1998", kAccent[2], yellow_main, yellow__rom_data,
-     &yellow__rom_size, yellow__gb_dispatch, yellow__gb_dispatch_call},
+    {solo::GAME_YELLOW, "Pokémon Yellow Version", yellow_main, yellow__rom_data, &yellow__rom_size, yellow__gb_dispatch, yellow__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_GOLD
-    {solo::GAME_GOLD, "Pokémon Gold Version", "Game Boy Color · 2000", kAccent[3], gold_main, gold__rom_data, &gold__rom_size,
-     gold__gb_dispatch, gold__gb_dispatch_call},
+    {solo::GAME_GOLD, "Pokémon Gold Version", gold_main, gold__rom_data, &gold__rom_size, gold__gb_dispatch, gold__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_SILVER
-    {solo::GAME_SILVER, "Pokémon Silver Version", "Game Boy Color · 2000", kAccent[4], silver_main, silver__rom_data,
-     &silver__rom_size, silver__gb_dispatch, silver__gb_dispatch_call},
+    {solo::GAME_SILVER, "Pokémon Silver Version", silver_main, silver__rom_data, &silver__rom_size, silver__gb_dispatch, silver__gb_dispatch_call},
 #endif
 #ifdef PS_HAS_CRYSTAL
-    {solo::GAME_CRYSTAL, "Pokémon Crystal Version", "Game Boy Color · 2001", kAccent[5], crystal_main, crystal__rom_data,
-     &crystal__rom_size, crystal__gb_dispatch, crystal__gb_dispatch_call},
+    {solo::GAME_CRYSTAL, "Pokémon Crystal Version", crystal_main, crystal__rom_data, &crystal__rom_size, crystal__gb_dispatch, crystal__gb_dispatch_call},
 #endif
 };
 static const int g_game_count = (int)(sizeof(g_games) / sizeof(g_games[0]));
@@ -252,50 +237,6 @@ static std::string resolve_save_dir(void) {
     return dir.lexically_normal().string();
 }
 
-struct CardStatus {
-    bool has_save = false;
-    std::string save_line;   /* « Sauvegarde : NOM · date » */
-    std::string id_line;     /* « ID dresseur : 12345 » */
-    std::string badge;      /* notification d'échange */
-    bool badge_ready = false;
-};
-
-static std::string file_date(const fs::path& path) {
-    std::error_code ec;
-    auto ftime = fs::last_write_time(path, ec);
-    auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-        ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
-    time_t t = std::chrono::system_clock::to_time_t(sys);
-    char buf[64];
-    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", localtime(&t));
-    return buf;
-}
-
-static CardStatus read_card_status(const SoloGame& g, const solo::Store& store) {
-    CardStatus st;
-    std::vector<uint8_t> sram;
-    const std::string path = solo::sav_path(g.game);
-    std::string trainer;
-    unsigned id = 0;
-    if (solo::read_sav(path, &sram) && solo::sram_trainer(g.game, sram.data(), &trainer, &id)) {
-        st.has_save = true;
-        st.save_line = "Save: " + trainer + " · " + file_date(path);
-        char buf[32];
-        snprintf(buf, sizeof(buf), "Trainer ID: %05u", id);
-        st.id_line = buf;
-    } else {
-        st.save_line = "New game";
-    }
-    const solo::Record& r = store.rec[g.game];
-    if (r.state == solo::REC_TRADED) {
-        st.badge = "Trade ready: " + solo::decode(r.recv.nick, solo::NAME_LENGTH) + " is waiting!";
-        st.badge_ready = true;
-    } else if (r.state == solo::REC_DEPOSITED) {
-        st.badge = "Waiting for trade: " + solo::decode(r.mon.nick, solo::NAME_LENGTH);
-    }
-    return st;
-}
-
 /* ------------------------------------------------------------------------ */
 /* 3e génération (GBA, recompilée par gba-recomp)                            */
 /* ------------------------------------------------------------------------ */
@@ -305,15 +246,9 @@ static CardStatus read_card_status(const SoloGame& g, const solo::Store& store) 
 struct GbaGame {
     const char* id;
     const char* name;
-    const char* subtitle;
-    ImVec4 accent;
 };
 static const GbaGame kGba[] = {
-    {"ruby", "Ruby", "Pokémon · GBA · 2003", ImVec4(0.80f, 0.16f, 0.28f, 1.0f)},
-    {"sapphire", "Sapphire", "Pokémon · GBA · 2003", ImVec4(0.18f, 0.38f, 0.82f, 1.0f)},
-    {"emerald", "Emerald", "Pokémon · GBA · 2005", ImVec4(0.14f, 0.64f, 0.42f, 1.0f)},
-    {"firered", "FireRed", "Pokémon · GBA · 2004", ImVec4(0.92f, 0.42f, 0.14f, 1.0f)},
-    {"leafgreen", "LeafGreen", "Pokémon · GBA · 2004", ImVec4(0.40f, 0.72f, 0.24f, 1.0f)},
+    {"ruby", "Ruby"}, {"sapphire", "Sapphire"}, {"emerald", "Emerald"}, {"firered", "FireRed"}, {"leafgreen", "LeafGreen"},
 };
 static const int kGbaCount = (int)(sizeof(kGba) / sizeof(kGba[0]));
 
@@ -374,36 +309,6 @@ static bool gba_trainer(const std::vector<uint8_t>& sav, std::string* name, unsi
     if (name) *name = n;
     if (id) *id = (unsigned)(d[0x0A] | (d[0x0B] << 8));
     return true;
-}
-
-static CardStatus read_gba_status(int k, const solo::Store& store) {
-    CardStatus st;
-    const fs::path sav = fs::path(g_save_dir) / (std::string(kGba[k].id) + ".sav");
-    std::vector<uint8_t> data;
-    if (std::FILE* f = std::fopen(sav.string().c_str(), "rb")) {
-        data.resize(0x20000);
-        data.resize(std::fread(data.data(), 1, data.size(), f));
-        std::fclose(f);
-    }
-    std::string trainer;
-    unsigned id = 0;
-    if (gba_trainer(data, &trainer, &id)) {
-        st.has_save = true;
-        st.save_line = "Save: " + trainer + " · " + file_date(sav);
-        char buf[32];
-        snprintf(buf, sizeof(buf), "Trainer ID: %05u", id);
-        st.id_line = buf;
-    } else {
-        st.save_line = "New game";
-    }
-    const solo::Record& r = store.rec[solo::GAME_RUBY + k];
-    if (r.state == solo::REC_TRADED) {
-        st.badge = "Trade ready: " + solo::decode3(r.recv.nick, 10) + " is waiting!";
-        st.badge_ready = true;
-    } else if (r.state == solo::REC_DEPOSITED) {
-        st.badge = "Waiting for trade: " + solo::decode3(r.mon.nick, 10);
-    }
-    return st;
 }
 
 /* Fichiers de sauvegarde d'un jeu présents dans saves/ (« red.sav », « crystal.rtc »...). */
@@ -603,376 +508,36 @@ static void run_gba_game(int k) {
 }
 
 /* ------------------------------------------------------------------------ */
-/* Interface                                                                 */
+/* Bibliothèque : état de chaque partie                                      */
 /* ------------------------------------------------------------------------ */
-
-static void apply_style(void) {
-    ImGui::StyleColorsDark();
-    ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowRounding = 0.0f;
-    s.ChildRounding = 14.0f;
-    s.FrameRounding = 10.0f;
-    s.WindowPadding = ImVec2(28.0f, 24.0f);
-    s.FramePadding = ImVec2(16.0f, 10.0f);
-    s.ItemSpacing = ImVec2(14.0f, 14.0f);
-    s.WindowBorderSize = 0.0f;
-    s.ChildBorderSize = 0.0f;
-    ImVec4* c = s.Colors;
-    const ImVec4 ink(0.165f, 0.118f, 0.047f, 1.0f), cream(1.0f, 0.98f, 0.925f, 0.85f);
-    c[ImGuiCol_Text] = ink;
-    c[ImGuiCol_TextDisabled] = ImVec4(ink.x, ink.y, ink.z, 0.62f);
-    c[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f); /* fond jaune + motif dessinés dessous */
-    c[ImGuiCol_ChildBg] = cream;
-    c[ImGuiCol_PopupBg] = ImVec4(1.0f, 0.97f, 0.89f, 1.0f);
-    c[ImGuiCol_FrameBg] = cream;
-    c[ImGuiCol_Button] = cream;
-    c[ImGuiCol_ButtonHovered] = ImVec4(1.0f, 1.0f, 1.0f, 0.95f);
-    c[ImGuiCol_ButtonActive] = ImVec4(1.0f, 0.95f, 0.80f, 1.0f);
-    c[ImGuiCol_Separator] = ImVec4(ink.x, ink.y, ink.z, 0.25f);
-    c[ImGuiCol_NavHighlight] = ink;
+static time_t file_time(const fs::path& path) {
+    std::error_code ec;
+    const fs::file_time_type ft = fs::last_write_time(path, ec);
+    if (ec) return 0;
+    return std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        ft - fs::file_time_type::clock::now() + std::chrono::system_clock::now()));
 }
 
-ImFont* solo::g_font_big = NULL;
-
-/* Fichiers de l'interface (police, motif) : dossier ui/ à côté de l'exe,
- * ou assets/ui de l'APK. */
-static bool read_ui_file(const char* name, std::string* out) {
-#if defined(__ANDROID__)
-    const std::string path = std::string("ui/") + name;
-#else
-    char* base = SDL_GetBasePath();
-    const std::string path = std::string(base ? base : "") + "ui/" + name;
-    if (base) SDL_free(base);
-#endif
-    SDL_RWops* rw = SDL_RWFromFile(path.c_str(), "rb");
-    if (!rw) return false;
-    out->clear();
-    char buf[16384];
-    size_t n;
-    while ((n = SDL_RWread(rw, buf, 1, sizeof(buf))) > 0) out->append(buf, n);
-    SDL_RWclose(rw);
-    return !out->empty();
+/* « Last saved today. », « Last saved December 12. » */
+static std::string last_saved(time_t t) {
+    static const char* const month[12] = {"January", "February", "March",     "April",   "May",      "June",
+                                          "July",    "August",   "September", "October", "November", "December"};
+    if (t == 0) return std::string();
+    const time_t now = time(NULL);
+    struct tm a = *localtime(&t), b = *localtime(&now);
+    const int mon = a.tm_mon, day = a.tm_mday, year = a.tm_year, this_year = b.tm_year;
+    for (struct tm* d : {&a, &b}) { /* midi : les changements d'heure ne décalent pas le jour */
+        d->tm_hour = 12;
+        d->tm_min = d->tm_sec = 0;
+        d->tm_isdst = -1;
+    }
+    const long days = lround(difftime(mktime(&b), mktime(&a)) / 86400.0);
+    if (days == 0) return "Last saved today.";
+    if (days == 1) return "Last saved yesterday.";
+    std::string s = std::string("Last saved ") + month[mon % 12] + " " + std::to_string(day);
+    if (year != this_year) s += ", " + std::to_string(1900 + year);
+    return s + ".";
 }
-
-/* --- Fond : jaune #FFD33E et motif qui défile en diagonale, en boucle --- */
-namespace backdrop {
-constexpr float kMotifW = 58.0f;           /* largeur du motif (px logiques) */
-constexpr float kDx = 100.0f, kDy = 70.0f;  /* pas de la grille, rangées décalées */
-constexpr float kSpeed = 16.0f;            /* px logiques par seconde */
-const ImU32 kTint = IM_COL32(232, 170, 0, 140);
-
-static std::vector<uint8_t> g_src; /* masque RGBA d'origine */
-static int g_sw = 0, g_sh = 0;
-static bool g_tried = false;
-static SDL_Texture* g_tex = NULL;
-static float g_tex_scale = 0.0f;
-static int g_tw = 0, g_th = 0;
-
-static void destroy() {
-    if (g_tex) SDL_DestroyTexture(g_tex);
-    g_tex = NULL;
-    g_tex_scale = 0.0f;
-}
-
-/* texture du motif à la taille exacte à l'écran (rééchantillonnage 4x4) */
-static void build(SDL_Renderer* renderer, float scale) {
-    destroy();
-    g_tex_scale = scale;
-    if (!g_tried) {
-        g_tried = true;
-        std::string png;
-        int n = 0;
-        if (read_ui_file("motif.png", &png)) {
-            unsigned char* px = stbi_load_from_memory((const unsigned char*)png.data(), (int)png.size(), &g_sw, &g_sh, &n, 4);
-            if (px) {
-                g_src.assign(px, px + (size_t)g_sw * g_sh * 4);
-                stbi_image_free(px);
-            }
-        }
-    }
-    if (g_src.empty()) return;
-    g_tw = (int)(kMotifW * scale + 0.5f);
-    g_th = (int)((float)g_tw * g_sh / g_sw + 0.5f);
-    if (g_tw < 1 || g_th < 1) return;
-    std::vector<uint8_t> dst((size_t)g_tw * g_th * 4);
-    const float sx = (float)g_sw / g_tw, sy = (float)g_sh / g_th;
-    auto alpha_at = [&](float x, float y) {
-        x = x < 0 ? 0 : (x > g_sw - 1 ? g_sw - 1 : x);
-        y = y < 0 ? 0 : (y > g_sh - 1 ? g_sh - 1 : y);
-        const int x0 = (int)x, y0 = (int)y;
-        const int x1 = x0 + 1 < g_sw ? x0 + 1 : x0, y1 = y0 + 1 < g_sh ? y0 + 1 : y0;
-        const float fx = x - x0, fy = y - y0;
-        auto a = [&](int xx, int yy) { return (float)g_src[((size_t)yy * g_sw + xx) * 4 + 3]; };
-        return (a(x0, y0) * (1 - fx) + a(x1, y0) * fx) * (1 - fy) + (a(x0, y1) * (1 - fx) + a(x1, y1) * fx) * fy;
-    };
-    for (int y = 0; y < g_th; y++)
-        for (int x = 0; x < g_tw; x++) {
-            float acc = 0.0f;
-            for (int j = 0; j < 4; j++)
-                for (int i = 0; i < 4; i++) acc += alpha_at((x + (i + 0.5f) / 4) * sx - 0.5f, (y + (j + 0.5f) / 4) * sy - 0.5f);
-            uint8_t* d = &dst[((size_t)y * g_tw + x) * 4];
-            d[0] = d[1] = d[2] = 255;
-            d[3] = (uint8_t)(acc / 16.0f + 0.5f);
-        }
-    g_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, g_tw, g_th);
-    if (!g_tex) return;
-    SDL_UpdateTexture(g_tex, NULL, dst.data(), g_tw * 4);
-    SDL_SetTextureBlendMode(g_tex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(g_tex, SDL_ScaleModeLinear);
-}
-
-static void draw(SDL_Renderer* renderer, float scale, ImVec2 size, double t) {
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    dl->AddRectFilled(ImVec2(0, 0), size, IM_COL32(255, 211, 62, 255));
-    if (fabsf(scale - g_tex_scale) > 0.01f) build(renderer, scale);
-    if (!g_tex) return;
-    const float w = (float)g_tw / scale, h = (float)g_th / scale;
-    /* période : kDx en x, deux rangées en y -> boucle parfaite */
-    const float px = kDx, py = 2.0f * kDy;
-    const float ox = fmodf((float)fmod(t * kSpeed, (double)px), px);
-    const float oy = fmodf((float)fmod(t * kSpeed, (double)py), py);
-    const int rows = (int)(size.y / kDy) + 4, cols = (int)(size.x / kDx) + 4;
-    for (int r = 0; r < rows; r++) {
-        const float y = r * kDy + oy - py;
-        const float shift = (r & 1) ? kDx * 0.5f : 0.0f;
-        for (int c = 0; c < cols; c++) {
-            float x = c * kDx + shift + ox - px;
-            /* calé sur les pixels réels : motif net */
-            const float sx = roundf(x * scale) / scale, sy = roundf(y * scale) / scale;
-            dl->AddImage((ImTextureID)g_tex, ImVec2(sx, sy), ImVec2(sx + w, sy + h), ImVec2(0, 0), ImVec2(1, 1), kTint);
-            /* entre deux motifs : un point huit fois plus petit, couleur du motif */
-            dl->AddCircleFilled(ImVec2(x + w * 0.5f + kDx * 0.5f, y + h * 0.5f), kMotifW * 0.0625f, kTint, 16);
-        }
-    }
-}
-}  // namespace backdrop
-
-/* Polices rastérisées à `scale` x leur taille logique (pixels réels de l'écran),
- * affichées à leur taille logique (ImFont::Scale) : texte net à toute échelle. */
-static void load_fonts(ImGuiIO& io, float scale, float* out_title_scale) {
-    *out_title_scale = 1.6f;
-    solo::g_font_big = NULL;
-    static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x2027, 0x2190, 0x21FF, 0x2640, 0x2642, 0};
-    const char* regular[] = {
-        "C:\\Windows\\Fonts\\segoeui.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/system/fonts/Roboto-Regular.ttf",
-    };
-    const char* bold[] = {
-        "C:\\Windows\\Fonts\\segoeuisb.ttf",
-        "/system/fonts/Roboto-Medium.ttf",
-        "/system/fonts/GoogleSans-Medium.ttf",
-    };
-    auto exists = [](const char* p) {
-        std::error_code ec;
-        return fs::exists(p, ec);
-    };
-    ImFontConfig cfg;
-    cfg.OversampleH = 2;
-    cfg.OversampleV = 2;
-    /* police du lanceur : Montserrat ExtraBold (SIL OFL), livrée dans ui/ */
-    {
-        std::string data;
-        if (read_ui_file("Montserrat-ExtraBold.ttf", &data)) {
-            ImFont* fonts[2] = {NULL, NULL};
-            const float px[2] = {solo::kFontPx, solo::kFontBigPx};
-            for (int i = 0; i < 2; i++) {
-                void* mem = ImGui::MemAlloc(data.size()); /* libéré par l'atlas */
-                memcpy(mem, data.data(), data.size());
-                fonts[i] = io.Fonts->AddFontFromMemoryTTF(mem, (int)data.size(), px[i] * scale, &cfg, ranges);
-                if (fonts[i]) fonts[i]->Scale = 1.0f / scale;
-            }
-            if (fonts[0] && fonts[1]) {
-                solo::g_font_big = fonts[1];
-                return;
-            }
-            io.Fonts->Clear();
-        }
-    }
-    ImFont* body = NULL;
-    const char* body_path = NULL;
-    for (const char* path : regular) {
-        if (exists(path) && (body = io.Fonts->AddFontFromFileTTF(path, solo::kFontPx * scale, &cfg, ranges))) {
-            body_path = path;
-            break;
-        }
-    }
-    if (!body) {
-        io.Fonts->AddFontDefault();
-        *out_title_scale = 2.0f;
-        return;
-    }
-    body->Scale = 1.0f / scale;
-    const char* big_path = body_path;
-    for (const char* path : bold) {
-        if (exists(path)) {
-            big_path = path;
-            break;
-        }
-    }
-    solo::g_font_big = io.Fonts->AddFontFromFileTTF(big_path, solo::kFontBigPx * scale, &cfg, ranges);
-    if (solo::g_font_big) solo::g_font_big->Scale = 1.0f / scale;
-}
-
-/* Échelle de l'interface : pixels réels par pixel logique. */
-static float ui_scale(SDL_Window* window, SDL_Renderer* renderer) {
-#if defined(__ANDROID__)
-    (void)window;
-    int pw = 0, ph = 0;
-    SDL_GetRendererOutputSize(renderer, &pw, &ph);
-    return ph > 0 ? ph / 820.0f : 1.0f;
-#else
-    (void)renderer;
-    float ddpi = 0.0f;
-    const int idx = window ? SDL_GetWindowDisplayIndex(window) : 0;
-    if (SDL_GetDisplayDPI(idx < 0 ? 0 : idx, &ddpi, NULL, NULL) != 0 || ddpi <= 0.0f) return 1.0f;
-    const float s = ddpi / 96.0f;
-    return s < 1.0f ? 1.0f : s;
-#endif
-}
-
-/* ------------------------------------------------------------------------ */
-/* Écran d'accueil minimaliste                                               */
-/* ------------------------------------------------------------------------ */
-
-
-enum IconKind { ICON_CARTRIDGE, ICON_EXCHANGE, ICON_OPTIONS, ICON_HOME, ICON_DEX };
-
-static void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 c, float r, ImVec4 accent, float alpha) {
-    const ImU32 col = ImGui::GetColorU32(solo::with_alpha(accent, alpha));
-    if (kind == ICON_DEX) {
-        /* Pokédex : livre ouvert, deux flèches qui se croisent */
-        const float w = r * 0.95f, h = r * 0.75f, t = r * 0.10f;
-        dl->AddRect(ImVec2(c.x - w, c.y - h), ImVec2(c.x + w, c.y + h), col, r * 0.15f, 0, t);
-        dl->AddLine(ImVec2(c.x, c.y - h), ImVec2(c.x, c.y + h), col, t);
-        dl->AddTriangleFilled(ImVec2(c.x - w * 0.15f, c.y - h * 0.35f), ImVec2(c.x - w * 0.55f, c.y - h * 0.6f),
-                              ImVec2(c.x - w * 0.55f, c.y - h * 0.1f), col);
-        dl->AddTriangleFilled(ImVec2(c.x + w * 0.15f, c.y + h * 0.35f), ImVec2(c.x + w * 0.55f, c.y + h * 0.1f),
-                              ImVec2(c.x + w * 0.55f, c.y + h * 0.6f), col);
-        return;
-    }
-    if (kind == ICON_HOME) {
-        /* deux boîtes de stockage empilées, avec poignée */
-        const float w = r * 0.95f, h = r * 0.52f, t = r * 0.10f;
-        for (int i = 0; i < 2; i++) {
-            const float y0 = c.y - h * 1.05f + i * h * 1.1f;
-            dl->AddRect(ImVec2(c.x - w, y0), ImVec2(c.x + w, y0 + h), col, r * 0.12f, 0, t);
-            dl->AddLine(ImVec2(c.x - w * 0.28f, y0 + h * 0.42f), ImVec2(c.x + w * 0.28f, y0 + h * 0.42f), col, t);
-        }
-        return;
-    }
-    if (kind == ICON_EXCHANGE) {
-        /* deux capsules en diagonale dans un cercle de deux flèches (sens horaire) */
-        const ImVec4 bg(0.07f, 0.08f, 0.10f, 1.0f);
-        auto mix = [&](float k) {
-            return ImGui::GetColorU32(ImVec4(bg.x + (accent.x - bg.x) * k, bg.y + (accent.y - bg.y) * k,
-                                             bg.z + (accent.z - bg.z) * k, 1.0f));
-        };
-        const ImU32 dark = mix(alpha), light = mix(alpha * 0.62f);
-        const float PI = 3.14159265f, R = r * 1.0f, th = r * 0.13f;
-        auto arrow_arc = [&](float a0, float a1) { /* a0 -> a1 en radians, sens horaire à l'écran */
-            dl->PathArcTo(c, R, a0, a1, 32);
-            dl->PathStroke(mix(alpha * 0.8f), 0, th);
-            const ImVec2 e(c.x + cosf(a1) * R, c.y + sinf(a1) * R);
-            const ImVec2 t(-sinf(a1), cosf(a1)), n(cosf(a1), sinf(a1)); /* tangente, normale */
-            const float len = r * 0.34f, half = r * 0.24f;
-            dl->AddTriangleFilled(ImVec2(e.x + t.x * len, e.y + t.y * len), ImVec2(e.x + n.x * half, e.y + n.y * half),
-                                  ImVec2(e.x - n.x * half, e.y - n.y * half), dark);
-        };
-        arrow_arc(-PI * 0.17f, PI * 0.62f);  /* de droite vers le bas-gauche */
-        arrow_arc(PI * 0.83f, PI * 1.62f);   /* de gauche vers le haut-droite */
-        const ImVec2 u(0.545f, -0.839f), v(0.839f, 0.545f); /* axe des capsules, perpendiculaire */
-        const float off = r * 0.30f, L = r * 0.34f, w = r * 0.20f, g = r * 0.035f;
-        auto half_capsule = [&](ImVec2 cc, float sgn, ImU32 col) {
-            const ImVec2 a(cc.x + u.x * sgn * g, cc.y + u.y * sgn * g), b(cc.x + u.x * sgn * L, cc.y + u.y * sgn * L);
-            const ImVec2 q[4] = {ImVec2(a.x + v.x * w, a.y + v.y * w), ImVec2(b.x + v.x * w, b.y + v.y * w),
-                                 ImVec2(b.x - v.x * w, b.y - v.y * w), ImVec2(a.x - v.x * w, a.y - v.y * w)};
-            dl->AddConvexPolyFilled(q, 4, col);
-            dl->AddCircleFilled(b, w, col, 20);
-        };
-        const ImVec2 cl(c.x - v.x * off, c.y - v.y * off), cr(c.x + v.x * off, c.y + v.y * off);
-        half_capsule(cl, 1.0f, dark);
-        half_capsule(cl, -1.0f, light);
-        half_capsule(cr, 1.0f, light);
-        half_capsule(cr, -1.0f, dark);
-        return;
-    }
-    if (kind == ICON_OPTIONS) {
-        /* deux engrenages (grand en bas à gauche, petit en haut à droite), couleur opaque pour que
-         * les dents et le disque se recouvrent sans double transparence */
-        const ImVec4 bg(0.07f, 0.08f, 0.10f, 1.0f);
-        const ImU32 solid = ImGui::GetColorU32(ImVec4(bg.x + (accent.x - bg.x) * alpha, bg.y + (accent.y - bg.y) * alpha,
-                                                      bg.z + (accent.z - bg.z) * alpha, 1.0f));
-        const ImU32 hole = ImGui::GetColorU32(bg);
-        const float m = r * 2.1f / 92.0f * 5.6f, theta = -0.72f, d = m * 17.0f / 2.0f;
-        const ImVec2 c1(c.x - 16.5f / 5.6f * m, c.y + 14.3f / 5.6f * m);
-        const ImVec2 c2(c1.x + cosf(theta) * d, c1.y + sinf(theta) * d);
-        auto gear = [&](ImVec2 gc, int n, float angle) {
-            const float rp = m * n / 2, ro = rp + 0.8f * m, rr = rp - 1.0f * m, step = 6.2831853f / n;
-            dl->AddCircleFilled(gc, rr + 0.5f, solid, 48);
-            for (int i = 0; i < n; i++) {
-                const float a = angle + i * step;
-                const float an[4] = {a - step * 0.28f, a - step * 0.12f, a + step * 0.12f, a + step * 0.28f};
-                const float rad[4] = {rr, ro, ro, rr};
-                ImVec2 q[4];
-                for (int k = 0; k < 4; k++) q[k] = ImVec2(gc.x + cosf(an[k]) * rad[k], gc.y + sinf(an[k]) * rad[k]);
-                dl->AddConvexPolyFilled(q, 4, solid);
-            }
-            dl->AddCircleFilled(gc, rp * 0.42f, hole, 32);
-        };
-        gear(c1, 9, theta);
-        gear(c2, 8, theta + 3.14159265f + 3.14159265f / 8.0f);
-        return;
-    }
-    /* cartouche */
-    const float w = r * 1.35f, h = r * 1.65f;
-    const ImVec2 tl(c.x - w * 0.5f, c.y - h * 0.5f), br(c.x + w * 0.5f, c.y + h * 0.5f);
-    dl->AddRectFilled(tl, br, IM_COL32(70, 74, 86, (int)(255 * alpha)), 6.0f, ImDrawFlags_RoundCornersBottom);
-    dl->AddRectFilled(ImVec2(tl.x + w * 0.14f, tl.y + h * 0.18f), ImVec2(br.x - w * 0.14f, tl.y + h * 0.62f), col, 4.0f);
-    for (int k = 0; k < 4; k++) {
-        const float y = tl.y + h * (0.70f + 0.06f * k);
-        dl->AddLine(ImVec2(tl.x + w * 0.22f, y), ImVec2(br.x - w * 0.22f, y), IM_COL32(45, 48, 58, (int)(255 * alpha)), 2.0f);
-    }
-}
-
-enum Screen { SCREEN_HOME, SCREEN_EXCHANGE, SCREEN_OPTIONS, SCREEN_LEGACY };
-
-struct LauncherResult {
-    enum Kind { QUIT, PLAY, PLAY_GBA, ANIMATE, UNAVAILABLE } kind = QUIT;
-    int index = -1;                 /* index dans g_games, ou dans kGba */
-    solo::TradeAnimRequest anim;
-};
-
-struct Tile {
-    enum Kind { GB, GBA, EXCHANGE, OPTIONS, LEGACY, DEXSYNC } kind;
-    int index;
-    std::string name;     /* court, sous l'icône */
-    std::string full;     /* complet, dans le panneau de détail */
-    const char* subtitle;
-    ImVec4 accent;
-};
-
-/* « Pokémon Red Version » -> « Red » */
-static std::string short_name(const std::string& full) {
-    std::string s = full;
-    const std::string pre = "Pok\xC3\xA9mon ", suf = " Version";
-    if (s.rfind(pre, 0) == 0) s = s.substr(pre.size());
-    if (s.size() > suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0) s.resize(s.size() - suf.size());
-    return s;
-}
-
-/* Position mémorisée entre deux ouvertures du lanceur. */
-/* ------------------------------------------------------------------------ */
-/* Statistiques d'une partie (panneau de droite)                             */
-/* ------------------------------------------------------------------------ */
-struct GameStats {
-    bool has_save = false;
-    int hours = 0, minutes = 0;
-    int badges = 0, badges_total = 8;
-    int trades = 0;
-    int dex = 0, dex_total = 151;
-};
 
 static int count_bits(const uint8_t* p, int nbits) {
     int n = 0;
@@ -980,16 +545,13 @@ static int count_bits(const uint8_t* p, int nbits) {
     return n;
 }
 
-static const std::vector<uint8_t>& gba_rom_data(int k);
-
-static GameStats read_game_stats(int game, const solo::Store& store) {
-    GameStats s;
-    s.trades = store.trades[game];
+/* Temps de jeu, badges et Pokédex. */
+static void read_progress(int game, solo::LibraryGame* out) {
+    solo::LibraryGame& s = *out;
     const int gen = solo::game_gen(game);
     if (gen == 3) {
         solo::Sav3 sav;
-        if (!solo::read_sav3(solo::sav_path(game), &sav)) return s;
-        s.has_save = true;
+        if (!solo::read_sav3(solo::sav_path(game), &sav)) return;
         s.hours = solo::Mon3::rd16(sav.sb2.data() + 0x0E);
         s.minutes = sav.sb2[0x10];
         const bool frlg = solo::game_frlg(game), em = game == solo::GAME_EMERALD;
@@ -1017,11 +579,10 @@ static GameStats read_game_stats(int game, const solo::Store& store) {
                 if (h >= 1 && h <= 202) s.dex++;
             }
         }
-        return s;
+        return;
     }
     std::vector<uint8_t> sram;
-    if (!solo::read_sav(solo::sav_path(game), &sram) || !solo::sram_valid(game, sram.data())) return s;
-    s.has_save = true;
+    if (!solo::read_sav(solo::sav_path(game), &sram) || !solo::sram_valid(game, sram.data())) return;
     if (gen == 1) {
         const solo::Symbols& y = solo::symbols(game);
         auto main = [&](uint16_t w) { return sram.data() + solo::SRAM_MAIN_DATA + (w - y.wMainDataStart); };
@@ -1040,17 +601,392 @@ static GameStats read_game_stats(int game, const solo::Store& store) {
         s.dex = count_bits(pokemon(y.wPokedexCaught), 251);
         s.dex_total = 251;
     }
-    return s;
 }
 
-static int g_focus_row = 0, g_focus_col = 0;
-/* jeu ouvert dans le panneau de droite (avant de le lancer) */
-static bool g_panel_open = false;
-static GameStats g_panel_stats;
-static bool g_panel_deletable = false; /* des fichiers de sauvegarde existent */
-static bool g_force_ask_delete = false;  /* captures automatisées */
+/* Une partie est enregistrée (même illisible). Un fichier .sav vierge, créé en
+ * lançant le jeu sans y sauvegarder, ne compte pas. */
+static bool has_save_files(int game) {
+    for (const fs::path& f : game_save_files(game)) {
+        const std::string ext = f.extension().string();
+        if (ext == ".rtc") continue;
+        if (ext != ".sav") return true;
+        std::FILE* in = std::fopen(f.string().c_str(), "rb");
+        if (!in) return true;
+        std::vector<uint8_t> d(0x20000);
+        d.resize(std::fread(d.data(), 1, d.size(), in));
+        std::fclose(in);
+        for (uint8_t b : d)
+            if (b != 0xFF && b != 0x00) return true;
+    }
+    return false;
+}
 
-static LauncherResult run_launcher(Screen initial_screen, const std::string& exchange_message) {
+static solo::LibraryGame read_library_game(int game, const solo::Store& store) {
+    solo::LibraryGame g;
+    g.game = game;
+    g.trades = store.trades[game];
+    g.has_files = has_save_files(game);
+    const fs::path path = solo::sav_path(game);
+    std::vector<uint8_t> sav;
+    if (solo::game_gen(game) == 3) {
+        if (std::FILE* f = std::fopen(path.string().c_str(), "rb")) {
+            sav.resize(0x20000);
+            sav.resize(std::fread(sav.data(), 1, sav.size(), f));
+            std::fclose(f);
+        }
+        g.has_save = gba_trainer(sav, &g.trainer, &g.id);
+    } else {
+        g.has_save = solo::read_sav(path.string(), &sav) && solo::sram_trainer(game, sav.data(), &g.trainer, &g.id);
+    }
+    if (g.has_save) {
+        g.saved = last_saved(file_time(path));
+        read_progress(game, &g);
+    }
+    auto nick = [](const solo::Mon& m) {
+        return solo::look::printable(m.gen == 3 ? solo::decode3(m.data + 8, 10) : solo::decode(m.nick, solo::NAME_LENGTH));
+    };
+    const solo::Record& r = store.rec[game];
+    if (r.state == solo::REC_TRADED) g.ready = nick(r.recv);
+    else if (r.state == solo::REC_DEPOSITED) g.deposited = nick(r.mon);
+    return g;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Lanceur : onglets et boucle principale                                    */
+/* ------------------------------------------------------------------------ */
+enum Tab { TAB_LIBRARY, TAB_EXCHANGE, TAB_BOXES, TAB_OPTIONS, TAB_COUNT };
+static const char* const kTabName[TAB_COUNT] = {"Library", "Exchange", "Boxes", "Options"};
+static const char* const kTabId[TAB_COUNT] = {"bar.library", "bar.exchange", "bar.boxes", "bar.options"};
+static const solo::look::Icon kTabIcon[TAB_COUNT] = {solo::look::I_LIBRARY, solo::look::I_EXCHANGE, solo::look::I_BOX,
+                                                     solo::look::I_OPTIONS};
+
+struct LauncherResult {
+    enum Kind { QUIT, PLAY, PLAY_GBA, ANIMATE, UNAVAILABLE } kind = QUIT;
+    int index = -1;                 /* index dans g_games, ou dans kGba */
+    solo::TradeAnimRequest anim;
+};
+
+static int g_last_game = -1; /* dernier jeu lancé : choisi au retour dans la bibliothèque */
+
+struct BarAction {
+    int tab = -1;
+    bool cloud = false, dex = false;
+};
+
+/* Barre d'onglets ; à droite, état de la sauvegarde en ligne et Sync Pokédex. */
+static BarAction draw_bar(int tab, int deposits) {
+    using namespace solo::look;
+    BarAction out;
+    const float y = kBarH() - kTabH, side = compact ? 52.0f : 32.0f, pad = compact ? 14.0f : 18.0f;
+    const Type reg = compact ? kFoot : kSec, bold = compact ? kFootB : kSecB;
+    zone(0, make_id(kTabId[tab]));
+    /* largeurs d'après le texte en gras : rien ne bouge quand on change d'onglet */
+    const float badge_w = deposits > 0 ? 28.0f : 0.0f;
+    float w[TAB_COUNT], total = 8.0f + 4.0f * (TAB_COUNT - 1);
+    for (int i = 0; i < TAB_COUNT; i++) {
+        w[i] = 2 * pad + 22.0f + 8.0f + text_w(bold, kTabName[i]) + (i == TAB_EXCHANGE ? badge_w : 0.0f);
+        total += w[i];
+    }
+    const Rect bar = {compact ? side : (W - total) * 0.5f, y, total, kTabH};
+    box(bar, T.tab, 26.0f);
+    frame(bar, T.tab_line, 26.0f, 0.5f);
+    float x = bar.x + 4.0f;
+    for (int i = 0; i < TAB_COUNT; i++) {
+        const Rect r = {x, y + 4.0f, w[i], kTabH - 8.0f};
+        const Hit h = item(make_id(kTabId[i]), r);
+        if (i == tab) box(r, T.tab_on, 22.0f);
+        else if (h.hover || h.down) box(r, fade(T.ink, h.down ? 0.12f : 0.06f), 22.0f);
+        icon(kTabIcon[i], r.x + pad + 11.0f, r.cy(), T.ink);
+        text_in(i == tab ? bold : reg, {r.x + pad + 30.0f, r.y, r.w - 2 * pad - 30.0f, r.h}, LEFT, T.ink, kTabName[i]);
+        if (i == TAB_EXCHANGE && deposits > 0) badge(r.r() - pad, r.cy(), deposits);
+        if (h.ring) ring(r, 22.0f, true);
+        if (h.click) out.tab = i;
+        x += w[i] + 4.0f;
+    }
+    const std::string brand = "GB Solo Legacy";
+    const Type bt = {DISPLAY, 18, 22};
+    if (!compact && side + text_w(bt, brand) + 12.0f < bar.x) text(bt, side, bar.cy() - 11.0f, T.ink, brand);
+
+    /* de droite à gauche ; sans texte quand la place manque */
+    const std::string dex = "Sync Pok\xC3\xA9" "dex", state = solo::cloud_label();
+    const float room = W - side - bar.r() - 12.0f;
+    const float dex_full = button_w(dex, I_SYNC, kSecB, 14.0f), cloud_full = state.empty() ? 0.0f : button_w(state, I_CLOUD, kFoot, 10.0f);
+    const bool cloud_text = !compact && dex_full + cloud_full + 6.0f <= room;
+    const bool dex_text = !compact && dex_full + (state.empty() ? 0.0f : 50.0f) <= room;
+    float right = W - side;
+    const float dw = dex_text ? dex_full : 44.0f;
+    if (button(make_id("bar.dex"), {right - dw, y + 4.0f, dw, 44.0f}, dex_text ? dex : "", PLAIN, true, I_SYNC, kSecB)) out.dex = true;
+    right -= dw + 6.0f;
+    if (!state.empty()) {
+        const float cw = cloud_text ? cloud_full : 44.0f;
+        const solo::cloud::Status st = solo::cloud::status();
+        const bool bad = st.state == solo::cloud::State::Idle && !st.last_ok;
+        if (button(make_id("bar.cloud"), {right - cw, y + 4.0f, cw, 44.0f}, cloud_text ? state : "", CLEAR, true,
+                   bad ? I_CLOUD_ALERT : I_CLOUD, kFoot))
+            out.cloud = true;
+    }
+    return out;
+}
+
+/* La 1re synchronisation peut remplacer des sauvegardes : on attend sa fin. */
+static void draw_wait(const char* title) {
+    using namespace solo::look;
+    const Page p = page(false);
+    page_title(p.head, title);
+    text_in(kSec, {p.body.x, p.body.cy() - 30.0f, p.body.w, 20.0f}, CENTER, T.ink2, "Syncing your saves\xE2\x80\xA6");
+}
+
+/* Test automatisé : PS_LAUNCHER_KEYS="right,ok,wait:20,tap:300:200,shot:a.bmp"
+ * joue ces actions (une toutes les 12 images) puis ferme le lanceur.
+ * up down left right ok back lb rb lt rt x y erase, text:<texte>, wait:<images>,
+ * tap:<x>:<y> et mouse:<x>:<y> (en points), drag:<x0>:<y0>:<x1>:<y1>,
+ * pad / keyboard (origine des touches suivantes), shot:<fichier.bmp>. */
+class Script {
+public:
+    Script() {
+        const char* s = SDL_getenv("PS_LAUNCHER_KEYS");
+        if (!s) return;
+        on_ = true;
+        std::string cur;
+        for (; *s; s++) {
+            if (*s == ',') {
+                steps_.push_back(cur);
+                cur.clear();
+            } else {
+                cur += *s;
+            }
+        }
+        steps_.push_back(cur);
+    }
+    bool on() const { return on_; }
+    /* Avant look::begin ; false quand tout est joué. */
+    bool step(SDL_Window* window, SDL_Renderer* renderer, solo::NavInput* nav) {
+        shot_.clear();
+        if (!on_) return true;
+        if (wait_ > 0) {
+            wait_--;
+            if (drag_ > 0) {
+                drag_--;
+                const float k = 1.0f - (float)drag_ / 10.0f;
+                pointer(window, renderer, drag_ ? SDL_MOUSEMOTION : SDL_MOUSEBUTTONUP, p_[0] + (p_[2] - p_[0]) * k, p_[1] + (p_[3] - p_[1]) * k);
+            }
+            return true;
+        }
+        if (next_ >= steps_.size()) return false;
+        const std::string s = steps_[next_++];
+        const size_t c = s.find(':');
+        const std::string cmd = s.substr(0, c), arg = c == std::string::npos ? "" : s.substr(c + 1);
+        wait_ = gap_;
+        nav->pad = pad_;
+        if (cmd == "wait") wait_ = atoi(arg.c_str());
+        else if (cmd == "gap") gap_ = atoi(arg.c_str()), wait_ = 0; /* images entre deux touches */
+        else if (cmd == "shot") shot_ = arg, wait_ = 1;
+        else if (cmd == "text") nav->text = arg;
+        else if (cmd == "pad" || cmd == "keyboard") pad_ = cmd == "pad", wait_ = 0;
+        else if (cmd == "mouse" && sscanf(arg.c_str(), "%f:%f", &p_[0], &p_[1]) == 2) pointer(window, renderer, SDL_MOUSEMOTION, p_[0], p_[1], false);
+        else if (cmd == "tap" && sscanf(arg.c_str(), "%f:%f", &p_[0], &p_[1]) == 2) p_[2] = p_[0], p_[3] = p_[1], drag_ = 4, pointer(window, renderer, SDL_MOUSEBUTTONDOWN, p_[0], p_[1]);
+        else if (cmd == "drag" && sscanf(arg.c_str(), "%f:%f:%f:%f", &p_[0], &p_[1], &p_[2], &p_[3]) == 4) drag_ = 10, wait_ = 40, pointer(window, renderer, SDL_MOUSEBUTTONDOWN, p_[0], p_[1]);
+        else {
+            const struct { const char* name; bool* v; } keys[] = {
+                {"up", &nav->up}, {"down", &nav->down}, {"left", &nav->left}, {"right", &nav->right}, {"ok", &nav->accept},
+                {"back", &nav->back}, {"lb", &nav->page_prev}, {"rb", &nav->page_next}, {"lt", &nav->source_prev},
+                {"rt", &nav->source_next}, {"x", &nav->whole_box}, {"y", &nav->swap_source}, {"erase", &nav->erase}};
+            bool found = false;
+            for (const auto& k : keys)
+                if (cmd == k.name) *k.v = found = true;
+            if (!found) fprintf(stderr, "[TEST] action inconnue : %s\n", s.c_str());
+        }
+        return true;
+    }
+    /* Capture demandée pour cette image. */
+    const std::string& shot() const { return shot_; }
+
+private:
+    static void pointer(SDL_Window* window, SDL_Renderer* renderer, Uint32 type, float x, float y, bool touch = true) {
+        int pw = 1, ph = 1, ww = 1, wh = 1;
+        SDL_GetRendererOutputSize(renderer, &pw, &ph);
+        SDL_GetWindowSize(window, &ww, &wh);
+        const int px = (int)(x * solo::look::S * (float)ww / (float)pw), py = (int)(y * solo::look::S * (float)wh / (float)ph);
+        SDL_Event ev;
+        SDL_zero(ev);
+        ev.type = type;
+        if (type == SDL_MOUSEMOTION) {
+            ev.motion.x = px;
+            ev.motion.y = py;
+            ev.motion.which = touch ? SDL_TOUCH_MOUSEID : 0;
+        } else {
+            ev.button.x = px;
+            ev.button.y = py;
+            ev.button.button = SDL_BUTTON_LEFT;
+            ev.button.which = touch ? SDL_TOUCH_MOUSEID : 0;
+        }
+        solo::look::event(ev);
+    }
+    bool on_ = false, pad_ = false;
+    std::vector<std::string> steps_;
+    size_t next_ = 0;
+    int wait_ = 30, drag_ = 0, gap_ = 12;
+    float p_[4] = {};
+    std::string shot_;
+};
+
+static void save_screenshot(SDL_Renderer* renderer, const char* path) {
+    int w = 0, h = 0;
+    SDL_GetRendererOutputSize(renderer, &w, &h);
+    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (surf && SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, surf->pixels, surf->pitch) == 0) SDL_SaveBMP(surf, path);
+    if (surf) SDL_FreeSurface(surf);
+}
+
+/* Clavier, manette et pointeur : événements depuis la dernière image. */
+class Input {
+public:
+    Input() {
+        for (int i = 0; i < SDL_NumJoysticks() && !pad_; i++)
+            if (SDL_IsGameController(i)) pad_ = SDL_GameControllerOpen(i);
+    }
+    ~Input() {
+        if (pad_) SDL_GameControllerClose(pad_);
+    }
+    /* Stick maintenu : la répétition a besoin d'images. */
+    bool held() const { return stick_dir_ != 0; }
+    void poll(solo::OptionsScreen& options, solo::NavInput* nav, bool* quit, bool* reset) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            solo::look::event(ev);
+            switch (ev.type) {
+                case SDL_QUIT: *quit = true; continue;
+                case SDL_CONTROLLERDEVICEADDED:
+                    if (!pad_) pad_ = SDL_GameControllerOpen(ev.cdevice.which);
+                    continue;
+                case SDL_CONTROLLERDEVICEREMOVED:
+                    if (pad_ && ev.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad_))) {
+                        SDL_GameControllerClose(pad_);
+                        pad_ = NULL;
+                        stick_dir_ = 0;
+                    }
+                    continue;
+                case SDL_RENDER_DEVICE_RESET: *reset = true; continue;
+                case SDL_APP_WILLENTERBACKGROUND: solo::settings_save(g_settings); continue; /* Android */
+                default: break;
+            }
+            if (options.capturing()) capture(options, ev);
+            else if (solo::g_text_entry && typing(ev, nav)) continue;
+            else keys(ev, nav);
+        }
+        if (pad_ && !options.capturing()) axes(nav);
+    }
+
+private:
+    /* Nouvelle touche d'une action (Options > Controls). */
+    static void capture(solo::OptionsScreen& options, const SDL_Event& ev) {
+        if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
+            const SDL_Scancode k = ev.key.keysym.scancode;
+            if (k == SDL_SCANCODE_ESCAPE || k == SDL_SCANCODE_AC_BACK) options.cancel_capture();
+            else options.capture_key(g_settings, k);
+        } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+            if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) options.cancel_capture();
+            else options.capture_pad(g_settings, {ev.cbutton.button, -1});
+        } else if (ev.type == SDL_CONTROLLERAXISMOTION && ev.caxis.value > 20000 &&
+                   (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
+            options.capture_pad(g_settings, {-1, ev.caxis.axis});
+        }
+    }
+    /* Une saisie est ouverte : le clavier tape. */
+    static bool typing(const SDL_Event& ev, solo::NavInput* nav) {
+        if (ev.type == SDL_TEXTINPUT) {
+            nav->text += ev.text.text;
+            nav->pad = false;
+            return true;
+        }
+        if (ev.type != SDL_KEYDOWN) return false;
+        const bool first = !ev.key.repeat;
+        nav->pad = false;
+        switch (ev.key.keysym.scancode) {
+            case SDL_SCANCODE_BACKSPACE: nav->erase = true; break;
+            case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: nav->back |= first; break;
+            case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: nav->accept |= first; break;
+            case SDL_SCANCODE_UP: nav->up = true; break;
+            case SDL_SCANCODE_DOWN: nav->down = true; break;
+            case SDL_SCANCODE_LEFT: nav->left = true; break;
+            case SDL_SCANCODE_RIGHT: nav->right = true; break;
+            case SDL_SCANCODE_TAB: (ev.key.keysym.mod & KMOD_SHIFT ? nav->up : nav->down) = true; break;
+            case SDL_SCANCODE_V: /* coller */
+                if (ev.key.keysym.mod & KMOD_CTRL) {
+                    if (char* clip = SDL_GetClipboardText()) {
+                        for (char* c = clip; *c; c++)
+                            if ((unsigned char)*c >= 0x20) nav->text += *c;
+                        SDL_free(clip);
+                    }
+                }
+                break;
+            default: break;
+        }
+        return true;
+    }
+    static void keys(const SDL_Event& ev, solo::NavInput* nav) {
+        if (ev.type == SDL_KEYDOWN) {
+            const bool first = !ev.key.repeat;
+            nav->pad = false;
+            switch (ev.key.keysym.scancode) {
+                case SDL_SCANCODE_UP: case SDL_SCANCODE_W: nav->up = true; break;
+                case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: nav->down = true; break;
+                case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: nav->left = true; break;
+                case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: nav->right = true; break;
+                case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: nav->accept |= first; break;
+                case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_AC_BACK: nav->back |= first; break;
+                case SDL_SCANCODE_Q: case SDL_SCANCODE_PAGEUP: nav->page_prev = true; break;
+                case SDL_SCANCODE_E: case SDL_SCANCODE_PAGEDOWN: nav->page_next = true; break;
+                case SDL_SCANCODE_C: nav->source_next |= first; break;
+                case SDL_SCANCODE_Z: nav->source_prev |= first; break;
+                case SDL_SCANCODE_R: nav->whole_box |= first; break;
+                default: break;
+            }
+        } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+            nav->pad = true;
+            switch (ev.cbutton.button) {
+                case SDL_CONTROLLER_BUTTON_DPAD_UP: nav->up = true; break;
+                case SDL_CONTROLLER_BUTTON_DPAD_DOWN: nav->down = true; break;
+                case SDL_CONTROLLER_BUTTON_DPAD_LEFT: nav->left = true; break;
+                case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: nav->right = true; break;
+                /* comme en jeu (disposition Nintendo) : bouton droit = A = valider, bas = B = retour */
+                case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START: nav->accept = true; break;
+                case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_BACK: nav->back = true; break;
+                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: nav->page_prev = true; break;
+                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: nav->page_next = true; break;
+                case SDL_CONTROLLER_BUTTON_Y: nav->swap_source = true; break;
+                case SDL_CONTROLLER_BUTTON_X: nav->whole_box = true; break;
+                default: break;
+            }
+        }
+    }
+    /* Gâchettes : un appui = un front ; stick gauche, avec répétition. */
+    void axes(solo::NavInput* nav) {
+        const bool lt = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000;
+        const bool rt = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000;
+        if (lt && !lt_) nav->source_prev = nav->pad = true;
+        if (rt && !rt_) nav->source_next = nav->pad = true;
+        lt_ = lt;
+        rt_ = rt;
+        const int x = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTX);
+        const int y = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTY);
+        const int dir = x < -22000 ? 1 : x > 22000 ? 2 : y < -22000 ? 3 : y > 22000 ? 4 : 0;
+        const Uint32 now = SDL_GetTicks();
+        const bool first = dir != stick_dir_;
+        stick_dir_ = dir;
+        if (!dir || (!first && now < stick_next_)) return;
+        stick_next_ = now + (first ? 320 : 120);
+        nav->pad = true;
+        (dir == 1 ? nav->left : dir == 2 ? nav->right : dir == 3 ? nav->up : nav->down) = true;
+    }
+    SDL_GameController* pad_ = NULL;
+    bool lt_ = false, rt_ = false;
+    int stick_dir_ = 0;
+    Uint32 stick_next_ = 0;
+};
+
+static LauncherResult run_launcher(Tab first_tab, const std::string& message) {
+    namespace look = solo::look;
     LauncherResult out;
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
@@ -1058,18 +994,8 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         out.kind = LauncherResult::UNAVAILABLE;
         return out;
     }
-    /* fenêtre à la taille logique 1180 x 900, en pixels réels (écran à 125 %...) */
-    int win_w = 1180, win_h = 900;
-    {
-        const float s0 = ui_scale(NULL, NULL);
-        win_w = (int)(win_w * s0);
-        win_h = (int)(win_h * s0);
-        SDL_Rect ub;
-        if (SDL_GetDisplayUsableBounds(0, &ub) == 0) {
-            if (win_w > ub.w * 9 / 10) win_w = ub.w * 9 / 10;
-            if (win_h > ub.h * 9 / 10) win_h = ub.h * 9 / 10;
-        }
-    }
+    int win_w = 1180, win_h = 740;
+    look::window_size(&win_w, &win_h);
     SDL_Window* window = SDL_CreateWindow("GB Solo Legacy", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h,
                                           SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!window) {
@@ -1077,6 +1003,7 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         out.kind = LauncherResult::UNAVAILABLE;
         return out;
     }
+    SDL_SetWindowMinimumSize(window, win_w * 2 / 3, win_h * 2 / 3);
 #if !defined(__ANDROID__)
     /* OpenGL : l'aperçu des shaders (Options > Shader) passe par les mêmes passes que les jeux */
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "opengl", SDL_HINT_OVERRIDE);
@@ -1093,695 +1020,309 @@ static LauncherResult run_launcher(Screen initial_screen, const std::string& exc
         out.kind = LauncherResult::UNAVAILABLE;
         return out;
     }
+    look::init(window, renderer);
 
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = NULL; /* navigation gérée par nous (clavier + manette) */
-    float title_scale = 1.6f;
-    float font_scale = ui_scale(window, renderer);
-    load_fonts(io, font_scale, &title_scale);
-    apply_style();
-    ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
-    ImGui_ImplSDLRenderer2_Init(renderer);
-
-    SDL_GameController* pad = NULL;
-    for (int i = 0; i < SDL_NumJoysticks() && !pad; i++) {
-        if (SDL_IsGameController(i)) pad = SDL_GameControllerOpen(i);
-    }
-
-    /* --- tuiles --- */
-    std::vector<CardStatus> status(g_game_count);
-    std::vector<CardStatus> gba_status(kGbaCount);
-    int waiting = 0, ready = 0;
-    auto refresh_status = [&]() {
-        solo::Store store;
-        solo::store_load(&store);
-        solo::store_recover(&store);
-        waiting = ready = 0;
-        for (int i = 0; i < g_game_count; i++) {
-            status[i] = read_card_status(g_games[i], store);
-            if (status[i].badge_ready) ready++;
-            else if (!status[i].badge.empty()) waiting++;
-        }
-        for (int k = 0; k < kGbaCount; k++) {
-            gba_status[k] = read_gba_status(k, store);
-            if (gba_status[k].badge_ready) ready++;
-            else if (!gba_status[k].badge.empty()) waiting++;
-        }
-    };
-    refresh_status();
-
-    std::vector<std::vector<Tile>> rows(4);
-    const char* row_names[4] = {"FIRST GENERATION", "SECOND GENERATION", "THIRD GENERATION", ""};
-    for (int i = 0; i < g_game_count; i++) {
-        const int gen = solo::game_gen(g_games[i].game);
-        rows[gen - 1].push_back({Tile::GB, i, short_name(g_games[i].name), g_games[i].name, g_games[i].subtitle,
-                                 g_games[i].accent});
-    }
-    for (int k = 0; k < kGbaCount; k++) {
-        if (gba_available(k))
-            rows[2].push_back({Tile::GBA, k, kGba[k].name, std::string("Pok\xC3\xA9mon ") + kGba[k].name, kGba[k].subtitle,
-                               kGba[k].accent});
-    }
-    rows[3].push_back({Tile::EXCHANGE, 0, "Exchange Room", "Exchange Room", "Trade Pok\xC3\xA9mon between your saves",
-                       kExchangeAccent});
-    rows[3].push_back({Tile::LEGACY, 0, "Legacy Home", "Legacy Home",
-                       "Move Pok\xC3\xA9mon between your saves and 100 storage boxes", ImVec4(0.85f, 0.55f, 0.10f, 1.0f)});
-    rows[3].push_back({Tile::DEXSYNC, 0, "Sync Pok\xC3\xA9" "dex", "Sync Pok\xC3\xA9" "dex",
-                       "Share caught / seen Pok\xC3\xA9mon between all your saves", ImVec4(0.20f, 0.55f, 0.75f, 1.0f)});
-    rows[3].push_back({Tile::OPTIONS, 0, "Options", "Options", "Controls  \xC2\xB7  Window  \xC2\xB7  Shaders  \xC2\xB7  Cloud saves",
-                       ImVec4(0.62f, 0.66f, 0.76f, 1.0f)});
-    /* on retire les rangées vides (aucune ROM de cette génération) */
-    std::vector<std::vector<Tile>> grid;
-    std::vector<const char*> grid_names;
-    for (int r = 0; r < 4; r++) {
-        if (rows[r].empty()) continue;
-        grid.push_back(rows[r]);
-        grid_names.push_back(row_names[r]);
-    }
-    if (g_focus_row >= (int)grid.size()) g_focus_row = 0;
-    if (g_focus_col >= (int)grid[g_focus_row].size()) g_focus_col = 0;
-
-    solo::ExchangeRoom room;
+    /* --- jeux installés --- */
     solo::GameInfo infos[solo::GAME_COUNT];
+    solo::RomSet roms;
     for (int i = 0; i < g_game_count; i++) {
         solo::GameInfo& gi = infos[g_games[i].game];
         gi.available = true;
-        gi.name = g_games[i].name;
-        gi.accent = g_games[i].accent;
         gi.rom = g_games[i].rom;
         gi.rom_size = *g_games[i].rom_size;
     }
     for (int k = 0; k < kGbaCount; k++) {
-        solo::GameInfo& gi = infos[solo::GAME_RUBY + k];
-        gi.accent = kGba[k].accent;
         if (!gba_available(k)) continue;
         const std::vector<uint8_t>& rom = gba_rom_data(k);
+        solo::GameInfo& gi = infos[solo::GAME_RUBY + k];
         gi.available = !rom.empty();
-        gi.name = kGba[k].name;
         gi.rom = rom.data();
         gi.rom_size = rom.size();
     }
-    for (int g = 0; g < solo::GB_GAME_COUNT; g++) {
-        if (!infos[g].available) infos[g].accent = kAccent[g];
+    for (int g = 0; g < solo::GAME_COUNT; g++) {
+        roms.rom[g] = infos[g].available ? infos[g].rom : nullptr;
+        roms.size[g] = infos[g].rom_size;
     }
+    solo::mon_icons::open(roms, renderer);
+
+    /* --- onglets --- */
+    solo::Library library;
+    solo::ExchangeRoom room;
+    solo::LegacyHome boxes;
     solo::OptionsScreen options;
     options.set_renderer(renderer);
-    solo::LegacyHome legacy;
-    Screen screen = initial_screen;
-    if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) { /* captures automatisées */
-        if (!strcmp(forced, "options") || !strcmp(forced, "shaders") || !strcmp(forced, "delete-all") || !strcmp(forced, "webdav")) screen = SCREEN_OPTIONS;
-        if (!strcmp(forced, "exchange")) screen = SCREEN_EXCHANGE;
-        if (!strcmp(forced, "legacy")) {
-            screen = SCREEN_LEGACY;
-            legacy.open(infos, renderer);
+    int deposits = 0;
+    auto refresh = [&]() { /* après un échange, une suppression, une synchronisation... */
+        solo::Store store;
+        solo::store_load(&store);
+        solo::store_recover(&store);
+        std::vector<solo::LibraryGame> games;
+        deposits = 0;
+        for (int g = 0; g < solo::GAME_COUNT; g++) {
+            if (!infos[g].available) continue;
+            games.push_back(read_library_game(g, store));
+            deposits += store.rec[g].state == solo::REC_DEPOSITED;
         }
-        if (!strcmp(forced, "panel-delete")) g_force_ask_delete = true;
-        if ((!strcmp(forced, "panel") || !strcmp(forced, "panel-delete")) && !grid.empty() && grid[0][0].kind == Tile::GB) {
-            solo::Store store;
-            solo::store_load(&store);
-            g_focus_row = 0;
-            g_focus_col = grid[0].size() > 1 ? 1 : 0;
-            g_panel_stats = read_game_stats(g_games[grid[0][g_focus_col].index].game, store);
-            g_panel_deletable = !game_save_files(g_games[grid[0][g_focus_col].index].game).empty();
-            g_panel_open = true;
+        library.set_games(games);
+    };
+    refresh();
+    {   /* jeu choisi : le dernier lancé, sinon celui de la sauvegarde la plus récente */
+        int pick = g_last_game;
+        time_t best = 0;
+        for (int g = 0; g < solo::GAME_COUNT && g_last_game < 0; g++) {
+            const time_t t = infos[g].available ? file_time(solo::sav_path(g)) : 0;
+            if (t > best) best = t, pick = g;
         }
+        if (const char* id = SDL_getenv("PS_LAUNCHER_GAME")) pick = solo::game_from_id(id); /* captures */
+        if (pick >= 0) library.select(pick);
     }
-    if (screen == SCREEN_EXCHANGE) room.open(exchange_message);
-    if (screen == SCREEN_OPTIONS) {
-        options.open();
-        if (const char* forced = SDL_getenv("PS_LAUNCHER_SCREEN")) options.debug_open(forced);
-    }
+    solo::Dialog del;
+    int del_game = -1;
+    auto ask_delete = [&]() {
+        const solo::LibraryGame* g = library.current();
+        if (!g) return;
+        if (solo::cloud::busy()) {
+            look::toast("Saves are syncing. Try again in a moment.", false);
+            return;
+        }
+        const std::string name = look::art(g->game).name;
+        std::string what = "This save";
+        if (g->has_save) {
+            char time_[32];
+            snprintf(time_, sizeof(time_), "%d:%02d", g->hours, g->minutes);
+            what = std::string(time_) + " of play time";
+            if (g->badges > 0) what += " and " + std::to_string(g->badges) + (g->badges == 1 ? " badge" : " badges");
+        }
+        del_game = g->game;
+        del.open("Delete your " + name + " save?",
+                 what + " will be erased" + (solo::cloud::signed_in() ? ", here and in the cloud." : " from this device.") +
+                     " You can\xE2\x80\x99t undo this.",
+                 "Delete", look::BAD, name);
+    };
 
-    bool running = true;
-    Uint32 stick_next = 0;
-    int stick_dir = 0;
+    Tab tab = first_tab, want = first_tab;
+    bool entered = false;        /* l'onglet a été ouvert */
+    bool into = true;            /* le focus va dans le contenu du nouvel onglet */
+    bool ready = false;          /* Exchange, Boxes : sauvegardes lues */
+    bool running = true, quit = false;
+    int downloads = solo::cloud::downloads();
+    auto leave = [&]() { /* false : l'onglet pose d'abord une question */
+        if (tab == TAB_BOXES && ready) {
+            if (!boxes.request_leave()) return false;
+            if (boxes.saves_changed()) refresh();
+            boxes.close();
+        }
+        if (tab == TAB_EXCHANGE && ready && room.changed()) refresh();
+        if (tab == TAB_OPTIONS) solo::settings_save(g_settings);
+        ready = false;
+        return true;
+    };
+    auto go = [&](int t, bool focus_content) {
+        if (t == tab) return;
+        want = (Tab)t;
+        into = focus_content;
+        look::wake();
+    };
+    look::Id focus_later = 0;
+
+    /* captures automatisées (SDL_getenv réutilise le même tampon : on copie) */
+    auto env = [](const char* name) {
+        const char* v = SDL_getenv(name);
+        return std::string(v ? v : "");
+    };
+    std::string forced = env("PS_LAUNCHER_SCREEN");
+    if (forced == "exchange") tab = want = TAB_EXCHANGE;
+    if (forced == "legacy" || forced == "boxes") tab = want = TAB_BOXES;
+    if (forced == "options" || forced == "shaders" || forced == "delete-all" || forced == "webdav" || forced.rfind("options-", 0) == 0)
+        tab = want = TAB_OPTIONS;
+    if (forced == "options-display" || forced == "shaders") options.show(solo::OptionsScreen::CAT_DISPLAY);
+    if (forced == "options-controls") options.show(solo::OptionsScreen::CAT_CONTROLS);
+    if (forced == "options-cloud" || forced == "webdav") options.show(solo::OptionsScreen::CAT_CLOUD);
+    if (forced == "options-saves" || forced == "delete-all") options.show(solo::OptionsScreen::CAT_SAVES);
+    const std::string shot = env("PS_LAUNCHER_SCREENSHOT"); /* capture l'écran puis quitte */
+    int frames = 0, still = 0;
+    Script script;
+    Input input;
+    std::string pending_message = message;
+
     while (running) {
         solo::NavInput nav;
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            ImGui_ImplSDL2_ProcessEvent(&ev);
-            if (ev.type == SDL_QUIT) running = false;
-            if (ev.type == SDL_CONTROLLERDEVICEADDED && !pad) pad = SDL_GameControllerOpen(ev.cdevice.which);
-            /* capture d'une touche dans Options */
-            if (screen == SCREEN_OPTIONS && options.capturing()) {
-                if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {
-                    if (ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE) options.cancel_capture();
-                    else options.capture_key(g_settings, ev.key.keysym.scancode);
-                } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                    if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) options.cancel_capture();
-                    else options.capture_pad(g_settings, {ev.cbutton.button, -1});
-                } else if (ev.type == SDL_CONTROLLERAXISMOTION && ev.caxis.value > 20000 &&
-                           (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
-                            ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
-                    options.capture_pad(g_settings, {-1, ev.caxis.axis});
-                }
-                continue;
-            }
-            if (solo::g_text_entry) { /* fenêtre de confirmation : le clavier tape */
-                if (ev.type == SDL_TEXTINPUT) {
-                    nav.text += ev.text.text;
-                    continue;
-                }
-                if (ev.type == SDL_KEYDOWN) {
-                    switch (ev.key.keysym.scancode) {
-                        case SDL_SCANCODE_BACKSPACE: nav.erase = true; break;
-                        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_AC_BACK: if (!ev.key.repeat) nav.back = true; break;
-                        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: if (!ev.key.repeat) nav.accept = true; break;
-                        case SDL_SCANCODE_UP: nav.up = true; break;
-                        case SDL_SCANCODE_DOWN: case SDL_SCANCODE_TAB: nav.down = true; break;
-                        case SDL_SCANCODE_V: /* coller */
-                            if (ev.key.keysym.mod & KMOD_CTRL) {
-                                if (char* clip = SDL_GetClipboardText()) {
-                                    for (char* c = clip; *c; c++)
-                                        if ((unsigned char)*c >= 0x20) nav.text += *c;
-                                    SDL_free(clip);
-                                }
-                            }
-                            break;
-                        default: break;
-                    }
-                    continue;
-                }
-            }
-            if (ev.type == SDL_KEYDOWN) {
-                switch (ev.key.keysym.scancode) {
-                    case SDL_SCANCODE_UP: case SDL_SCANCODE_W: nav.up = true; break;
-                    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: nav.down = true; break;
-                    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: nav.left = true; break;
-                    case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: nav.right = true; break;
-                    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE:
-                        if (!ev.key.repeat) nav.accept = true;
-                        break;
-                    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_AC_BACK:
-                        if (!ev.key.repeat) nav.back = true;
-                        break;
-                    case SDL_SCANCODE_Q: case SDL_SCANCODE_PAGEUP: nav.page_prev = true; break;
-                    case SDL_SCANCODE_E: case SDL_SCANCODE_PAGEDOWN: nav.page_next = true; break;
-                    case SDL_SCANCODE_C: if (!ev.key.repeat) nav.source_next = true; break;
-                    case SDL_SCANCODE_Z: if (!ev.key.repeat) nav.source_prev = true; break;
-                    case SDL_SCANCODE_R: if (!ev.key.repeat) nav.whole_box = true; break;
-                    default: break;
-                }
-            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                switch (ev.cbutton.button) {
-                    case SDL_CONTROLLER_BUTTON_DPAD_UP: nav.up = true; break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: nav.down = true; break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: nav.left = true; break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: nav.right = true; break;
-                    /* comme en jeu (disposition Nintendo) : bouton droit = A = valider, bas = B = retour */
-                    case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START: nav.accept = true; break;
-                    case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_BACK: nav.back = true; break;
-                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: nav.page_prev = true; break;
-                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: nav.page_next = true; break;
-                    case SDL_CONTROLLER_BUTTON_Y: nav.swap_source = true; break;
-                    case SDL_CONTROLLER_BUTTON_X: nav.whole_box = true; break;
-                    default: break;
-                }
+        bool reset = false;
+        input.poll(options, &nav, &quit, &reset);
+        if (reset) { /* contexte graphique recréé (Android) */
+            look::reset();
+            solo::mon_icons::open(roms, renderer);
+        }
+        if (!script.step(window, renderer, &nav)) running = false;
+
+        look::begin(nav, library.selected());
+
+        /* --- changement d'onglet, fermeture --- */
+        bool asked = false; /* l'onglet a posé sa question avant de partir */
+        if (want != tab || quit) {
+            if (leave()) {
+                if (quit) running = false;
+                tab = want;
+                entered = false;
+            } else {
+                asked = true;
             }
         }
-        /* gâchettes L2 / R2 (axes) : un appui = un front montant */
-        if (pad && !(screen == SCREEN_OPTIONS && options.capturing())) {
-            static bool lt_was = false, rt_was = false;
-            const bool lt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000;
-            const bool rt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16000;
-            if (lt && !lt_was) nav.source_prev = true;
-            if (rt && !rt_was) nav.source_next = true;
-            lt_was = lt;
-            rt_was = rt;
+        if (!entered) {
+            entered = true;
+            if (tab == TAB_OPTIONS) options.open();
+            focus_later = !into ? look::make_id(kTabId[tab])
+                          : tab == TAB_LIBRARY ? library.shelf_id()
+                          : tab == TAB_EXCHANGE ? room.first_id()
+                          : tab == TAB_BOXES ? boxes.first_id()
+                                             : options.category_id();
         }
-        /* stick gauche, avec répétition */
-        if (pad && !(screen == SCREEN_OPTIONS && options.capturing())) {
-            const int x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
-            const int y = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
-            int dir = 0;
-            if (x < -22000) dir = 1; else if (x > 22000) dir = 2; else if (y < -22000) dir = 3; else if (y > 22000) dir = 4;
-            const Uint32 now = SDL_GetTicks();
-            if (dir != stick_dir) stick_next = now;
-            stick_dir = dir;
-            if (dir && now >= stick_next) {
-                stick_next = now + (stick_next == now ? 320 : 120);
-                if (dir == 1) nav.left = true; if (dir == 2) nav.right = true;
-                if (dir == 3) nav.up = true; if (dir == 4) nav.down = true;
-            }
+        /* sauvegardes plus récentes reçues du serveur : tout est relu */
+        if (downloads != solo::cloud::downloads()) {
+            downloads = solo::cloud::downloads();
+            if (tab == TAB_BOXES && ready && boxes.dirty())
+                look::toast("Newer saves came from the cloud, so your unsaved moves were undone.", false);
+            ready = false;
+            refresh();
+        }
+        if (!pending_message.empty()) {
+            look::toast(pending_message);
+            pending_message.clear();
         }
 
-        /* L'interface est conçue en pixels logiques (écran de PC à 100 %). On la
-         * dessine sur une surface logique agrandie par SDL à la résolution réelle
-         * (téléphone : 820 px logiques de haut ; PC : échelle d'affichage de
-         * Windows). Formes et texte sont tracés en pixels réels : rendu net.
-         * SDL convertit aussi souris et touchers dans ces coordonnées. */
-        const float scale = ui_scale(window, renderer);
-        {
-            int pw = 0, ph = 0;
-            SDL_GetRendererOutputSize(renderer, &pw, &ph);
-            if (pw > 0 && ph > 0)
-                SDL_RenderSetLogicalSize(renderer, (int)(pw / scale + 0.5f), (int)(ph / scale + 0.5f));
+        const BarAction bar = draw_bar(tab, deposits);
+        if (bar.tab >= 0) go(bar.tab, false);
+        if (bar.cloud) {
+            options.show(solo::OptionsScreen::CAT_CLOUD);
+            go(TAB_OPTIONS, true);
         }
-        if (fabsf(scale - font_scale) > 0.01f) { /* autre écran, rotation... */
-            font_scale = scale;
-            ImGui_ImplSDLRenderer2_DestroyFontsTexture();
-            io.Fonts->Clear();
-            load_fonts(io, font_scale, &title_scale);
+        if (bar.dex) {
+            if (tab == TAB_BOXES && ready && boxes.dirty()) look::toast("Save your changes before you sync.", false);
+            else options.open_dex_sync();
         }
-        ImGui_ImplSDLRenderer2_NewFrame();
-        ImGui_ImplSDL2_NewFrame();
-        {
-            int lw = 0, lh = 0;
-            SDL_RenderGetLogicalSize(renderer, &lw, &lh);
-            if (lw > 0) {
-                io.DisplaySize = ImVec2((float)lw, (float)lh);
-                io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
-            }
-#if !defined(__ANDROID__)
-            /* le backend lit aussi la position globale de la souris (pixels réels) */
-            if (SDL_GetMouseFocus() == window) {
-                int mx = 0, my = 0;
-                SDL_GetMouseState(&mx, &my);
-                float lx = 0.0f, ly = 0.0f;
-                SDL_RenderWindowToLogical(renderer, mx, my, &lx, &ly);
-                io.AddMousePosEvent(lx, ly);
-            }
-#endif
-        }
-        ImGui::NewFrame();
-        backdrop::draw(renderer, scale, io.DisplaySize, ImGui::GetTime());
-        const ImGuiViewport* vp = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(vp->Pos);
-        ImGui::SetNextWindowSize(vp->Size);
-        ImGui::Begin("solo", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                       ImGuiWindowFlags_NoScrollWithMouse);
 
-        if (screen == SCREEN_OPTIONS) {
-            if (options.draw(g_settings, nav, title_scale)) {
-                screen = SCREEN_HOME;
-                if (options.saves_changed()) {
-                    refresh_status();
-                    g_panel_open = false;
-                }
-            }
-        } else if (screen == SCREEN_LEGACY) {
-            if (legacy.draw(infos, title_scale, nav)) {
-                screen = SCREEN_HOME;
-                if (legacy.saves_changed()) {
-                    refresh_status();
-                    g_panel_open = false;
-                }
-            }
-        } else if (screen == SCREEN_EXCHANGE) {
-            solo::ExchangeRoomAction act = room.draw(infos, title_scale, nav);
-            if (act.back) {
-                screen = SCREEN_HOME;
-                refresh_status();
-            } else if (act.start_animation) {
-                const int idx = find_game_index(act.anim_game);
-                if (idx >= 0) {
-                    out.kind = LauncherResult::ANIMATE;
-                    out.index = idx;
-                    out.anim = act.anim;
-                    running = false;
-                } else {
-                    room.open("Trade saved!");
-                }
-            }
-        } else {
-            /* --- navigation dans la grille --- */
-            const int nrows = (int)grid.size();
-            /* sauvegarde en ligne : un conflit bloque l'accueil jusqu'au choix */
-            const solo::cloud::Status cst = solo::cloud::status();
-            static int conflict_next = 0, conflict_focus = 0;
-            bool conflict_pick = false;
-            if (cst.state != solo::cloud::State::Conflict) conflict_next = 0;
-            const bool in_conflict = cst.state == solo::cloud::State::Conflict && conflict_next < (int)cst.conflicts.size();
-            if (in_conflict) {
-                if (nav.left || nav.right) conflict_focus ^= 1;
-                if (nav.accept) conflict_pick = true;
-                nav = solo::NavInput();
-            }
-            /* suppression d'une sauvegarde : fenêtre de confirmation par-dessus */
-            static solo::TypedConfirm del_confirm;
-            static int del_game = -1;
-            static int panel_focus = 0; /* 0 = jouer, 1 = supprimer la sauvegarde */
-            /* synchro des Pokédex : confirmation écrite, comme la suppression */
-            static solo::TypedConfirm dex_confirm;
-            static std::string dex_notice;
-            if (dex_confirm.active()) {
-                const int r = dex_confirm.draw(nav);
-                if (r == 1) {
-                    const solo::DexSyncResult d = solo::dex_sync(true);
-                    dex_notice = !d.error.empty() ? d.error
-                                                  : std::to_string(d.changed) + " saves updated (" + std::to_string(d.caught) +
-                                                        " caught, " + std::to_string(d.seen) + " seen)";
-                    refresh_status();
-                }
-                nav = solo::NavInput();
-            }
-            const bool modal = del_confirm.active() || dex_confirm.active();
-            if (del_confirm.active()) {
-                const int r = del_confirm.draw(nav);
-                if (r == 1 && del_game >= 0) {
-                    delete_game_save(del_game);
-                    refresh_status();
-                    solo::Store store;
-                    solo::store_load(&store);
-                    g_panel_stats = read_game_stats(del_game, store);
-                    g_panel_deletable = !game_save_files(del_game).empty();
-                    panel_focus = 0;
-                }
-                nav = solo::NavInput();
-            }
-            /* panneau ouvert : A lance le jeu (ou supprime), haut/bas choisit, B le referme */
-            bool launch = false, ask_delete = false;
-            if (!g_panel_open) panel_focus = 0;
-            if (g_panel_open) {
-                if ((nav.up || nav.down) && g_panel_deletable) panel_focus ^= 1;
-                else if (nav.accept) (panel_focus == 0 ? launch : ask_delete) = true;
-                else if (nav.back || nav.left || nav.right) g_panel_open = false;
-                nav = solo::NavInput();
-            }
-            if (nav.up || nav.down) {
-                const float frac = grid[g_focus_row].size() > 1
-                                       ? (float)g_focus_col / (float)(grid[g_focus_row].size() - 1) : 0.0f;
-                g_focus_row = (g_focus_row + (nav.down ? 1 : nrows - 1)) % nrows;
-                const int n = (int)grid[g_focus_row].size();
-                g_focus_col = (int)(frac * (n - 1) + 0.5f);
-            }
-            if (nav.left) g_focus_col = (g_focus_col + (int)grid[g_focus_row].size() - 1) % (int)grid[g_focus_row].size();
-            if (nav.right) g_focus_col = (g_focus_col + 1) % (int)grid[g_focus_row].size();
-            if (nav.back) running = false;
-
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-            const float margin = 56.0f;
-            const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-            const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
-
-            /* titre */
-            dl->AddText(solo::font_for(ImGui::GetFontSize() * 1.5f), ImGui::GetFontSize() * 1.5f, ImVec2(wp.x + margin, wp.y + 30.0f), text,
-                        "GB SOLO LEGACY");
-            /* version installée, en bas à droite */
-            {
-                const char* ver = "v" GBSOLO_VERSION;
-                const ImVec2 vs = ImGui::CalcTextSize(ver);
-                dl->AddText(ImVec2(wp.x + ws.x - margin - vs.x, wp.y + ws.y - 40.0f - vs.y), dim, ver);
-            }
-
-            /* grille */
-            const float tile = 116.0f, gap = 20.0f, label_h = 28.0f, row_gap = 14.0f;
-            float y = wp.y + 92.0f;
-            const float k = solo::breath(ImGui::GetTime());
-            bool activate = nav.accept;
-            for (int r = 0; r < nrows; r++) {
-                if (grid_names[r][0]) {
-                    dl->AddText(ImVec2(wp.x + margin, y), dim, grid_names[r]);
-                    y += label_h;
-                } else {
-                    y += 10.0f;
-                }
-                const float th = grid_names[r][0] ? tile : 84.0f; /* rangée Exchange / Options plus basse */
-                for (int c = 0; c < (int)grid[r].size(); c++) {
-                    const Tile& t = grid[r][c];
-                    const bool wide = t.kind == Tile::EXCHANGE || t.kind == Tile::OPTIONS || t.kind == Tile::LEGACY ||
-                                      t.kind == Tile::DEXSYNC;
-                    const float w = wide ? tile * 2 + gap : tile;
-                    const float x = wp.x + margin + (wide ? c * (w + gap) : c * (tile + gap));
-                    const ImVec2 mn(x, y), mx(x + w, y + th);
-                    const bool focus = r == g_focus_row && c == g_focus_col;
-                    /* souris : survol = focus, clic = valider */
-                    if (!modal && !g_panel_open && ImGui::IsMouseHoveringRect(mn, mx) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
-                        g_focus_row = r;
-                        g_focus_col = c;
-                    }
-                    if (!modal && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
-                        if (g_panel_open && r == g_focus_row && c == g_focus_col) launch = true;
-                        g_panel_open = false;
-                        g_focus_row = r;
-                        g_focus_col = c;
-                        if (!launch) activate = true;
-                    }
-                    dl->AddRectFilled(mn, mx, solo::card(focus ? 14 : 5), 16.0f);
-                    if (focus) solo::draw_neon(dl, mn, mx, t.accent, 16.0f, k);
-                    const IconKind ik = t.kind == Tile::EXCHANGE ? ICON_EXCHANGE : t.kind == Tile::OPTIONS ? ICON_OPTIONS
-                                      : t.kind == Tile::LEGACY ? ICON_HOME
-                                      : t.kind == Tile::DEXSYNC ? ICON_DEX
-                                                                                                          : ICON_CARTRIDGE;
-                    if (th < tile) { /* tuile basse : icône à gauche, texte à droite */
-                        draw_icon(dl, ik, ImVec2(x + 56.0f, y + th * 0.5f), th * 0.26f, t.accent, focus ? 1.0f : 0.55f);
-                        dl->AddText(ImVec2(x + 100.0f, y + th * 0.5f - ImGui::GetFontSize() * 0.5f), focus ? text : dim,
-                                    t.name.c_str());
-                    } else {
-                        draw_icon(dl, ik, ImVec2(x + w * 0.5f, y + tile * 0.40f), tile * 0.22f, t.accent, focus ? 1.0f : 0.55f);
-                        solo::text_centered(dl, x, w, y + tile * 0.74f, focus ? text : dim, t.name.c_str());
-                    }
-                    /* pastille de notification */
-                    const CardStatus* st = t.kind == Tile::GB ? &status[t.index] : t.kind == Tile::GBA ? &gba_status[t.index] : nullptr;
-                    if ((st && st->badge_ready) || (t.kind == Tile::EXCHANGE && waiting > 0)) {
-                        dl->AddCircleFilled(ImVec2(mx.x - 14.0f, mn.y + 14.0f), 6.0f,
-                                            st && st->badge_ready ? solo::kWarn : solo::kGood);
-                    }
-                }
-                y += th + row_gap;
-            }
-
-            /* panneau de détail de la tuile sélectionnée */
-            const Tile& sel = grid[g_focus_row][g_focus_col];
-            const float py = wp.y + ws.y - 118.0f;
-            dl->AddLine(ImVec2(wp.x + margin, py - 14.0f), ImVec2(wp.x + ws.x - margin, py - 14.0f), IM_COL32(42, 30, 12, 60));
-            dl->AddText(solo::font_for(ImGui::GetFontSize() * 1.25f), ImGui::GetFontSize() * 1.25f, ImVec2(wp.x + margin, py),
-                        solo::ink(sel.accent), sel.full.c_str());
-            std::string l1 = sel.subtitle, l2;
-            const CardStatus* st = sel.kind == Tile::GB ? &status[sel.index] : sel.kind == Tile::GBA ? &gba_status[sel.index] : nullptr;
-            if (st) {
-                l1 += "     " + st->save_line;
-                if (!st->id_line.empty()) l1 += "  \xC2\xB7  " + st->id_line;
-                l2 = st->badge;
-            } else if (sel.kind == Tile::DEXSYNC) {
-                l2 = dex_notice;
-            } else if (sel.kind == Tile::EXCHANGE) {
-                l2 = waiting ? std::to_string(waiting) + " Pok\xC3\xA9mon waiting for a trade" : "No Pok\xC3\xA9mon waiting";
-                if (ready) l2 += "  \xC2\xB7  " + std::to_string(ready) + " ready to collect";
-            }
-            dl->AddText(ImVec2(wp.x + margin, py + 32.0f), dim, l1.c_str());
-            if (!l2.empty()) {
-                dl->AddText(ImVec2(wp.x + margin, py + 56.0f),
-                            st && st->badge_ready ? solo::kWarn : solo::kGood, l2.c_str());
-            }
-            {   /* état de la sauvegarde en ligne, sous le titre */
-                const char* cl = nullptr;
-                ImU32 cc = dim;
-                if (cst.state == solo::cloud::State::Syncing) cl = "Cloud: syncing...";
-                else if (cst.state == solo::cloud::State::Conflict) cl = "Cloud: waiting for your choice";
-                else if ((cst.state == solo::cloud::State::Idle || cst.state == solo::cloud::State::NotConfigured) &&
-                         !cst.message.empty()) {
-                    cl = cst.message.c_str();
-                    cc = cst.last_ok ? solo::kGood : solo::kBad;
-                }
-                if (cl) dl->AddText(ImVec2(wp.x + margin, wp.y + 66.0f), cc, cl);
-            }
-            const char* hint = "Arrows / D-pad  move     Enter / A  select     Esc / B  quit";
-            const ImVec2 hs = ImGui::CalcTextSize(hint);
-            dl->AddText(ImVec2(wp.x + ws.x - margin - hs.x, wp.y + 36.0f), dim, hint);
-
-            /* --- panneau de droite : statistiques de la partie --- */
-            if (g_panel_open && (sel.kind == Tile::GB || sel.kind == Tile::GBA)) {
-                const float pw = 360.0f;
-                const ImVec2 pmn(wp.x + ws.x - margin - pw, wp.y + 92.0f), pmx(wp.x + ws.x - margin, py - 34.0f);
-                dl->AddRectFilled(pmn, pmx, solo::card(8), 16.0f);
-                dl->AddRect(pmn, pmx, ImGui::GetColorU32(solo::with_alpha(sel.accent, 0.45f)), 16.0f, 0, 1.5f);
-                float ly = pmn.y + 24.0f;
-                const float lx = pmn.x + 28.0f, rx = pmx.x - 28.0f;
-                dl->AddText(solo::font_for(ImGui::GetFontSize() * 1.4f), ImGui::GetFontSize() * 1.4f, ImVec2(lx, ly), solo::ink(sel.accent),
-                            sel.name.c_str());
-                ly += ImGui::GetFontSize() * 1.4f + 6.0f;
-                dl->AddText(ImVec2(lx, ly), dim, sel.subtitle);
-                ly += 44.0f;
-                const GameStats& gs = g_panel_stats;
-                auto row = [&](const char* label, const std::string& value, float frac) {
-                    dl->AddText(ImVec2(lx, ly), dim, label);
-                    const ImVec2 vs = ImGui::CalcTextSize(value.c_str());
-                    dl->AddText(ImVec2(rx - vs.x, ly), text, value.c_str());
-                    ly += ImGui::GetFontSize() + 8.0f;
-                    if (frac >= 0.0f) { /* barre de progression */
-                        dl->AddRectFilled(ImVec2(lx, ly), ImVec2(rx, ly + 5.0f), solo::card(16), 3.0f);
-                        if (frac > 0.0f)
-                            dl->AddRectFilled(ImVec2(lx, ly), ImVec2(lx + (rx - lx) * (frac > 1.0f ? 1.0f : frac), ly + 5.0f),
-                                              solo::ink(sel.accent), 3.0f);
-                        ly += 5.0f;
-                    }
-                    ly += 22.0f;
-                };
-                if (gs.has_save) {
-                    char buf[64];
-                    snprintf(buf, sizeof(buf), "%dh %02dm", gs.hours, gs.minutes);
-                    row("Play time", buf, -1.0f);
-                    snprintf(buf, sizeof(buf), "%d / %d", gs.badges, gs.badges_total);
-                    row("Badges", buf, (float)gs.badges / (float)gs.badges_total);
-                    row("Trades", std::to_string(gs.trades), -1.0f);
-                    snprintf(buf, sizeof(buf), "%d / %d  (%d%%)", gs.dex, gs.dex_total, gs.dex * 100 / gs.dex_total);
-                    row("Poké" "dex", buf, (float)gs.dex / (float)gs.dex_total);
-                } else {
-                    dl->AddText(ImVec2(lx, ly), dim, "No save yet: a new adventure awaits!");
-                    ly += 40.0f;
-                }
-                /* bouton Play */
-                const char* label = gs.has_save ? "Continue" : "New game";
-                const ImVec2 ts = ImGui::CalcTextSize(label);
-                const ImVec2 bmn(lx, pmx.y - 28.0f - ts.y - 22.0f), bmx(rx, pmx.y - 28.0f);
-                dl->AddRectFilled(bmn, bmx, solo::card(14), 12.0f);
-                if (panel_focus == 0) solo::draw_neon(dl, bmn, bmx, sel.accent, 12.0f, k);
-                solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 11.0f, text, label);
-                if (!modal && ImGui::IsMouseHoveringRect(bmn, bmx) && ImGui::IsMouseClicked(0)) launch = true;
-                /* bouton Supprimer la sauvegarde, au-dessus */
-                if (g_panel_deletable) {
-                    const ImVec2 dmn(lx, bmn.y - 14.0f - ts.y - 16.0f), dmx(rx, bmn.y - 14.0f);
-                    dl->AddRectFilled(dmn, dmx, solo::card(panel_focus == 1 ? 14 : 6), 10.0f);
-                    if (panel_focus == 1) solo::draw_neon(dl, dmn, dmx, ImVec4(0.95f, 0.42f, 0.38f, 1.0f), 10.0f, k);
-                    solo::text_centered(dl, dmn.x, dmx.x - dmn.x, dmn.y + 8.0f,
-                                        panel_focus == 1 ? solo::kBad : dim, "Delete save");
-                    if (!modal && ImGui::IsMouseHoveringRect(dmn, dmx) && ImGui::IsMouseClicked(0)) ask_delete = true;
-                }
-                const char* back = g_panel_deletable ? "A  select     Up/Down  choose     B  back" : "A  play     B  back";
-                const ImVec2 bs = ImGui::CalcTextSize(back);
-                dl->AddText(ImVec2(rx - bs.x, bmx.y + 6.0f), dim, back);
-            }
-            if (launch && solo::cloud::busy()) launch = false; /* attendre la fin de la synchro */
-            if (g_force_ask_delete) {
-                ask_delete = true;
-                g_force_ask_delete = false;
-            }
-            if (ask_delete && g_panel_open && (sel.kind == Tile::GB || sel.kind == Tile::GBA)) {
-                launch = false;
-                del_game = sel.kind == Tile::GBA ? solo::GAME_RUBY + sel.index : g_games[sel.index].game;
-                std::string word = sel.name;
-                for (char& ch : word) ch = (char)toupper((unsigned char)ch);
-                const bool online = solo::cloud::signed_in();
-                del_confirm.open("Delete this save?",
-                                 "Your " + sel.full + " save will be erased\n" +
-                                     (online ? "on this device AND on your cloud server." : "from this device.") +
-                                     "\nThis cannot be undone.",
-                                 word);
-            }
-            if (in_conflict && !modal) { /* fenêtre de choix par-dessus l'accueil */
-                const solo::cloud::Conflict& c = cst.conflicts[conflict_next];
-                dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), IM_COL32(0, 0, 0, 170));
-                const float bw = 640.0f, bh = 300.0f;
-                const ImVec2 mn(wp.x + (ws.x - bw) * 0.5f, wp.y + (ws.y - bh) * 0.5f), mx(mn.x + bw, mn.y + bh);
-                dl->AddRectFilled(mn, mx, IM_COL32(255, 247, 226, 255), 16.0f);
-                dl->AddRect(mn, mx, IM_COL32(42, 30, 12, 200), 16.0f, 0, 2.0f);
-                std::string title = c.file + " changed on both devices";
-                solo::text_centered(dl, mn.x, bw, mn.y + 28.0f, text, title.c_str(), 1.2f);
-                solo::text_centered(dl, mn.x, bw, mn.y + 70.0f, dim, "Which save do you want to keep? The other one is replaced.");
-                const char* labels[2] = {"This device", "Cloud"};
-                const std::string dates[2] = {c.local_date, c.remote_date};
-                for (int i = 0; i < 2; i++) {
-                    const ImVec2 bmn(mn.x + 40.0f + i * (bw - 80.0f) * 0.5f + (i ? 10.0f : 0.0f), mn.y + 130.0f);
-                    const ImVec2 bmx(bmn.x + (bw - 80.0f) * 0.5f - 10.0f, bmn.y + 110.0f);
-                    dl->AddRectFilled(bmn, bmx, solo::card(i == conflict_focus ? 22 : 8), 12.0f);
-                    if (i == conflict_focus) solo::draw_neon(dl, bmn, bmx, ImVec4(0.43f, 0.59f, 0.90f, 1.0f), 12.0f, k);
-                    solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 26.0f, text, labels[i], 1.15f);
-                    solo::text_centered(dl, bmn.x, bmx.x - bmn.x, bmn.y + 64.0f, dim, dates[i].c_str());
-                    if (ImGui::IsMouseHoveringRect(bmn, bmx) && ImGui::IsMouseClicked(0)) {
-                        conflict_focus = i;
-                        conflict_pick = true;
-                    }
-                }
-                if (conflict_pick) {
-                    solo::cloud::resolve(conflict_next, conflict_focus == 0);
-                    conflict_next++;
-                    conflict_focus = 0;
-                }
-                launch = false;
-                activate = false;
-            }
-            if (launch) {
-                g_panel_open = false;
-                if (sel.kind == Tile::GBA) {
-                    out.kind = LauncherResult::PLAY_GBA;
-                    out.index = sel.index;
-                    running = false;
-                } else if (sel.kind == Tile::GB) {
-                    out.kind = LauncherResult::PLAY;
-                    out.index = sel.index;
+        /* --- contenu de l'onglet --- */
+        const bool busy = solo::cloud::busy();
+        switch (tab) {
+            case TAB_LIBRARY: {
+                const solo::Library::Action a = library.draw(busy, "Version " GBSOLO_VERSION);
+                if (a == solo::Library::DELETE_SAVE) ask_delete();
+                if (a == solo::Library::PLAY) {
+                    g_last_game = library.selected();
+                    const bool gba = solo::game_gen(g_last_game) == 3;
+                    out.kind = gba ? LauncherResult::PLAY_GBA : LauncherResult::PLAY;
+                    out.index = gba ? g_last_game - solo::GAME_RUBY : find_game_index(g_last_game);
                     running = false;
                 }
+                break;
             }
-
-            if (activate && !launch) {
-                if (sel.kind == Tile::DEXSYNC) {
-                    const solo::DexSyncResult r = solo::dex_sync(false);
-                    if (r.saves < 2) {
-                        dex_notice = "Needs at least 2 saves";
-                    } else if (r.changed == 0) {
-                        dex_notice = "Already in sync";
-                    } else {
-                        dex_notice.clear();
-                        dex_confirm.open("Sync all Pok\xC3\xA9" "dex?",
-                                         std::string("Every Pok\xC3\xA9mon caught or seen in one of your ") + std::to_string(r.saves) +
-                                             " saves will be\nmarked as caught or seen in all the others (each game up to\n"
-                                             "its own Pok\xC3\xA9" "dex: 151, 251 or 386). " + std::to_string(r.changed) +
-                                             " saves will change.\nThis cannot be undone.",
-                                         "SYNC", "Sync");
-                    }
-                } else if (sel.kind == Tile::LEGACY) {
-                    screen = SCREEN_LEGACY;
-                    legacy.open(infos, renderer);
-                } else if (sel.kind == Tile::EXCHANGE) {
-                    screen = SCREEN_EXCHANGE;
+            case TAB_EXCHANGE: {
+                if (busy) {
+                    draw_wait("Exchange Room");
+                    break;
+                }
+                if (!ready) {
                     room.open();
-                } else if (sel.kind == Tile::OPTIONS) {
-                    screen = SCREEN_OPTIONS;
-                    options.open();
-                } else {
-                    /* un jeu : on ouvre le panneau de statistiques */
-                    solo::Store store;
-                    solo::store_load(&store);
-                    const int game = sel.kind == Tile::GBA ? solo::GAME_RUBY + sel.index : g_games[sel.index].game;
-                    g_panel_stats = read_game_stats(game, store);
-                    g_panel_deletable = !game_save_files(game).empty();
-                    g_panel_open = true;
+                    ready = true;
+                    if (into) focus_later = room.first_id();
                 }
+                const solo::ExchangeRoomAction act = room.draw(infos);
+                if (act.traded) refresh(); /* pastille de l'onglet */
+                if (act.start_animation) {
+                    const int idx = find_game_index(act.anim_game);
+                    if (idx >= 0) {
+                        out.kind = LauncherResult::ANIMATE;
+                        out.index = idx;
+                        out.anim = act.anim;
+                        running = false;
+                    }
+                }
+                break;
+            }
+            case TAB_BOXES:
+                if (busy) {
+                    draw_wait("Legacy Home");
+                    break;
+                }
+                if (!ready) {
+                    boxes.open(infos, library.selected());
+                    ready = true;
+                }
+                if (boxes.draw()) look::wake(); /* « Save » ou « Don't Save » : on quitte à la prochaine image */
+                else if (asked && !boxes.asking()) want = tab, quit = false; /* « Cancel » */
+                break;
+            default: options.draw(g_settings); break;
+        }
+        if (focus_later) { /* après le dessin : le contrôle existe */
+            look::focus(focus_later);
+            focus_later = 0;
+        }
+
+        /* --- fenêtres --- */
+        if (del.active() && del.draw() == solo::Dialog::CONFIRMED) {
+            delete_game_save(del_game);
+            refresh();
+            look::toast(std::string(look::art(del_game).name) + " save deleted");
+        }
+        options.windows(g_settings);
+        if (options.take_saves_changed()) {
+            refresh();
+            ready = false; /* Exchange, Boxes : relire les sauvegardes */
+        }
+        look::menu_draw();
+
+        /* --- touches de tous les onglets --- */
+        if (look::top()) {
+            if (look::nav.page_prev) go((tab + TAB_COUNT - 1) % TAB_COUNT, true);
+            if (look::nav.page_next) go((tab + 1) % TAB_COUNT, true);
+            if (look::take_back()) {
+                const bool used = (tab == TAB_BOXES && boxes.drop()) || (tab == TAB_EXCHANGE && room.clear_pick()) ||
+                                  (tab == TAB_OPTIONS && options.back());
+                if (!used && tab == TAB_LIBRARY) quit = true;
+                else if (!used) go(TAB_LIBRARY, true);
             }
         }
-        ImGui::End();
+        if (!forced.empty() && ++frames == 5) { /* captures : fenêtres ouvertes */
+            if (forced == "shaders") options.open_browser(g_settings);
+            if (forced == "delete-all") options.open_delete_all();
+            if (forced == "webdav") options.open_form();
+            if (forced == "delete") ask_delete();
+            if (forced == "dex") options.open_dex_sync();
+            forced.clear();
+            frames = 0;
+        }
+        look::end();
 
-        ImGui::Render();
-        SDL_SetRenderDrawColor(renderer, 255, 211, 62, 255);
-        SDL_RenderClear(renderer);
-        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData());
-        if (screen == SCREEN_OPTIONS) { /* aperçu du shader surligné, par-dessus l'image brute */
+        {   /* aperçu du shader surligné, par-dessus l'image brute */
             std::string preset;
             int rc4[4];
             const void* px = nullptr;
             int pw = 0, ph = 0;
-            if (options.shader_preview(&preset, rc4, &px, &pw, &ph) && !preset.empty()) {
+            if (tab == TAB_OPTIONS && look::top() && options.shader_preview(&preset, rc4, &px, &pw, &ph) && !preset.empty()) {
                 solo::shader::select(preset);
                 const SDL_Rect rect = {rc4[0], rc4[1], rc4[2], rc4[3]};
                 solo::shader::present(renderer, px, pw * 4, pw, ph, solo::shader::PIX_ARGB8888, &rect);
             }
         }
-
-        /* Test automatisé : PS_LAUNCHER_SCREENSHOT=fichier.bmp capture l'écran puis quitte. */
-        static int frame_counter = 0;
-        const char* shot = SDL_getenv("PS_LAUNCHER_SCREENSHOT");
-        if (shot && ++frame_counter == 30) {
-            int w = 0, h = 0;
-            SDL_GetRendererOutputSize(renderer, &w, &h);
-            SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
-            if (surf && SDL_RenderReadPixels(renderer, NULL, SDL_PIXELFORMAT_ARGB8888, surf->pixels, surf->pitch) == 0) {
-                SDL_SaveBMP(surf, shot);
-            }
-            if (surf) SDL_FreeSurface(surf);
+        if (!script.shot().empty()) save_screenshot(renderer, script.shot().c_str());
+        static int shot_frames = 0;
+        if (!shot.empty() && ++shot_frames == 40) {
+            save_screenshot(renderer, shot.c_str());
             running = false;
         }
         SDL_RenderPresent(renderer);
-    }
 
-    if (pad) SDL_GameControllerClose(pad);
-    backdrop::destroy();
-    ImGui_ImplSDLRenderer2_Shutdown();
-    ImGui_ImplSDL2_Shutdown();
-    ImGui::DestroyContext();
+        /* rien ne bouge : on attend une action (10 images par seconde, pour
+         * suivre la synchronisation et le thème du système) */
+        still = look::idle() && !input.held() ? still + 1 : 0;
+        if (still > 3 && running && shot.empty() && !script.on()) SDL_WaitEventTimeout(NULL, 100);
+    }
+    if (tab == TAB_OPTIONS) solo::settings_save(g_settings);
+
+    solo::shader::reset();
+    solo::mon_icons::close();
+    options.release();
+    look::shutdown();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();
@@ -2026,14 +1567,14 @@ int main(int argc, char* argv[]) {
 
     solo::settings_load(&g_settings);
     solo::autosave_set_persist(autosave_persist);
-    Screen screen = open_exchange ? SCREEN_EXCHANGE : SCREEN_HOME;
-    std::string exchange_message;
+    Tab tab = open_exchange ? TAB_EXCHANGE : TAB_LIBRARY;
+    std::string message;
     for (;;) {
         if (selected < 0) {
             solo::cloud::start_sync(); /* au démarrage et après chaque partie */
-            LauncherResult res = run_launcher(screen, exchange_message);
-            screen = SCREEN_HOME;
-            exchange_message.clear();
+            const LauncherResult res = run_launcher(tab, message);
+            tab = TAB_LIBRARY;
+            message.clear();
             if (res.kind == LauncherResult::QUIT) {
                 solo::cloud::wait();
                 return 0;
@@ -2048,8 +1589,8 @@ int main(int argc, char* argv[]) {
                 solo::cloud::set_playing(true);
                 play_trade_animation(res.index, res.anim, argv[0]);
                 solo::cloud::set_playing(false);
-                screen = SCREEN_EXCHANGE;
-                exchange_message = "Trade complete! Talk to the trade receptionist in each game to collect your Pokémon.";
+                tab = TAB_EXCHANGE;
+                message = "Trade complete. Collect each Pokémon at the trade counter in its game.";
                 continue;
             }
             if (res.kind == LauncherResult::PLAY_GBA) {

@@ -16,6 +16,8 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 
 ![Lanceur](docs/launcher.png)
 
+![Legacy Home](docs/legacy-home.png)
+
 ## Fonctionnalités
 
 ### Jeux
@@ -31,18 +33,20 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   désynchroniser les échanges. Utilise la sauvegarde du jeu.
 
 ### Lanceur
-- Une tuile par jeu, rangée par génération, plus l'**Exchange Room** et les
-  **Options**. Navigation au clavier, à la manette, à la souris et au toucher,
-  avec un surlignage néon.
-- Panneau de chaque partie : **temps de jeu, badges, Pokédex, nombre
-  d'échanges**, nom et ID du dresseur, notifications d'échange.
-- **Supprimer une sauvegarde** : dans le panneau du jeu, *Delete save*, puis
-  recopier le nom du jeu. **Options > Delete all saves** efface toutes les
-  sauvegardes (recopier `DELETE ALL`).
-- **Synchroniser les Pokédex** : la tuile *Sync Pokédex* (à côté de l'Exchange Room) partage les Pokémon
-  capturés et vus entre toutes tes sauvegardes existantes (chaque jeu jusqu'à
-  son propre Pokédex : 151, 251 ou 386). C'est irréversible : il faut recopier
-  `SYNC` pour confirmer.
+- Quatre onglets : **Library**, **Exchange**, **Boxes** et **Options**. Clavier,
+  manette, souris et toucher fonctionnent partout.
+- **Library** : chaque jeu est une cartouche sur une étagère, et l'écran prend
+  la couleur du jeu choisi. On y voit le **temps de jeu, les badges, le Pokédex,
+  le nombre d'échanges**, le nom et l'ID du dresseur, et le Pokémon qui attend
+  au comptoir d'échange.
+- **Clair ou sombre** comme ton système, avec une mise en page faite pour le
+  téléphone sur Android.
+- **Supprimer une sauvegarde** : le bouton **...** à côté de *Continue*, puis
+  recopier le nom du jeu. **Options > Saves > Delete All Saves** efface toutes
+  les sauvegardes (recopier `DELETE ALL`).
+- **Sync Pokédex** (en haut à droite) partage les Pokémon capturés et vus entre
+  toutes tes sauvegardes existantes (chaque jeu jusqu'à son propre Pokédex :
+  151, 251 ou 386). C'est irréversible : il faut recopier `SYNC` pour confirmer.
 
 ### Échanges entre sauvegardes
 1. **Déposer** : parle au réceptionniste d'échange et choisis un Pokémon de ton
@@ -72,10 +76,10 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   de clone, jamais de Pokémon perdu.
 
 ### Legacy Home
-- Un écran **Legacy Home** dans le lanceur affiche deux panneaux côte à côte :
+- L'onglet **Boxes** (**Legacy Home**) affiche deux panneaux côte à côte :
   de chaque côté, choisis le stockage ou une de tes sauvegardes, puis son
-  équipe ou une de ses boîtes. Déplace les Pokémon un par un (A pour prendre,
-  A pour poser) ou **une boîte entière** d'un coup (X / R), dans les deux sens.
+  équipe ou une de ses boîtes. Déplace les Pokémon un par un (prendre,
+  puis poser) ou **une boîte entière** d'un coup (X / R), dans les deux sens.
 - **100 boîtes de stockage** de 30 hors des jeux (`saves/home.dat`), communes
   à toutes les générations : chaque Pokémon garde son format et n'est converti
   qu'en entrant dans un jeu.
@@ -83,13 +87,13 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   par échange** ici. Un Pokémon qui entre dans un jeu y est marqué capturé dans
   le Pokédex. Chaque sauvegarde est copiée avant sa première modification
   (`saves/backup/legacy-home-...`).
-- Chaque Pokémon est affiché avec son icône de boîte, lue au lancement dans ta
+- Chaque Pokémon est affiché avec son icône de boîte, **aux couleurs
+  chromatiques et avec une étoile s'il est shiny**, lue au lancement dans ta
   propre ROM de Rouge Feu (ou Rubis / Vert Feuille / Saphir / Émeraude).
-- Le Pokémon sélectionné a une **fiche** (sprite de face, couleurs
-  chromatiques, niveau, statistiques, expérience, talent et nature en Gen 3).
-- Les changements sont gardés jusqu'à **Save** (une question est posée en
-  sortant). Boutons **Back**, **Save** et **Move box...** utilisables au
-  toucher : *Move box* permet de choisir la sauvegarde et la boîte de
+- Le Pokémon sélectionné a une **fiche** (sprite de face,
+  niveau, statistiques, expérience, talent et nature en Gen 3).
+- Rien n'est écrit avant **Save Changes** (une question est posée en sortant),
+  et **Undo** annule les derniers déplacements. **Move Box...** permet de choisir la sauvegarde et la boîte de
   destination (une autre boîte de la même sauvegarde aussi).
 - Commandes : flèches pour se déplacer, L1/R1 (Q/E) pour changer de boîte,
   L2/R2 (Z/C) pour changer de sauvegarde, X (R) pour déplacer toute une
@@ -180,7 +184,7 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 ### Sauvegarde en ligne (WebDAV)
 - Synchronise tes sauvegardes entre PC et téléphone avec **ton propre serveur
   WebDAV** : Nextcloud, ownCloud, NAS Synology/QNAP, Koofr, Yandex Disk...
-- Options > *Cloud saves (WebDAV)* : adresse, utilisateur et mot de passe (de
+- Options > *Cloud > Set Up a Server* : adresse, utilisateur et mot de passe (de
   préférence un mot de passe d'application). Les sauvegardes vont dans un
   dossier `GBSoloLegacy`.
 - Synchro automatique au démarrage, après chaque partie et dès qu'une
@@ -192,7 +196,7 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
 
 ### Sauvegarde automatique
 - **Sauvegarde à chaque changement de carte**, en option, dans les 11 jeux :
-  Options > *Auto-save*, menu des paramètres du jeu (Game Boy) ou menu pause
+  Options > *Game > Auto-Save*, menu des paramètres du jeu (Game Boy) ou menu pause
   (GBA). Silencieuse : une petite Poké Ball s'affiche en bas à gauche, sans
   gêner les déplacements.
 - Jamais par-dessus la sauvegarde d'une autre partie (nouvelle partie ?
@@ -200,7 +204,7 @@ sauvegardes commun et **l'échange de Pokémon entre tes propres sauvegardes** :
   Capture, les salles de liaison ou les défis de la Zone de Combat.
 
 ### Shaders RetroArch
-- Options > *Shader* ouvre un menu de shaders avec un **aperçu en direct** sur
+- Options > *Display > Shader* ouvre un menu de shaders avec un **aperçu en direct** sur
   la dernière image de ton dernier jeu Game Boy. Il propose 14 des presets GLSL les plus appréciés de
   [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders), pour tous
   les jeux, sur PC et Android : CRT (zfast, Easymode, Geom, Lottes, Guest,
@@ -259,7 +263,9 @@ sont reconnues par l'en-tête de la cartouche et jouables, mais sans échange.
 
 Prérequis : [Git for Windows](https://git-scm.com/) (pour Git Bash), une
 connexion internet au premier build, et [Rust](https://rustup.rs) pour les jeux
-GBA (ignorés si Rust est absent).
+GBA (ignorés si Rust est absent). Visual Studio n'est pas nécessaire : le build
+installe la version `windows-gnu` de Rust à côté de celle par défaut (environ
+300 Mo, une seule fois).
 
 1. Mets tes ROMs (.gb, .gbc, .gba) dans un dossier `Roms`.
 2. Double-clique sur **`Install.cmd`**. Choisis le **dossier d'installation**

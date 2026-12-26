@@ -596,7 +596,7 @@ bool gba_player_run(const GbaLaunch& g, const Settings& s, std::string* error) {
                     menu_activate(i, (i == M_SHADER && ImGui::GetIO().MousePos.x < cx - menu_bw * 0.2f) ? -1 : 0, paused, running);
             }
             if (menu_focus == M_SHADER && !shader::last_error().empty())
-                text_at(cx, oh * 0.35f + kMenuItems * bh * 1.3f + bh * 0.1f, oh * 0.028f, IM_COL32(255, 150, 140, 255),
+                text_at(cx, oh * 0.35f + (float)kMenuItems * bh * 1.3f + bh * 0.1f, oh * 0.028f, IM_COL32(255, 150, 140, 255),
                         ("Shader error: " + shader::last_error()).c_str());
             text_at(cx, oh * 0.95f, oh * 0.03f, IM_COL32(150, 156, 170, 255),
                     "Up/Down: choose  \xC2\xB7  Left/Right: change  \xC2\xB7  A: OK  \xC2\xB7  B / L3: back to the game");

@@ -65,6 +65,10 @@ done
 GBR="$ROOT/third_party/gb-recompiled"
 PRET="$ROOT/third_party/pret"
 
+# Archive décompressée à l'intérieur d'un autre dépôt git : git apply ignorerait
+# les patchs sans rien dire. On l'empêche de remonter au-dessus de third_party.
+export GIT_CEILING_DIRECTORIES="$ROOT/third_party"
+
 # --- gb-recompiled + nos modifications --------------------------------------
 PATCH="$ROOT/patches/gb-recompiled.patch"
 # Détection par le contenu (fonctionne aussi hors dépôt git, ex. archive zip).
@@ -238,8 +242,7 @@ EOF
         echo "$stamp_src" > "$GEN/$id/.stamp"
         echo "ok ($((SECONDS - t0)) s)"
     else
-        printf "   %-8s ... déjà traduit
-" "$id"
+        printf "   %-8s ... déjà traduit\n" "$id"
     fi
 done
 
@@ -256,17 +259,49 @@ if ! configure_main 2>/dev/null; then
     rm -rf "$BUILD"
     configure_main
 fi
+# Nombre de compilations en parallèle limité par la mémoire : chaque fichier
+# généré inclut des en-têtes de 8 à 16 Mo, et clang peut alors dépasser 1 Go
+# par fichier. Sans limite (ninja : cœurs + 2), un PC de 8-16 Go sature et
+# clang est tué. GBSOLO_JOBS=<n> force une valeur.
+compile_jobs() {
+    local cpus mem_kb jobs
+    cpus=$(nproc 2>/dev/null || echo 4)
+    mem_kb=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)
+    if [[ -n "$mem_kb" ]]; then
+        # 3 Go laissés au système, puis 1,5 Go par compilation
+        jobs=$(( (mem_kb / 1024 - 3072) / 1536 ))
+    else
+        jobs=$cpus
+    fi
+    (( jobs > cpus )) && jobs=$cpus
+    (( jobs < 1 )) && jobs=1
+    echo "${GBSOLO_JOBS:-$jobs}"
+}
 # Une seule ligne de progression ; les erreurs éventuelles restent affichées.
-set +e
 # (installeur : GBSOLO_PROGRESS_LINES=1, une ligne par pourcent)
-NINJA_STATUS="@@ %p (%f/%t) @@ " ninja -C "$BUILD" 2>&1 | awk -v lines="${GBSOLO_PROGRESS_LINES:-0}" '
-    /^@@/ { split($0, a, "@@"); p = a[2] + 0
-            if (lines == 1) { if (p != last) { printf "   progression : %s\n", a[2]; last = p } }
-            else printf "\r   progression : %s   ", a[2]
-            fflush(); next }
-    /^ninja: (Entering|no work)/ { next }
-    { print }'
-status=${PIPESTATUS[0]}
+run_ninja() {
+    NINJA_STATUS="@@ %p (%f/%t) @@ " ninja -C "$BUILD" -j "$1" 2>&1 | awk -v lines="${GBSOLO_PROGRESS_LINES:-0}" '
+        /^@@/ { split($0, a, "@@"); p = a[2] + 0
+                if (lines == 1) { if (p != last) { printf "   progression : %s\n", a[2]; last = p } }
+                else printf "\r   progression : %s   ", a[2]
+                fflush(); next }
+        /^ninja: (Entering|no work)/ { next }
+        { print }'
+    return "${PIPESTATUS[0]}"
+}
+JOBS=$(compile_jobs)
+echo "   $JOBS compilation(s) en parallèle"
+set +e
+run_ninja "$JOBS"
+status=$?
+if [[ $status -ne 0 && $JOBS -gt 1 ]]; then
+    # Souvent un manque de mémoire : on reprend là où ça s'est arrêté, moins vite.
+    JOBS=$(( JOBS / 2 ))
+    echo ""
+    echo "   échec, nouvel essai avec $JOBS compilation(s) en parallèle"
+    run_ninja "$JOBS"
+    status=$?
+fi
 set -e
 echo ""
 [[ $status -eq 0 ]] || { echo "La compilation a échoué."; exit 1; }
@@ -311,17 +346,42 @@ else
         # que le patch crée (ex. solo_trade.rs), ce qui bloque git apply.
         awk '/^--- \/dev\/null/{getline; sub(/^\+\+\+ b\//,""); print}' "$ROOT/patches/gba-recomp.patch" |
             while read -r f; do [[ -z "$f" ]] || rm -f "${GBAR:?}/${f:?}"; done
-        (cd "$GBAR" && git apply --whitespace=nowarn "$ROOT/patches/gba-recomp.patch")
+        # --ignore-whitespace : sous Windows les sources Rust du sous-module
+        # peuvent être en CRLF alors que le patch est en LF.
+        (cd "$GBAR" && git apply --whitespace=nowarn --ignore-whitespace "$ROOT/patches/gba-recomp.patch")
     fi
+    # Rust : la cible windows-gnu se lie avec llvm-mingw (toolchain/gcc-compat),
+    # sans Visual Studio. rustup installe par défaut la version MSVC, qui exige
+    # Visual Studio : on installe la version gnu à côté si elle manque.
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            RUST_GNU=stable-x86_64-pc-windows-gnu
+            if command -v rustup >/dev/null; then
+                if ! rustup run "$RUST_GNU" rustc -V >/dev/null 2>&1; then
+                    echo "   installation de Rust (version windows-gnu, ~300 Mo, une seule fois)"
+                    rustup toolchain install "$RUST_GNU" --profile minimal >/dev/null 2>&1 ||
+                        echo "   échec : on garde la version de Rust déjà installée"
+                fi
+                rustup run "$RUST_GNU" rustc -V >/dev/null 2>&1 && export RUSTUP_TOOLCHAIN="$RUST_GNU"
+            fi
+            ;;
+    esac
+    # Avec Rust MSVC (si la version gnu n'a pas pu être installée), CC=clang
+    # (llvm-mingw) fait échouer les scripts de build C (libsqlite3-sys :
+    # stdlib.h introuvable) : on retire CC/CXX pour que cc-rs trouve cl.exe.
+    CARGO_ENV=()
+    [[ "$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')" == *-msvc ]] && CARGO_ENV=(-u CC -u CXX)
     echo "   compilation de gba-recomp (Rust, ~5 min la première fois)"
     export CARGO_TARGET_DIR="$ROOT/build/cargo"
     export CARGO_ENCODED_RUSTFLAGS="$(printf -- '-L\x1fnative=%s' "$(cygpath -w "$ROOT/toolchain/gcc-compat" 2>/dev/null || echo "$ROOT/toolchain/gcc-compat")")"
-    (cd "$GBAR" && cargo build --release -p recomp --quiet)
+    # Profil « dist » de gba-recomp : comme release, sans les infos de débogage
+    # (recomp.exe : ~100 Mo avec, beaucoup moins sans).
+    (cd "$GBAR" && env "${CARGO_ENV[@]}" cargo build --profile dist -p recomp --quiet)
     mkdir -p "$GBA_DIST" "$DIST/saves"
-    cp "$CARGO_TARGET_DIR/release/recomp.exe" "$GBA_DIST/" 2>/dev/null || cp "$CARGO_TARGET_DIR/release/recomp" "$GBA_DIST/"
+    cp "$CARGO_TARGET_DIR/dist/recomp.exe" "$GBA_DIST/" 2>/dev/null || cp "$CARGO_TARGET_DIR/dist/recomp" "$GBA_DIST/"
     # lecteur GBA intégré (PC avec shader) : même cœur que l'APK
-    if [[ -f "$CARGO_TARGET_DIR/release/recomp.exe" ]]; then
-        (cd "$ROOT/src/gba_android" && CARGO_TARGET_DIR="$ROOT/build/cargo-gbasolo" cargo build --release --quiet) &&
+    if [[ -f "$CARGO_TARGET_DIR/dist/recomp.exe" ]]; then
+        (cd "$ROOT/src/gba_android" && CARGO_TARGET_DIR="$ROOT/build/cargo-gbasolo" env "${CARGO_ENV[@]}" cargo build --release --quiet) &&
             cp "$ROOT/build/cargo-gbasolo/release/gbasolo.dll" "$GBA_DIST/" ||
             echo "   gbasolo.dll non compilé (lecteur intégré du mode shader inchangé)"
     fi
@@ -358,7 +418,7 @@ if [[ -f "$BUILD/GBSoloLegacy.exe" ]]; then
 else
     cp "$BUILD/GBSoloLegacy" "$DIST/GBSoloLegacy-v$VERSION"
 fi
-mkdir -p "$DIST/ui" && cp "$ROOT/assets/launcher/"* "$DIST/ui/"   # police Montserrat (OFL) et motif du fond
+mkdir -p "$DIST/ui" && cp "$ROOT/assets/launcher/"*.ttf "$ROOT/assets/launcher/OFL.txt" "$DIST/ui/"   # police Montserrat (OFL)
 if [[ -n "${CMAKE_PREFIX_PATH:-}" && -f "$CMAKE_PREFIX_PATH/bin/SDL2.dll" ]]; then
     cp "$CMAKE_PREFIX_PATH/bin/SDL2.dll" "$DIST/"
 fi
@@ -375,7 +435,12 @@ if [[ "$(cat "$DIST/shaders/.revision" 2>/dev/null)" != "$GLSL_REV" ]]; then
     zip="$ROOT/build/_dl/glsl-shaders-$GLSL_REV.zip"
     [[ -f "$zip" ]] || curl -fsSL --retry 3 -o "$zip" "https://github.com/libretro/glsl-shaders/archive/$GLSL_REV.zip"
     rm -rf "$ROOT/build/_dl/glsl" && mkdir -p "$ROOT/build/_dl/glsl"
-    unzip -q "$zip" -d "$ROOT/build/_dl/glsl"
+    # Git Bash n'a pas unzip : repli sur le bsdtar de Windows (System32\tar.exe), qui lit les .zip
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$zip" -d "$ROOT/build/_dl/glsl"
+    else
+        "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -xf "$zip" -C "$ROOT/build/_dl/glsl"
+    fi
     mkdir -p "$DIST/shaders"
     cp -r "$ROOT/build/_dl/glsl/glsl-shaders-$GLSL_REV/." "$DIST/shaders/"
     rm -rf "$DIST/shaders/.github" "$DIST/shaders/Makefile" "$DIST/shaders/configure" "$ROOT/build/_dl/glsl"

@@ -21,10 +21,21 @@ fetch "https://services.gradle.org/distributions/$GRADLE-bin.zip" "$GRADLE-bin.z
 fetch "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/$SDL.zip" "$SDL.zip"
 
 cd "$AT"
-[[ -d jdk ]] || { unzip -q _dl/jdk17.zip; mv jdk-17* jdk; }
-[[ -d sdk/cmdline-tools/latest ]] || { mkdir -p sdk/cmdline-tools; unzip -q "_dl/$CMDLINE" -d sdk/cmdline-tools; mv sdk/cmdline-tools/cmdline-tools sdk/cmdline-tools/latest; }
-[[ -d gradle ]] || { unzip -q "_dl/$GRADLE-bin.zip"; mv "$GRADLE" gradle; }
-[[ -d SDL2-src ]] || { unzip -q "_dl/$SDL.zip"; mv "$SDL" SDL2-src; }
+# extract <zip> [dest-dir] : Git Bash has no unzip, so fall back to Windows'
+# built-in bsdtar (System32\tar.exe), which reads .zip files.
+extract() {
+  local zip="$1" dest="${2:-.}"
+  mkdir -p "$dest"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$zip" -d "$dest"
+  else
+    "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -xf "$zip" -C "$dest"
+  fi
+}
+[[ -d jdk ]] || { extract _dl/jdk17.zip; mv jdk-17* jdk; }
+[[ -d sdk/cmdline-tools/latest ]] || { mkdir -p sdk/cmdline-tools; extract "_dl/$CMDLINE" sdk/cmdline-tools; mv sdk/cmdline-tools/cmdline-tools sdk/cmdline-tools/latest; }
+[[ -d gradle ]] || { extract "_dl/$GRADLE-bin.zip"; mv "$GRADLE" gradle; }
+[[ -d SDL2-src ]] || { extract "_dl/$SDL.zip"; mv "$SDL" SDL2-src; }
 
 cat > env.sh <<'EOF'
 # Source this file: . toolchain/android/env.sh

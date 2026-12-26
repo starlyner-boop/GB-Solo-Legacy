@@ -62,10 +62,10 @@ CMD
         cp "$GBA_SRC/$id.gba" "$ASSETS/$id.gba"
     done
 fi
-# --- Interface : police Montserrat (OFL) et motif du fond -------------------------
+# --- Interface : police Montserrat (OFL) ------------------------------------------
 rm -rf "$ROOT/android/app/src/main/assets/ui"
 mkdir -p "$ROOT/android/app/src/main/assets/ui"
-cp "$ROOT/assets/launcher/"* "$ROOT/android/app/src/main/assets/ui/"
+cp "$ROOT/assets/launcher/"*.ttf "$ROOT/assets/launcher/OFL.txt" "$ROOT/android/app/src/main/assets/ui/"
 # --- Shaders RetroArch : seulement les presets de la liste du lanceur ------------
 # (kCurated dans src/launcher/shader.cpp) et les fichiers dont ils dépendent.
 SH_SRC="$DIST/shaders"

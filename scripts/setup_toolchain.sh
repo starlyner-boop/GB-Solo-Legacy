@@ -18,10 +18,21 @@ fetch "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.
 fetch "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.zip"
 
 cd "$TC"
-[[ -d llvm-mingw ]] || { unzip -q "_dl/$LLVM.zip"; mv "$LLVM" llvm-mingw; }
-[[ -d cmake ]] || { unzip -q "_dl/$CMAKE.zip"; mv "$CMAKE" cmake; }
-[[ -f bin/ninja.exe ]] || unzip -q -o _dl/ninja-win.zip -d bin
-[[ -d SDL2 ]] || { unzip -q "_dl/SDL2-devel-2.32.10-mingw.zip"; mv "$SDL" SDL2; }
+# extract <zip> [dest-dir] : Git Bash has no unzip, so fall back to Windows'
+# built-in bsdtar (System32\tar.exe), which reads .zip files.
+extract() {
+  local zip="$1" dest="${2:-.}"
+  mkdir -p "$dest"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$zip" -d "$dest"
+  else
+    "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -xf "$zip" -C "$dest"
+  fi
+}
+[[ -d llvm-mingw ]] || { extract "_dl/$LLVM.zip"; mv "$LLVM" llvm-mingw; }
+[[ -d cmake ]] || { extract "_dl/$CMAKE.zip"; mv "$CMAKE" cmake; }
+[[ -f bin/ninja.exe ]] || extract _dl/ninja-win.zip bin
+[[ -d SDL2 ]] || { extract "_dl/SDL2-devel-2.32.10-mingw.zip"; mv "$SDL" SDL2; }
 
 cat > env.sh <<'EOF'
 # Source this file: . toolchain/env.sh

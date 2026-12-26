@@ -1,5 +1,9 @@
 #include "solo_gen3.h"
 
+#include "oklab.h"
+
+#include <math.h>
+#include <algorithm>
 #include <stdio.h>
 #include <string.h>
 
@@ -29,6 +33,8 @@ static size_t off(uint32_t addr) { return (size_t)(addr - 0x08000000u); }
 
 /* --- Chiffrement ------------------------------------------------------ */
 
+/* Place de chaque bloc (Growth, Attacks, EVs, Misc) selon personnalité % 24 :
+ * la même table que GetSubstruct dans les jeux. */
 static const uint8_t kOrder[24][4] = {
     {0, 1, 2, 3}, {0, 1, 3, 2}, {0, 2, 1, 3}, {0, 3, 1, 2}, {0, 2, 3, 1}, {0, 3, 2, 1},
     {1, 0, 2, 3}, {1, 0, 3, 2}, {2, 0, 1, 3}, {3, 0, 1, 2}, {2, 0, 3, 1}, {3, 0, 2, 1},
@@ -42,10 +48,10 @@ bool mon3_unpack(const uint8_t* raw, Mon3* m) {
     const uint32_t key = m->pid() ^ m->otid();
     const uint8_t* ord = kOrder[m->pid() % 24];
     uint16_t sum = 0;
-    for (int pos = 0; pos < 4; pos++) {
-        uint8_t* s = m->sub[ord[pos]];
+    for (int block = 0; block < 4; block++) {
+        uint8_t* s = m->sub[block];
         for (int w = 0; w < 3; w++) {
-            const uint32_t v = Mon3::rd32(raw + 32 + pos * 12 + w * 4) ^ key;
+            const uint32_t v = Mon3::rd32(raw + 32 + ord[block] * 12 + w * 4) ^ key;
             Mon3::wr32(s + w * 4, v);
             sum = (uint16_t)(sum + (v & 0xFFFF) + (v >> 16));
         }
@@ -59,12 +65,12 @@ void mon3_pack(const Mon3& m, uint8_t* raw) {
     const uint32_t key = m.pid() ^ m.otid();
     const uint8_t* ord = kOrder[m.pid() % 24];
     uint16_t sum = 0;
-    for (int pos = 0; pos < 4; pos++) {
-        const uint8_t* s = m.sub[ord[pos]];
+    for (int block = 0; block < 4; block++) {
+        const uint8_t* s = m.sub[block];
         for (int w = 0; w < 3; w++) {
             const uint32_t v = Mon3::rd32(s + w * 4);
             sum = (uint16_t)(sum + (v & 0xFFFF) + (v >> 16));
-            Mon3::wr32(raw + 32 + pos * 12 + w * 4, v ^ key);
+            Mon3::wr32(raw + 32 + ord[block] * 12 + w * 4, v ^ key);
         }
     }
     Mon3::wr16(raw + 28, sum);
@@ -232,9 +238,12 @@ bool mon3_trade_evolve(Mon3* m, const uint8_t* rom, size_t size, const Gen3Rom& 
 }
 
 /* --- Icônes de boîte ------------------------------------------------------ */
+static bool shiny_icon_colors(int game, const uint8_t* rom, size_t size, uint16_t species, const int used[16],
+                              uint8_t colors[16][3]);
+
 /* gMonIconTable (440 pointeurs vers 2 images 4 bpp de 32 x 32),
  * gMonIconPaletteIndices (440 octets), gMonIconPalettes (3 x 16 couleurs). */
-bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint8_t rgba[32 * 32 * 4]) {
+bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint8_t rgba[32 * 32 * 4], bool shiny) {
     struct IconAddrs {
         uint32_t table, indices, palettes;
     };
@@ -257,6 +266,19 @@ bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint
     const uint8_t* img = at(Mon3::rd32(ptr), 0x200);
     const uint8_t* pal = at(a.palettes + *pal_i * 32u, 32);
     if (!img || !pal) return false;
+    uint8_t colors[16][3];
+    for (int c = 0; c < 16; c++) {
+        const uint16_t col = Mon3::rd16(pal + c * 2);
+        for (int k = 0; k < 3; k++) colors[c][k] = (uint8_t)(((col >> (5 * k)) & 31) * 255 / 31);
+    }
+    if (shiny) {
+        int used[16] = {}; /* couleurs utilisées par l'icône */
+        for (int i = 0; i < 0x200; i++) {
+            used[img[i] & 15]++;
+            used[img[i] >> 4]++;
+        }
+        if (!shiny_icon_colors(game, rom, size, species, used, colors)) return false;
+    }
     for (int ty = 0; ty < 4; ty++) {
         for (int tx = 0; tx < 4; tx++) {
             const uint8_t* tile = img + (ty * 4 + tx) * 32;
@@ -265,10 +287,7 @@ bool gen3_icon(int game, const uint8_t* rom, size_t size, uint16_t species, uint
                     const uint8_t b = tile[y * 4 + x / 2];
                     const int c = (x & 1) ? b >> 4 : b & 15;
                     uint8_t* px = rgba + ((ty * 8 + y) * 32 + tx * 8 + x) * 4;
-                    const uint16_t col = Mon3::rd16(pal + c * 2);
-                    px[0] = (uint8_t)((col & 31) * 255 / 31);
-                    px[1] = (uint8_t)(((col >> 5) & 31) * 255 / 31);
-                    px[2] = (uint8_t)(((col >> 10) & 31) * 255 / 31);
+                    memcpy(px, colors[c], 3);
                     px[3] = c == 0 ? 0 : 255;
                 }
             }
@@ -342,6 +361,99 @@ bool gen3_front_sprite(int game, const uint8_t* rom, size_t size, uint16_t speci
                     px[2] = (uint8_t)(((col >> 10) & 31) * 255 / 31);
                     px[3] = c == 0 ? 0 : 255;
                 }
+    return true;
+}
+
+/* Icône chromatique : les jeux n'en ont pas (3 palettes communes à toutes les
+ * espèces). On associe les couleurs de l'icône à celles du sprite de face
+ * (transport optimal : couleurs proches et surfaces comparables), puis chaque
+ * couleur suit le passage de la palette normale à la palette chromatique. */
+static bool shiny_icon_colors(int game, const uint8_t* rom, size_t size, uint16_t species, const int used[16],
+                              uint8_t colors[16][3]) {
+    const PicAddrs& pa = kPics[game - GAME_RUBY];
+    auto rd = [&](uint32_t addr) -> uint32_t {
+        const size_t off = addr - 0x08000000u;
+        return addr >= 0x08000000u && off + 4 <= size ? Mon3::rd32(rom + off) : 0;
+    };
+    std::vector<uint8_t> img, normal, shiny;
+    if (!lz77(rom, size, rd(pa.front + species * 8u), &img) || img.size() < 0x800) return false;
+    if (!lz77(rom, size, rd(pa.pal + species * 8u), &normal) || normal.size() < 32) return false;
+    if (!lz77(rom, size, rd(pa.shiny + species * 8u), &shiny) || shiny.size() < 32) return false;
+    int count[16] = {};
+    for (int i = 0; i < 0x800; i++) {
+        count[img[i] & 15]++;
+        count[img[i] >> 4]++;
+    }
+    auto lab = [](const uint8_t* p) {
+        const uint16_t c = Mon3::rd16(p);
+        return to_oklab((uint8_t)((c & 31) * 255 / 31), (uint8_t)(((c >> 5) & 31) * 255 / 31),
+                        (uint8_t)(((c >> 10) & 31) * 255 / 31));
+    };
+    auto chroma = [](const OkLab& c) { return sqrtf(c.a * c.a + c.b * c.b); };
+    auto ramp = [](float v, float lo, float hi) { return v <= lo ? 0.0f : v >= hi ? 1.0f : (v - lo) / (hi - lo); };
+    OkLab in[16], from[16], to[16];
+    float ma[16] = {}, mb[16] = {}, sa = 0.0f, sb = 0.0f; /* part de surface de chaque couleur */
+    for (int i = 1; i < 16; i++) {
+        in[i] = to_oklab(colors[i][0], colors[i][1], colors[i][2]);
+        from[i] = lab(normal.data() + i * 2);
+        to[i] = lab(shiny.data() + i * 2);
+        sa += ma[i] = (float)used[i];
+        sb += mb[i] = count[i] < 4 ? 0.0f : (float)count[i];
+    }
+    if (sa <= 0.0f || sb <= 0.0f) return false;
+    /* Sinkhorn « souple » : les surfaces comptent, sans être imposées */
+    const float eps = 0.0025f, lam = 0.012f, power = lam / (lam + eps);
+    float kern[16][16] = {}, u[16], v[16];
+    for (int i = 1; i < 16; i++) {
+        u[i] = v[i] = 1.0f;
+        ma[i] /= sa;
+        mb[i] /= sb;
+        for (int j = 1; j < 16; j++) {
+            const float dl = (in[i].l - from[j].l) * 0.55f, da = in[i].a - from[j].a, db = in[i].b - from[j].b;
+            kern[i][j] = expf(-(dl * dl + da * da + db * db) / eps) + 1e-12f;
+        }
+    }
+    for (int it = 0; it < 60; it++) {
+        for (int i = 1; i < 16; i++) {
+            float s = 0.0f;
+            for (int j = 1; j < 16; j++) s += kern[i][j] * v[j];
+            u[i] = ma[i] > 0.0f ? powf(ma[i] / s, power) : 0.0f;
+        }
+        for (int j = 1; j < 16; j++) {
+            float s = 0.0f;
+            for (int i = 1; i < 16; i++) s += kern[i][j] * u[i];
+            v[j] = mb[j] > 0.0f && s > 0.0f ? powf(mb[j] / s, power) : 0.0f;
+        }
+    }
+    for (int i = 1; i < 16; i++) {
+        if (used[i] == 0) continue;
+        const float ci = chroma(in[i]);
+        OkLab sum;
+        float total = 0.0f;
+        for (int j = 1; j < 16; j++) {
+            float w = kern[i][j] * v[j];
+            w *= w; /* surtout la meilleure association */
+            if (w <= 0.0f) continue;
+            const OkLab &f = from[j], &t = to[j];
+            const float cf = chroma(f);
+            /* couleur vive : teinte du chromatique, saturation à l'échelle de l'icône ;
+             * gris ou blanc : simple décalage */
+            const float k = std::min(1.5f, ci / std::max(cf, 0.02f)), tint = ramp(cf, 0.02f, 0.06f);
+            OkLab o;
+            o.l = in[i].l + (t.l - f.l);
+            o.a = (t.a * k) * tint + (in[i].a + t.a - f.a) * (1.0f - tint);
+            o.b = (t.b * k) * tint + (in[i].b + t.b - f.b) * (1.0f - tint);
+            /* couleur inchangée dans le sprite : inchangée dans l'icône */
+            const float dl = t.l - f.l, da = t.a - f.a, db = t.b - f.b;
+            const float change = ramp(sqrtf(dl * dl + da * da + db * db), 0.01f, 0.07f);
+            sum.l += w * (in[i].l + (o.l - in[i].l) * change);
+            sum.a += w * (in[i].a + (o.a - in[i].a) * change);
+            sum.b += w * (in[i].b + (o.b - in[i].b) * change);
+            total += w;
+        }
+        if (total <= 0.0f) continue;
+        from_oklab({sum.l / total, sum.a / total, sum.b / total}, colors[i]);
+    }
     return true;
 }
 

@@ -68,6 +68,7 @@ constexpr int MON_SPECIES = 0;
 constexpr int MON_HP = 1;
 constexpr int MON_BOX_LEVEL = 3;
 constexpr int MON_OTID = 12;
+constexpr int MON_DVS = 27;
 constexpr int MON_LEVEL = 33;
 /* Offsets Gen 2 */
 constexpr int MON2_ITEM = 1;

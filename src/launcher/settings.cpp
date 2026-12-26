@@ -4,17 +4,19 @@
 #include "solo_dexsync.h"
 
 #include <SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <vector>
 
 #include "solo_store.h"
-#include "shader.h"
+#include "version.h"
 
 namespace fs = std::filesystem;
 
@@ -24,7 +26,7 @@ namespace {
 
 const char* kActionLabel[ACT_COUNT] = {
     "A", "B", "Start", "Select", "Up", "Down", "Left", "Right",
-    "L (GBA)", "R (GBA)", "Auto-fire A", "Auto-fire B", "Speed up", "Speed down",
+    "L (GBA)", "R (GBA)", "Auto-Fire A", "Auto-Fire B", "Speed Up", "Speed Down",
 };
 const char* kActionId[ACT_COUNT] = {
     "a", "b", "start", "select", "up", "down", "left", "right",
@@ -40,7 +42,7 @@ const char* kGbaButton[ACT_COUNT] = {
     "a", "b", "start", "select", "up", "down", "left", "right",
     "l", "r", nullptr, nullptr, nullptr, nullptr,
 };
-const char* kWindowLabel[WIN_COUNT] = {"Small", "Medium", "Large", "Huge", "Fullscreen"};
+const char* kWindowLabel[WIN_COUNT] = {"Small", "Medium", "Large", "Huge", "Full Screen"};
 const int kGbScale[WIN_COUNT] = {3, 4, 5, 6, 5};
 const int kGbaScale[WIN_COUNT] = {2, 3, 4, 5, 4};
 /* Pokémon sauvages chromatiques : 1 sur N (0 = taux du jeu, 1/8192) */
@@ -331,330 +333,496 @@ void delete_all_saves() {
     cloud::forget({}, true);
 }
 
-/* --- Écran Options ----------------------------------------------------------- */
+/* --- Onglet Options ----------------------------------------------------------- */
+
+using namespace look;
 
 namespace {
-constexpr int ROW_VOLUME = 0;
-constexpr int ROW_WINDOW = 1;
-constexpr int ROW_SHADER = 2;      /* shader RetroArch */
-constexpr int ROW_SHINY = 3;       /* taux de chromatiques */
-constexpr int ROW_AUTOSAVE = 4;    /* sauvegarde automatique au changement de carte */
-constexpr int ROW_CLOUD = 5;       /* sauvegarde en ligne : connexion / synchroniser */
-constexpr int ROW_CLOUD_OUT = 6;   /* se déconnecter */
-constexpr int ROW_DEXSYNC = 7;     /* synchroniser les Pokédex */
-constexpr int ROW_DELETE_ALL = 8;  /* supprimer toutes les sauvegardes */
-constexpr int ROW_FIRST_ACTION = 9;
+const char* kCategory[] = {"Game", "Display", "Controls", "Cloud", "Saves"};
+const Icon kCategoryIcon[] = {I_LIBRARY, I_SCREEN, I_GAME, I_CLOUD, I_DISK};
 
-bool cloud_online(const cloud::Status& cs) {
-    return cs.state == cloud::State::Idle || cs.state == cloud::State::Syncing || cs.state == cloud::State::Conflict;
-}
-constexpr int ROW_RESET = ROW_FIRST_ACTION + ACT_COUNT;
-constexpr int ROW_BACK = ROW_RESET + 1;
-constexpr int ROW_COUNT = ROW_BACK + 1;
+/* Lignes d'une carte, de haut en bas. */
+struct Rows {
+    Rect card; /* x, largeur et haut de la carte */
+    float y;
+    int n = 0;
+    Rows(float x, float top_, float w, int count) : card{x, top_, w, row_h() * (float)count}, y(top_) {
+        box(card, T.cell, compact ? 18.0f : 22.0f);
+    }
+    Rect next() {
+        const Rect r = {card.x, y, card.w, row_h()};
+        y += r.h;
+        n++;
+        return r;
+    }
+    /* ligne avec un réglage à droite */
+    Rect setting(const std::string& label, const std::string& sub, float right_w) {
+        const Rect r = next();
+        if (n > 1) hline(r.x + 16.0f, r.r(), r.y, T.line);
+        row_text({r.x + 16.0f, r.y, r.w - 44.0f - right_w, r.h}, label, sub, T.ink);
+        return r;
+    }
+    /* ligne qui est un bouton ; `value` à droite */
+    bool action(Id id, const std::string& label, const std::string& sub, bool danger = false, const std::string& value = "",
+                bool chevron = false) {
+        const Rect r = next();
+        const Hit h = item(id, r);
+        row_bg(r, h, false, n == 1);
+        const float right = r.r() - (chevron ? 40.0f : 16.0f), vw = value.empty() ? 0.0f : std::min(text_w(kSec, value) + 2.0f, r.w * 0.5f);
+        row_text({r.x + 16.0f, r.y, right - vw - 16.0f - r.x - 16.0f, r.h}, label, sub, danger ? T.bad : T.ink);
+        if (vw > 0.0f) text_in(kSec, {right - vw, r.y, vw, r.h}, RIGHT, T.ink2, value);
+        if (chevron) icon(I_NEXT, r.r() - 24.0f, r.cy(), T.ink2, 18.0f);
+        return h.click;
+    }
+};
 
-/* La synchro du Pokédex est sur l'écran d'accueil ; la taille de fenêtre
- * n'a pas de sens sur Android (plein écran). */
-bool row_visible(int r) {
-#if defined(__ANDROID__)
-    if (r == ROW_WINDOW) return false;
-#endif
-    return r != ROW_DEXSYNC;
+float foot(float x, float y, float w, const std::string& s, ImU32 col = 0) {
+    const Type t = compact ? kNote : kFoot;
+    return text_wrap(t, {x + 16.0f, y + 8.0f, w - 32.0f, 0}, LEFT, col ? col : T.ink2, s) + 8.0f;
 }
-int step_row(int r, int dir) {
-    do r = (r + dir + ROW_COUNT) % ROW_COUNT;
-    while (!row_visible(r));
-    return r;
+
+std::string cloud_text(const cloud::Status& cs) {
+    switch (cs.state) {
+        case cloud::State::NotConfigured: return "";
+        case cloud::State::Connecting: return "Connecting\xE2\x80\xA6";
+        case cloud::State::Syncing: return "Syncing\xE2\x80\xA6";
+        default: return cs.last_ok ? "Saves synced" : "Not synced";
+    }
 }
 }  // namespace
 
-void OptionsScreen::cloud_action(const cloud::Status& cs) {
-    if (cs.state == cloud::State::Idle && !form_) {
-        cloud::start_sync();
+std::string cloud_label() { return cloud_text(cloud::status()); }
+
+OptionsScreen::~OptionsScreen() { release(); }
+
+void OptionsScreen::release() {
+    if (frame_tex_) SDL_DestroyTexture(frame_tex_);
+    frame_tex_ = nullptr;
+}
+
+void OptionsScreen::open() {
+    browser_ = false;
+    capture_ = -1;
+    if (presets_.empty()) presets_ = shader::list_presets();
+}
+
+void OptionsScreen::show(Category c) {
+    if (c != cat_) scroll_ = Scroll();
+    cat_ = c;
+    browser_ = false;
+}
+
+Id OptionsScreen::category_id() const { return make_id("opt.cat", cat_); }
+
+bool OptionsScreen::back() {
+    if (!browser_) return false;
+    browser_ = false;
+    focus(make_id("opt.shader"));
+    return true;
+}
+
+void OptionsScreen::draw(Settings& s) {
+    preview_on_ = false;
+    if (browser_) {
+        draw_browser(s);
         return;
     }
-    if (cs.state == cloud::State::Syncing || cs.state == cloud::State::Connecting) return;
-    /* formulaire WebDAV, prérempli */
+    const Page p = page(false);
+    page_title(p.head, "Options");
+    /* --- catégories --- */
+    const float lw = compact ? 200.0f : 260.0f, gap = compact ? 12.0f : 20.0f;
+    Category want = cat_;
+    zone(10, category_id());
+    {
+        Rows rows(p.body.x, p.body.y, lw, CATEGORY_COUNT);
+        for (int i = 0; i < CATEGORY_COUNT; i++) {
+            const Rect r = rows.next();
+            const Hit h = item(make_id("opt.cat", i), r, EAGER);
+            row_bg(r, h, i == cat_, i == 0);
+            icon(kCategoryIcon[i], r.x + 27.0f, r.cy(), T.ink);
+            text_in(i == cat_ ? kBodyB : kBody, {r.x + 50.0f, r.y, r.w - 60.0f, r.h}, LEFT, T.ink, kCategory[i]);
+            if (h.click || h.ring) want = (Category)i; /* clavier : la page suit le focus */
+        }
+    }
+    /* --- réglages de la catégorie --- */
+    const Rect pane = {p.body.x + lw + gap, p.body.y, p.body.w - lw - gap, p.body.h};
+    zone(11);
+    const float y0 = scroll_begin(scroll_, pane, content_h_, 8.0f);
+    float y = y0;
+    const float x = pane.x, w = pane.w;
+    const cloud::Status cs = cloud::status();
+    switch (cat_) {
+        case CAT_GAME: {
+            Rows rows(x, y, w, 3);
+            Rect r = rows.setting("Auto-Save", "Saves each time you change map", 60.0f);
+            if (toggle(make_id("opt.auto"), r, r.r() - 16.0f, s.autosave)) s.autosave = !s.autosave;
+            const float sw = compact ? 180.0f : 220.0f;
+            r = rows.setting("Volume", "", sw + 60.0f);
+            slider(make_id("opt.vol"), {r.r() - 16.0f - 54.0f - sw, r.y, sw, r.h}, &s.volume, 0, 100, 5);
+            text_in(kSec, {r.r() - 66.0f, r.y, 50.0f, r.h}, RIGHT, T.ink2, std::to_string(s.volume) + "%");
+            r = rows.setting("Shiny Odds", "Wild Pok\xC3\xA9mon in generations 2 and 3", 200.0f);
+            std::vector<std::string> odds(kShinyLabel, kShinyLabel + SHINY_COUNT);
+            const float oh = compact ? 40.0f : 44.0f;
+            look::select(make_id("opt.shiny"), {r.r() - 12.0f - 196.0f, r.cy() - oh * 0.5f, 196.0f, oh}, odds, &s.shiny, kSecB);
+            y = rows.y;
+            break;
+        }
+        case CAT_DISPLAY: {
+#if defined(__ANDROID__)
+            const bool window = false; /* toujours en plein écran */
+#else
+            const bool window = true;
+#endif
+            Rows rows(x, y, w, window ? 2 : 1);
+            if (rows.action(make_id("opt.shader"), "Shader", "Makes the picture look like a real screen", false,
+                            presets_.empty() ? "None installed" : shader::display_name(s.shader), !presets_.empty()) &&
+                !presets_.empty())
+                open_browser(s);
+            if (window) {
+                const std::vector<std::string> sizes(kWindowLabel, kWindowLabel + WIN_COUNT);
+                const Rect r = rows.setting("Window Size", "", segments_w(sizes));
+                const int k = segments(make_id("opt.window"), r.r() - 10.0f, r.cy(), sizes, s.window);
+                if (k >= 0) s.window = k;
+            }
+            y = rows.y;
+            break;
+        }
+        case CAT_CONTROLS: {
+#if defined(__ANDROID__)
+            const bool keys = false; /* téléphone : manette seulement */
+#else
+            const bool keys = true;
+#endif
+            const float cw = compact ? 104.0f : 120.0f;
+            {
+                const float hx = x + w - 16.0f - cw;
+                text_in(kNote, {hx, y, cw, 26.0f}, CENTER, T.ink2, "Controller");
+                if (keys) text_in(kNote, {hx - 8.0f - cw, y, cw, 26.0f}, CENTER, T.ink2, "Keyboard");
+                y += 26.0f;
+            }
+            Rows rows(x, y, w, ACT_COUNT);
+            for (int a = 0; a < ACT_COUNT; a++) {
+                const Rect r = rows.next();
+                const Hit h = item(make_id("opt.bind", a), r);
+                row_bg(r, h, false, a == 0);
+                text_in(kBody, {r.x + 16.0f, r.y, r.w * 0.5f, r.h}, LEFT, T.ink, kActionLabel[a]);
+                float cx = r.r() - 16.0f - cw;
+                for (int k = 0; k < (keys ? 2 : 1); k++, cx -= cw + 8.0f) {
+                    const Rect chip = {cx, r.cy() - 16.0f, cw, 32.0f};
+                    box(chip, T.fill, 9.0f);
+                    text_in(kSec, chip.in(6.0f, 0), CENTER, T.ink, k == 0 ? pad_label(s.pad[a]) : key_label(s.key[a]));
+                }
+                if (h.click) capture_ = a;
+            }
+            y = rows.y + (compact ? 10.0f : 16.0f);
+            Rows reset(x, y, w, 1);
+            if (reset.action(make_id("opt.reset"), "Reset to Defaults", "")) {
+                Settings d;
+                settings_defaults(&d);
+                for (int a = 0; a < ACT_COUNT; a++) {
+                    s.key[a] = d.key[a];
+                    s.pad[a] = d.pad[a];
+                }
+                toast("Controls reset");
+            }
+            y = reset.y;
+            y += foot(x, y, w, keys ? "Choose an action, then press the new key or controller button." : "Choose an action, then press the new controller button.");
+            break;
+        }
+        case CAT_CLOUD: {
+            if (cs.state == cloud::State::NotConfigured) {
+                Rows rows(x, y, w, 1);
+                if (rows.action(make_id("opt.server"), "Set Up a Server\xE2\x80\xA6", "Nextcloud, ownCloud, Synology, QNAP, Koofr, Yandex Disk")) open_form();
+                y = rows.y;
+                y += foot(x, y, w, "Keeps your saves on your own WebDAV server. They sync when the launcher opens and after each game.");
+                if (!cs.message.empty()) y += foot(x, y, w, cs.message, cs.last_ok ? T.ink2 : T.bad);
+                break;
+            }
+            const bool idle_ = cs.state == cloud::State::Idle;
+            Rows rows(x, y, w, 5);
+            Rect r = rows.setting("Status", cs.message, 150.0f);
+            text_in(kSec, {r.r() - 16.0f - 150.0f, r.y, 150.0f, r.h}, RIGHT, idle_ && !cs.last_ok ? T.bad : T.ink2, cloud_text(cs));
+            r = rows.setting("Server", "", w * 0.5f);
+            text_in(kSec, {r.x + r.w * 0.4f, r.y, r.w * 0.6f - 16.0f, r.h}, RIGHT, T.ink2, cs.server);
+            if (rows.action(make_id("opt.sync"), "Sync Now", "") && idle_) cloud::start_sync();
+            if (rows.action(make_id("opt.server"), "Edit Server\xE2\x80\xA6", "") && idle_) open_form();
+            if (rows.action(make_id("opt.off"), "Disconnect Server\xE2\x80\xA6", "", true)) {
+                what_ = ASK_DISCONNECT;
+                confirm_.open("Disconnect the server?", "Your saves stay on this device and on the server, but stop syncing.", "Disconnect", BAD);
+            }
+            y = rows.y;
+            y += foot(x, y, w, "Your saves sync when the launcher opens and after each game.");
+            break;
+        }
+        default: {
+            Rows rows(x, y, w, 2);
+            if (rows.action(make_id("opt.dex"), "Sync Pok\xC3\xA9" "dex\xE2\x80\xA6", "Share caught and seen Pok\xC3\xA9mon between all your saves")) open_dex_sync();
+            if (rows.action(make_id("opt.delete"), "Delete All Saves\xE2\x80\xA6", "", true)) open_delete_all();
+            y = rows.y;
+            y += foot(x, y, w, "GB Solo Legacy " GBSOLO_VERSION);
+            break;
+        }
+    }
+    content_h_ = y - y0 + (scroll_.max > 0.0f || y - y0 > pane.h ? 8.0f : 0.0f);
+    scroll_end();
+    if (want != cat_) {
+        cat_ = want;
+        scroll_ = Scroll();
+        content_h_ = 0.0f;
+        wake();
+    }
+}
+
+/* --- Fenêtres (sur n'importe quel onglet) ------------------------------------- */
+/* Pendant une synchronisation, les fichiers changent : on attend. */
+static bool saves_syncing() {
+    if (!cloud::busy()) return false;
+    toast("Saves are syncing. Try again in a moment.", false);
+    return true;
+}
+
+void OptionsScreen::open_delete_all() {
+    if (saves_syncing()) return;
+    what_ = ASK_DELETE;
+    confirm_.open("Delete all saves?",
+                  std::string("Every game save and the Exchange Room will be erased") +
+                      (cloud::signed_in() ? ", here and in the cloud" : " from this device") + ". You can\xE2\x80\x99t undo this.",
+                  "Delete All", BAD, "DELETE ALL");
+}
+
+void OptionsScreen::open_dex_sync() {
+    if (saves_syncing()) return;
+    const DexSyncResult r = dex_sync(false);
+    if (r.saves < 2) {
+        toast("Sync Pok\xC3\xA9" "dex needs at least 2 saves.", false);
+        return;
+    }
+    if (r.changed == 0) {
+        toast("Every Pok\xC3\xA9" "dex is already in sync.");
+        return;
+    }
+    what_ = ASK_DEX;
+    confirm_.open("Sync every Pok\xC3\xA9" "dex?",
+                  "Pok\xC3\xA9mon caught or seen in one save will count in all " + std::to_string(r.saves) +
+                      " saves, up to each game\xE2\x80\x99s own Pok\xC3\xA9" "dex. " + std::to_string(r.changed) +
+                      (r.changed == 1 ? " save" : " saves") + " will change. You can\xE2\x80\x99t undo this.",
+                  "Sync", GO, "SYNC");
+}
+
+void OptionsScreen::windows(Settings& s) {
+    (void)s;
+    if (confirm_.active() && confirm_.draw() == Dialog::CONFIRMED) {
+        if (what_ == ASK_DEX) {
+            const DexSyncResult d = dex_sync(true);
+            saves_changed_ = true;
+            if (!d.error.empty()) toast(d.error, false);
+            else
+                toast(std::to_string(d.changed) + (d.changed == 1 ? " save updated: " : " saves updated: ") + std::to_string(d.caught) +
+                      " caught, " + std::to_string(d.seen) + " seen");
+        } else if (what_ == ASK_DELETE) {
+            const bool online = cloud::signed_in();
+            delete_all_saves();
+            saves_changed_ = true;
+            toast(online ? "All saves deleted, here and in the cloud" : "All saves deleted");
+        } else {
+            cloud::disconnect();
+        }
+    }
+    if (form_) draw_form();
+    if (capture_ >= 0) { /* touche à choisir : les événements vont à capture_key / capture_pad */
+        layer_begin("capture");
+        const float w = 380.0f, h = 22.0f + 25.0f + 6.0f + 40.0f + 18.0f + 44.0f + 22.0f;
+        const Rect r = {(W - w) * 0.5f, (H - h) * 0.5f, w, h};
+        box({0, 0, W, H}, T.veil, 0.0f);
+        shadow(r, 26.0f, 46.0f, 16.0f, 0.4f);
+        box(r, T.solid, 26.0f);
+        if (T.dark) frame(r, T.line, 26.0f, 0.5f);
+        text_in(kHead, {r.x + 22.0f, r.y + 22.0f, w - 44.0f, 25.0f}, CENTER, T.ink, std::string("New control for ") + kActionLabel[capture_]);
+        text_wrap(kSec, {r.x + 22.0f, r.y + 53.0f, w - 44.0f, 40.0f}, CENTER, T.ink2,
+#if defined(__ANDROID__)
+                  "Press a button on your controller."
+#else
+                  "Press a key, or a button on your controller. Esc cancels."
+#endif
+        );
+        const Id no = make_id("capture.no");
+        default_focus(no);
+        zone(1);
+        if (button(no, {r.cx() - 80.0f, r.b() - 66.0f, 160.0f, 44.0f}, "Cancel") || take_back()) capture_ = -1;
+        layer_end();
+    }
+}
+
+/* --- Connexion au serveur WebDAV --------------------------------------------- */
+void OptionsScreen::open_form() {
     form_ = true;
-    form_row_ = 0;
     form_wait_ = false;
     form_cfg_ = cloud::config();
     if (form_cfg_.url.empty()) form_cfg_.url = "https://";
-    g_text_entry = true;
-    SDL_StartTextInput(); /* clavier à l'écran sur Android */
+    text_entry_begin();
 }
 
-/* Formulaire de connexion WebDAV : adresse, utilisateur, mot de passe. */
-void OptionsScreen::draw_webdav(const NavInput& nav, float title_scale) {
+void OptionsScreen::draw_form() {
     const cloud::Status cs = cloud::status();
     auto close_form = [&]() {
         form_ = false;
-        g_text_entry = false;
-#if defined(__ANDROID__)
-        SDL_StopTextInput();
-#endif
+        text_entry_end();
     };
     /* connexion réussie : on referme */
     if (form_wait_ && cs.state != cloud::State::Connecting) {
         form_wait_ = false;
         if (cs.last_ok) {
             close_form();
+            toast("Connected to " + cs.server);
             return;
         }
     }
     const bool waiting = cs.state == cloud::State::Connecting;
     bool do_connect = false;
-    if (!waiting) {
-        if (nav.up) form_row_ = (form_row_ + 4) % 5;
-        if (nav.down) form_row_ = (form_row_ + 1) % 5;
-        std::string* field = form_row_ == 0 ? &form_cfg_.url : form_row_ == 1 ? &form_cfg_.user
-                           : form_row_ == 2 ? &form_cfg_.password : nullptr;
-        if (field) {
-            for (char c : nav.text)
-                if ((unsigned char)c >= 0x20 && field->size() < 512) *field += c;
-            if (nav.erase && !field->empty()) {
-                /* efface un caractère UTF-8 entier */
-                size_t n = field->size() - 1;
-                while (n > 0 && ((unsigned char)(*field)[n] & 0xC0) == 0x80) n--;
-                field->resize(n);
-            }
-        }
-        if (nav.accept) {
-            if (form_row_ < 2) form_row_++;
-            else if (form_row_ == 4) {
-                close_form();
-                return;
-            } else do_connect = true;
-        }
-        if (nav.back) {
-            close_form();
-            return;
-        }
-    }
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wpos = ImGui::GetWindowPos(), wsize = ImGui::GetWindowSize();
-    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    title_begin(title_scale);
-    ImGui::TextUnformatted("Cloud saves (WebDAV)");
-    title_end();
-    ImGui::TextDisabled("Nextcloud, ownCloud, Synology/QNAP NAS, Koofr, Yandex Disk...  \xC2\xB7  Ctrl+V: paste  \xC2\xB7  "
-                        "Up/Down: field  \xC2\xB7  Esc/B: cancel");
-    const float x0 = wpos.x + ImGui::GetStyle().WindowPadding.x;
-    const float width = wsize.x - 2 * ImGui::GetStyle().WindowPadding.x;
-    float y = wpos.y + ImGui::GetCursorPosY() + 24.0f;
-    const char* labels[3] = {"WebDAV address", "User name", "Password (an app password is best)"};
-    const char* hints[3] = {"e.g. https://cloud.example.com/remote.php/dav/files/me/", "", ""};
-    const float fh = ImGui::GetFontSize() + 22.0f;
-    const bool blink = fmod(ImGui::GetTime(), 1.0) < 0.55;
-    for (int i = 0; i < 3; i++) {
-        dl->AddText(ImVec2(x0 + 4.0f, y), dim, labels[i]);
-        y += ImGui::GetFontSize() + 8.0f;
-        const ImVec2 mn(x0, y), mx(x0 + width, y + fh);
-        dl->AddRectFilled(mn, mx, solo::card(form_row_ == i ? 14 : 7), 10.0f);
-        if (form_row_ == i) draw_neon(dl, mn, mx, ImVec4(0.55f, 0.62f, 0.78f, 1.0f), 10.0f, breath(ImGui::GetTime()) * 0.8f);
-        std::string v = i == 0 ? form_cfg_.url : i == 1 ? form_cfg_.user : std::string(form_cfg_.password.size(), '*');
-        if (form_row_ == i && blink && !waiting) v += "_";
-        /* champ trop long : on montre la fin */
-        while (!v.empty() && ImGui::CalcTextSize(v.c_str()).x > width - 36.0f) v.erase(0, 1);
-        dl->AddText(ImVec2(x0 + 16.0f, y + 11.0f), text, v.c_str());
-        if (i == 0 && hints[0][0] && form_row_ == 0)
-            dl->AddText(ImVec2(x0 + 4.0f, y + fh + 4.0f), dim, hints[0]);
-        if (!waiting && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
-            form_row_ = i;
-            SDL_StartTextInput();
-        }
-        y += fh + (i == 0 ? 34.0f : 18.0f);
-    }
-    /* boutons */
-    y += 8.0f;
-    const char* bl[2] = {waiting ? "Connecting..." : "Connect", "Cancel"};
-    const float bw = (width - 20.0f) * 0.5f;
-    for (int i = 0; i < 2; i++) {
-        const ImVec2 mn(x0 + i * (bw + 20.0f), y), mx(mn.x + bw, y + fh);
-        const bool focus = form_row_ == 3 + i;
-        dl->AddRectFilled(mn, mx, solo::card(focus ? 16 : 7), 10.0f);
-        if (focus) draw_neon(dl, mn, mx, ImVec4(0.30f, 0.62f, 0.96f, 1.0f), 10.0f, breath(ImGui::GetTime()));
-        text_centered(dl, mn.x, bw, mn.y + 11.0f, text, bl[i]);
-        if (!waiting && ImGui::IsMouseHoveringRect(mn, mx) && ImGui::IsMouseClicked(0)) {
-            if (i == 0) do_connect = true;
-            else {
-                close_form();
-                return;
-            }
-        }
-    }
-    y += fh + 22.0f;
-    if (!cs.message.empty() && (form_wait_ || waiting || !cs.last_ok))
-        dl->AddText(ImVec2(x0 + 4.0f, y), cs.last_ok ? solo::kGood : solo::kBad,
-                    cs.message.c_str());
-    y += 40.0f;
-    dl->AddText(ImVec2(x0 + 4.0f, y), dim,
-                "Saves go to the GBSoloLegacy folder at this address. The password stays on this device"
+    layer_begin("webdav");
+    /* téléphone : le clavier couvre le bas de l'écran, donc tout tient en haut */
+    const float w = std::min(W - 40.0f, 680.0f), pad = compact ? 12.0f : 22.0f, in = w - 2 * pad, fg = compact ? 6.0f : 10.0f;
+    std::string note = "Saves go to the GBSoloLegacy folder at this address. The password stays on this device"
 #if defined(_WIN32)
-                " (encrypted with your Windows account)."
+                       ", encrypted with your Windows account."
 #else
-                "."
+                       "."
 #endif
-    );
+        ;
+    const bool failed = !waiting && !cs.message.empty() && !cs.last_ok;
+    if (failed) note = cs.message;
+    const Type nt = compact ? kNote : kFoot;
+    const float nh = text_wrap(nt, {0, 0, in, 0}, LEFT, 0, note, false);
+    const float h = pad + 44.0f + fg + 3 * 44.0f + 2 * fg + 10.0f + nh + pad;
+    const Rect r = {(W - w) * 0.5f, compact ? 6.0f : (H - h) * 0.5f, w, h};
+    box({0, 0, W, H}, T.veil, 0.0f);
+    shadow(r, 26.0f, 46.0f, 16.0f, 0.4f);
+    box(r, T.solid, compact ? 22.0f : 26.0f);
+    if (T.dark) frame(r, T.line, compact ? 22.0f : 26.0f, 0.5f);
+    float y = r.y + pad;
+    const float x = r.x + pad;
+
+    const Id ids[3] = {make_id("dav.url"), make_id("dav.user"), make_id("dav.pass")};
+    zone(1, 0, 0, ids[0]);
+    const float bw = compact ? 124.0f : 140.0f;
+    if (button(make_id("dav.no"), {x, y, 100.0f, 44.0f}, "Cancel") || take_back()) {
+        layer_end();
+        close_form();
+        return;
+    }
+    text_in(compact ? kBodyB : kHead, {x + 110.0f, y, in - 220.0f - (bw - 100.0f), 44.0f}, CENTER, T.ink, "Cloud Server");
+    if (button(make_id("dav.ok"), {x + in - bw, y, bw, 44.0f}, waiting ? "Connecting\xE2\x80\xA6" : "Connect", GO, !waiting)) do_connect = true;
+    y += 44.0f + fg;
+
+    zone(2);
+    const char* labels[3] = {"Address", "User name", "Password"};
+    const char* hints[3] = {"https://cloud.example.com/remote.php/dav/files/me/", "", "An app password is best"};
+    std::string* values[3] = {&form_cfg_.url, &form_cfg_.user, &form_cfg_.password};
+    default_focus(ids[0]);
+    int next = -1;
+    for (int i = 0; i < 3; i++, y += 44.0f + fg) {
+        const Rect f = {x, y, in, 44.0f};
+        const Hit hit = item(ids[i], f, HORIZONTAL | EAGER);
+        const bool on = hit.focus && top() && !waiting;
+        std::string& v = *values[i];
+        if (on) {
+            for (char c : nav.text)
+                if ((unsigned char)c >= 0x20 && v.size() < 512) v += c;
+            if (nav.erase && !v.empty()) { /* un caractère UTF-8 entier */
+                size_t n = v.size() - 1;
+                while (n > 0 && ((unsigned char)v[n] & 0xC0) == 0x80) n--;
+                v.resize(n);
+            }
+        }
+        std::string shown = v;
+        if (i == 2) {
+            shown.clear();
+            for (size_t k = 0; k < v.size(); k++) shown += "\xE2\x80\xA2";
+        }
+        box(f, T.fill, 12.0f);
+        text_in(kSec, {f.x + 14.0f, f.y, 86.0f, f.h}, LEFT, T.ink2, labels[i]);
+        text_field({f.x + 92.0f, f.y, f.w - 92.0f, f.h}, shown, on ? hints[i] : "", on, false);
+        if (hit.focus && !waiting) frame(f, T.ink, 12.0f, 2.0f);
+        if (hit.click) {
+            SDL_StartTextInput(); /* rouvre le clavier du téléphone */
+            if (hit.key && i < 2) next = i + 1;
+            else if (hit.key) do_connect = true;
+        }
+    }
+    if (next >= 0) focus(ids[next]);
+    y += 10.0f - fg;
+    text_wrap(nt, {x, y, in, nh}, LEFT, failed ? T.bad_solid : T.ink2, note);
+    layer_end();
     if (do_connect && !waiting) {
         form_wait_ = true;
         cloud::connect(form_cfg_);
     }
 }
 
-void OptionsScreen::open() {
-    row_ = 0;
-    capture_ = -1;
-    scroll_ = 0.0;
-    picker_ = false;
-    saves_changed_ = false;
-    notice_.clear();
-    presets_ = shader::list_presets();
-}
-
-void OptionsScreen::debug_open(const std::string& what) {
-    Settings s;
-    settings_load(&s);
-    if (what == "shaders") open_picker(s);
-    if (what == "delete-all") open_delete_all(cloud::status());
-    if (what == "dex-sync") open_dex_sync();
-    if (what == "webdav") cloud_action(cloud::status());
-}
-
-void OptionsScreen::open_picker(const Settings& s) {
+/* --- Choix du shader ----------------------------------------------------------- */
+void OptionsScreen::open_browser(const Settings& s) {
     if (presets_.empty()) return;
-    picker_ = true;
+    browser_ = true;
     pick_ = 0;
     for (int k = 0; k < (int)presets_.size(); k++)
         if (presets_[k] == s.shader) pick_ = k + 1;
-    pick_scroll_ = 0.0;
+    list_ = Scroll();
+    focus(make_id("shader", pick_));
 }
 
-void OptionsScreen::open_delete_all(const cloud::Status& cs) {
-    confirm_what_ = CONFIRM_DELETE;
-    confirm_.open("Delete ALL saves?",
-                  cloud_online(cs) ? "Every game save and the Exchange Room will be erased\n"
-                                     "on this device AND on your cloud server.\nThis cannot be undone."
-                                   : "Every game save and the Exchange Room will be erased\n"
-                                     "from this device. This cannot be undone.",
-                  "DELETE ALL");
-}
-
-void OptionsScreen::open_dex_sync() {
-    const DexSyncResult r = dex_sync(false);
-    if (r.saves < 2) {
-        notice_dex_ = "Needs at least 2 saves";
+/* La liste à gauche, l'aperçu du shader surligné à droite ; choisir ne ferme
+ * pas la page : Retour revient aux options. */
+void OptionsScreen::draw_browser(Settings& s) {
+    const Page p = page(false);
+    const Id b_back = make_id("shader.back");
+    zone(12, 0, 0, make_id("shader", pick_));
+    if (button(b_back, {p.head.x, p.head.y, 44.0f, 44.0f}, "", PLAIN, true, I_PREV)) {
+        back();
         return;
     }
-    if (r.changed == 0) {
-        notice_dex_ = "Already in sync";
-        return;
-    }
-    confirm_what_ = CONFIRM_DEX;
-    confirm_.open("Sync all Pok\xC3\xA9" "dex?",
-                  std::string("Every Pok\xC3\xA9mon caught or seen in one of your ") + std::to_string(r.saves) +
-                      " saves will be\nmarked as caught or seen in all the others (each game up to\n"
-                      "its own Pok\xC3\xA9" "dex: 151, 251 or 386). " + std::to_string(r.changed) +
-                      " saves will change.\nThis cannot be undone.",
-                  "SYNC");
-}
-
-void OptionsScreen::cycle_shader(Settings& s, int dir) {
-    const int n = (int)presets_.size();
-    if (n == 0) return;
-    int i = -1; /* -1 = aucun */
-    for (int k = 0; k < n; k++)
-        if (presets_[k] == s.shader) i = k;
-    i += dir;
-    if (i < -1) i = n - 1;
-    if (i >= n) i = -1;
-    s.shader = i < 0 ? std::string() : presets_[i];
-}
-
-/* Liste de tous les shaders : haut/bas, gauche/droite = page, Entrée choisit. */
-void OptionsScreen::draw_picker(Settings& s, const NavInput& nav, float title_scale) {
+    page_title({p.head.x + 58.0f, p.head.y, p.head.w - 58.0f, p.head.h}, "Shader");
     const int n = (int)presets_.size() + 1; /* + « None » */
-    if (nav.up) pick_ = (pick_ + n - 1) % n;
-    if (nav.down) pick_ = (pick_ + 1) % n;
-    if (nav.left) pick_ = pick_ >= 10 ? pick_ - 10 : 0;
-    if (nav.right) pick_ = pick_ + 10 < n ? pick_ + 10 : n - 1;
-    bool choose = nav.accept;
-    if (nav.back) {
-        picker_ = false;
-        preview_on_ = false;
-        return;
-    }
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wpos = ImGui::GetWindowPos(), wsize = ImGui::GetWindowSize();
-    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    title_begin(title_scale);
-    ImGui::TextUnformatted("Shader");
-    title_end();
-    ImGui::TextDisabled("%d RetroArch presets  \xC2\xB7  Up/Down: move  \xC2\xB7  Left/Right: page  \xC2\xB7  Enter/A: choose  \xC2\xB7  Esc/B: back",
-                        n - 1);
-    const float row_h = ImGui::GetTextLineHeight() + 12.0f;
-    const float x0 = wpos.x + ImGui::GetStyle().WindowPadding.x;
-    const float full = wsize.x - 2 * ImGui::GetStyle().WindowPadding.x;
-    const float width = full * 0.42f; /* liste à gauche, aperçu à droite */
-    const float top = wpos.y + ImGui::GetCursorPosY() + 10.0f;
-    {
-        /* aperçu du shader surligné sur une image de jeu */
-        if (frame_.empty()) load_preview_frame();
-        const float px0 = x0 + width + 40.0f, pw = full - width - 40.0f;
-        const float ph_max = wsize.y - (top - wpos.y) - 90.0f;
-        float w = pw, h = pw * frame_h_ / (float)(frame_w_ ? frame_w_ : 1);
-        if (h > ph_max) {
-            h = ph_max;
-            w = h * frame_w_ / (float)(frame_h_ ? frame_h_ : 1);
-        }
-        const float ix = px0 + (pw - w) * 0.5f, iy = top;
-        dl->AddRectFilled(ImVec2(ix - 6, iy - 6), ImVec2(ix + w + 6, iy + h + 6), IM_COL32(20, 16, 8, 255), 8.0f);
-        if (frame_tex_) dl->AddImage((ImTextureID)frame_tex_, ImVec2(ix, iy), ImVec2(ix + w, iy + h));
-        preview_on_ = true;
-        preview_preset_ = pick_ == 0 ? std::string() : presets_[pick_ - 1];
-        preview_rect_[0] = (int)ix;
-        preview_rect_[1] = (int)iy;
-        preview_rect_[2] = (int)w;
-        preview_rect_[3] = (int)h;
-        const std::string cap = shader::display_name(preview_preset_) +
-                                (frame_real_ ? "   \xC2\xB7   last game frame" : "   \xC2\xB7   sample image (play a Game Boy game to preview on it)");
-        dl->AddText(ImVec2(ix, iy + h + 14.0f), dim, cap.c_str());
-        const std::string err = shader::last_error();
-        if (!preview_preset_.empty() && !err.empty())
-            dl->AddText(ImVec2(ix, iy + h + 14.0f + ImGui::GetTextLineHeight() + 6.0f), solo::kBad, err.c_str());
-    }
-    const float visible = wsize.y - (top - wpos.y) - 30.0f;
-    const double target = (pick_ + 1) * row_h - visible * 0.5;
-    const double max_scroll = (n + 1) * row_h - visible;
-    const double want = target < 0 ? 0 : (target > max_scroll ? (max_scroll > 0 ? max_scroll : 0) : target);
-    pick_scroll_ += (want - pick_scroll_) * 0.3;
-    dl->PushClipRect(ImVec2(x0 - 30, top - 2), ImVec2(x0 + width + 30, top + visible + 30), true);
-    for (int i = 0; i < n; i++) {
-        const float y = top + i * row_h - (float)pick_scroll_;
-        if (y < top - row_h * 2 || y > top + visible + row_h) continue;
+    const float lw = compact ? 300.0f : 380.0f, gap = compact ? 12.0f : 24.0f, rh = compact ? 44.0f : 48.0f;
+    const Rect list = {p.body.x, p.body.y, lw, std::min(p.body.h, rh * (float)n)};
+    box(list, T.cell, compact ? 18.0f : 22.0f);
+    zone(11);
+    float y = scroll_begin(list_, list, rh * (float)n);
+    for (int i = 0; i < n; i++, y += rh) {
+        const Rect r = {list.x, y, lw, rh};
+        const Hit h = item(make_id("shader", i), r, EAGER);
+        if (h.focus && top()) pick_ = i;
+        if (r.b() < list.y || r.y > list.b()) continue;
         const std::string rel = i == 0 ? std::string() : presets_[i - 1];
-        const ImVec2 rmin(x0, y), rmax(x0 + width, y + row_h - 4.0f);
-        if (y >= top - 4.0f && y + row_h <= top + visible + 30.0f && ImGui::IsMouseHoveringRect(rmin, rmax) &&
-            ImGui::IsMouseClicked(0)) {
-            pick_ = i;
-            choose = true;
-        }
-        if (i == pick_) {
-            dl->AddRectFilled(rmin, rmax, solo::card(10), 8.0f);
-            draw_neon(dl, rmin, rmax, ImVec4(0.55f, 0.62f, 0.78f, 1.0f), 8.0f, breath(ImGui::GetTime()) * 0.8f);
-        }
-        const bool current = rel == s.shader;
-        std::string label = shader::display_name(rel);
-        if (current) label += "   (current)";
-        dl->AddText(ImVec2(x0 + 24.0f, y + 6.0f), current ? solo::kGood : (i == pick_ ? text : dim),
-                    label.c_str());
+        const bool on = rel == s.shader;
+        row_bg(r, h, i == pick_, i == 0);
+        text_in(on ? kBodyB : kBody, {r.x + 16.0f, r.y, r.w - 60.0f, r.h}, LEFT, T.ink, shader::display_name(rel));
+        if (on) icon(I_CHECK, r.r() - 26.0f, r.cy(), T.ink, 20.0f);
+        if (h.click) s.shader = rel;
     }
-    dl->PopClipRect();
-    if (choose) {
-        s.shader = pick_ == 0 ? std::string() : presets_[pick_ - 1];
-        picker_ = false;
-        preview_on_ = false;
+    scroll_end();
+
+    /* aperçu : dessiné par le lanceur après l'interface (shader_preview) */
+    if (frame_.empty()) load_preview_frame();
+    preview_preset_ = pick_ == 0 ? std::string() : presets_[pick_ - 1];
+    const std::string err = shader::last_error();
+    const bool bad = !preview_preset_.empty() && !err.empty();
+    const Type ct = compact ? kNote : kFoot;
+    const Rect area = {list.r() + gap, p.body.y, p.body.r() - list.r() - gap, p.body.h - ct.lh - 10.0f};
+    float w = area.w - 12.0f, h = w * (float)frame_h_ / (float)std::max(1, frame_w_);
+    if (h > area.h - 12.0f) {
+        h = area.h - 12.0f;
+        w = h * (float)frame_w_ / (float)std::max(1, frame_h_);
     }
+    const Rect pic = {area.x + (area.w - w) * 0.5f, area.y + 6.0f, w, h};
+    box(pic.in(-6.0f, -6.0f), IM_COL32(12, 12, 14, 255), 10.0f);
+    if (frame_tex_) image((ImTextureID)frame_tex_, pic);
+    text_in(ct, {area.x, pic.b() + 12.0f, area.w, ct.lh}, CENTER, bad ? T.bad : T.ink2,
+            bad ? err : frame_real_ ? "Your last Game Boy picture" : "Sample picture. Play a Game Boy game to see yours here.");
+    preview_on_ = true;
+    preview_rect_[0] = (int)floorf(pic.x * S + 0.5f);
+    preview_rect_[1] = (int)floorf(pic.y * S + 0.5f);
+    preview_rect_[2] = (int)floorf(pic.w * S + 0.5f);
+    preview_rect_[3] = (int)floorf(pic.h * S + 0.5f);
 }
 
 void OptionsScreen::capture_key(Settings& s, int scancode) {
@@ -669,12 +837,8 @@ void OptionsScreen::capture_pad(Settings& s, PadBind pad) {
     capture_ = -1;
 }
 
-OptionsScreen::~OptionsScreen() {
-    if (frame_tex_) SDL_DestroyTexture(frame_tex_);
-}
-
 bool OptionsScreen::shader_preview(std::string* preset, int rect[4], const void** pixels, int* w, int* h) const {
-    if (!picker_ || !preview_on_ || frame_.empty()) return false;
+    if (!browser_ || !preview_on_ || frame_.empty()) return false;
     *preset = preview_preset_;
     for (int i = 0; i < 4; i++) rect[i] = preview_rect_[i];
     *pixels = frame_.data();
@@ -733,222 +897,6 @@ void OptionsScreen::load_preview_frame() {
             SDL_SetTextureScaleMode(frame_tex_, SDL_ScaleModeNearest);
         }
     }
-}
-
-bool OptionsScreen::draw(Settings& s, const NavInput& nav_in, float title_scale) {
-    const cloud::Status cs = cloud::status();
-    if (!picker_) preview_on_ = false;
-    NavInput nav = nav_in;
-    if (picker_) {
-        draw_picker(s, nav, title_scale);
-        return false;
-    }
-    if (confirm_.active()) {
-        const int r = confirm_.draw(nav);
-        if (r == 1 && confirm_what_ == CONFIRM_DEX) {
-            const DexSyncResult d = dex_sync(true);
-            saves_changed_ = true;
-            notice_dex_ = !d.error.empty() ? d.error
-                                           : std::to_string(d.changed) + " saves updated (" + std::to_string(d.caught) +
-                                                 " caught, " + std::to_string(d.seen) + " seen)";
-        } else if (r == 1) {
-            const bool online = cloud::signed_in();
-            delete_all_saves();
-            saves_changed_ = true;
-            notice_ = online ? "Deleted (this device + cloud server)" : "Deleted from this device";
-        }
-        nav = NavInput(); /* la fenêtre garde le clavier ; l'écran est dessiné dessous */
-    }
-    if (form_) {
-        draw_webdav(nav, title_scale);
-        return false;
-    }
-    if (capture_ < 0) {
-        if (!row_visible(row_)) row_ = step_row(row_, 1);
-        if (nav.up) row_ = step_row(row_, -1);
-        if (nav.down) row_ = step_row(row_, 1);
-        if (row_ == ROW_VOLUME && (nav.left || nav.right)) {
-            s.volume += nav.right ? 10 : -10;
-            if (s.volume < 0) s.volume = 0;
-            if (s.volume > 100) s.volume = 100;
-        }
-        if (row_ == ROW_WINDOW && (nav.left || nav.right)) {
-            s.window = (s.window + (nav.right ? 1 : WIN_COUNT - 1)) % WIN_COUNT;
-        }
-        if (row_ == ROW_SHADER && (nav.left || nav.right)) cycle_shader(s, nav.right ? 1 : -1);
-        if (row_ == ROW_SHINY && (nav.left || nav.right)) {
-            s.shiny = (s.shiny + (nav.right ? 1 : SHINY_COUNT - 1)) % SHINY_COUNT;
-        }
-        if (row_ == ROW_AUTOSAVE && (nav.left || nav.right || nav.accept)) s.autosave = !s.autosave;
-        if (row_ == ROW_CLOUD && nav.right && cs.state == cloud::State::Idle) { /* modifier le serveur */
-            form_ = true;
-            cloud_action(cloud::Status());
-        }
-        if (nav.accept) {
-            if (row_ == ROW_SHADER) open_picker(s);
-            else if (row_ == ROW_DELETE_ALL) open_delete_all(cs);
-            else if (row_ == ROW_DEXSYNC) open_dex_sync();
-            else if (row_ == ROW_CLOUD) cloud_action(cs);
-            else if (row_ == ROW_CLOUD_OUT) cloud::disconnect();
-            else if (row_ >= ROW_FIRST_ACTION && row_ < ROW_RESET) capture_ = row_ - ROW_FIRST_ACTION;
-            else if (row_ == ROW_RESET) settings_defaults(&s);
-            else if (row_ == ROW_BACK) {
-                settings_save(s);
-                return true;
-            }
-        }
-        if (nav.back) {
-            settings_save(s);
-            return true;
-        }
-    }
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wpos = ImGui::GetWindowPos();
-    const ImVec2 wsize = ImGui::GetWindowSize();
-    const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
-    const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const ImVec4 accent(0.55f, 0.62f, 0.78f, 1.0f);
-
-    title_begin(title_scale);
-    ImGui::TextUnformatted("Options");
-    title_end();
-    ImGui::TextDisabled(capture_ >= 0 ? "Press a key or a controller button... (Esc to cancel)"
-                                      : "Up/Down: move  ·  Left/Right: change  ·  Enter/A: rebind  ·  Esc/B: back");
-
-    const float row_h = ImGui::GetTextLineHeight() + 14.0f;
-    const float width = wsize.x - 2 * ImGui::GetStyle().WindowPadding.x;
-    const float x0 = wpos.x + ImGui::GetStyle().WindowPadding.x;
-    const float top = wpos.y + ImGui::GetCursorPosY() + 10.0f;
-    const float visible = wsize.y - (top - wpos.y) - 30.0f;
-    /* défilement doux pour garder la ligne courante visible */
-    const double target = (row_ + 1) * row_h - visible * 0.5;
-    const double max_scroll = (ROW_COUNT + 1) * row_h - visible;
-    double want = target < 0 ? 0 : (target > max_scroll ? (max_scroll > 0 ? max_scroll : 0) : target);
-    scroll_ += (want - scroll_) * 0.25;
-
-    dl->PushClipRect(ImVec2(x0 - 30, top - 30), ImVec2(x0 + width + 30, top + visible + 30), true);
-    int tapped = -1; /* écran tactile / souris : ligne touchée */
-    float tap_x = 0.0f;
-    const float col_label = x0 + 24.0f, col_key = x0 + width * 0.45f, col_pad = x0 + width * 0.72f;
-    int pos = 0; /* rang à l'écran (lignes cachées sautées) */
-    for (int r = 0; r < ROW_COUNT; r++) {
-        if (!row_visible(r)) continue;
-        /* une ligne d'en-tête « KEYBOARD / CONTROLLER » avant les touches */
-        const float y = top + (pos++ + (r >= ROW_FIRST_ACTION ? 1 : 0)) * row_h - (float)scroll_;
-        if (r == ROW_FIRST_ACTION) {
-            dl->AddText(ImVec2(col_key, y - row_h * 0.55f), dim, "KEYBOARD");
-            dl->AddText(ImVec2(col_pad, y - row_h * 0.55f), dim, "CONTROLLER");
-        }
-        const ImVec2 rmin(x0, y), rmax(x0 + width, y + row_h - 6.0f);
-        if (capture_ < 0 && !confirm_.active() && y >= top - 4.0f && y + row_h <= top + visible + 30.0f && ImGui::IsMouseHoveringRect(rmin, rmax) &&
-            ImGui::IsMouseClicked(0)) {
-            tapped = r;
-            tap_x = ImGui::GetIO().MousePos.x;
-        }
-        if (r == row_) {
-            dl->AddRectFilled(rmin, rmax, solo::card(10), 8.0f);
-            draw_neon(dl, rmin, rmax, accent, 8.0f, breath(ImGui::GetTime()) * 0.8f);
-        }
-        const float ty = y + 7.0f;
-        std::string label, v1, v2;
-        if (r == ROW_VOLUME) {
-            label = "Volume";
-            v1 = "<  " + std::to_string(s.volume) + "%  >";
-        } else if (r == ROW_WINDOW) {
-            label = "Window size";
-            v1 = std::string("<  ") + kWindowLabel[s.window] + "  >";
-        } else if (r == ROW_SHADER) {
-            label = "Shader (RetroArch)";
-            if (presets_.empty()) {
-                v1 = "No shaders installed";
-            } else {
-                v1 = "<  " + shader::display_name(s.shader) + "  >";
-                v2 = "Enter: browse all " + std::to_string(presets_.size());
-            }
-        } else if (r == ROW_AUTOSAVE) {
-            label = "Auto-save";
-            v1 = s.autosave ? "<  On  >" : "<  Off  >";
-            v2 = "Saves on every map change (also in the game menu)";
-        } else if (r == ROW_SHINY) {
-            label = "Shiny rate";
-            v1 = std::string("<  ") + kShinyLabel[s.shiny] + "  >";
-            v2 = "Wild Pok\xC3\xA9mon, Gen 2 and 3";
-        } else if (r == ROW_DEXSYNC) {
-            label = "Sync Pok\xC3\xA9" "dex";
-            v1 = !notice_dex_.empty() ? notice_dex_ : "Share caught / seen between all saves";
-        } else if (r == ROW_DELETE_ALL) {
-            label = "Delete all saves";
-            v1 = !notice_.empty() ? notice_ : cloud_online(cs) ? "This device + cloud server" : "This device";
-        } else if (r == ROW_CLOUD) {
-            label = "Cloud saves (WebDAV)";
-            switch (cs.state) {
-                case cloud::State::NotConfigured: v1 = "Set up a server"; break;
-                case cloud::State::Connecting: v1 = "Connecting..."; break;
-                case cloud::State::Syncing: v1 = "Syncing..."; break;
-                case cloud::State::Conflict: v1 = "Waiting for your choice"; break;
-                default: v1 = cs.server + "  \xC2\xB7  Sync now  (Right: edit)"; break;
-            }
-            if (!cs.message.empty()) v2 = cs.message;
-        } else if (r == ROW_CLOUD_OUT) {
-            label = "Disconnect cloud server";
-            if (cs.state == cloud::State::NotConfigured) v1 = "-";
-        } else if (r < ROW_RESET) {
-            const int a = r - ROW_FIRST_ACTION;
-            label = kActionLabel[a];
-            if (capture_ == a) {
-                v1 = "...";
-                v2 = "...";
-            } else {
-                v1 = key_label(s.key[a]);
-                v2 = pad_label(s.pad[a]);
-            }
-        } else if (r == ROW_RESET) {
-            label = "Reset to defaults";
-        } else {
-            label = "Back";
-        }
-        dl->AddText(ImVec2(col_label, ty), r == row_ ? text : IM_COL32(70, 52, 20, 255), label.c_str());
-        if (!v1.empty()) dl->AddText(ImVec2(col_key, ty), text, v1.c_str());
-        if (!v2.empty()) dl->AddText(ImVec2(col_pad, ty), text, v2.c_str());
-    }
-    dl->PopClipRect();
-    if (tapped >= 0) {
-        row_ = tapped;
-        if (tapped == ROW_SHADER) {
-            open_picker(s);
-        } else if (tapped == ROW_DELETE_ALL) {
-            open_delete_all(cs);
-        } else if (tapped == ROW_DEXSYNC) {
-            open_dex_sync();
-        } else if (tapped == ROW_AUTOSAVE) {
-            s.autosave = !s.autosave;
-        } else if (tapped == ROW_VOLUME || tapped == ROW_WINDOW || tapped == ROW_SHINY) {
-            /* moitié gauche de la valeur : diminuer, moitié droite : augmenter */
-            const bool up = tap_x >= col_key + 70.0f;
-            if (tapped == ROW_VOLUME) {
-                s.volume += up ? 10 : -10;
-                if (s.volume < 0) s.volume = 0;
-                if (s.volume > 100) s.volume = 100;
-            } else if (tapped == ROW_SHINY) {
-                s.shiny = (s.shiny + (up ? 1 : SHINY_COUNT - 1)) % SHINY_COUNT;
-            } else {
-                s.window = (s.window + (up ? 1 : WIN_COUNT - 1)) % WIN_COUNT;
-            }
-        } else if (tapped == ROW_CLOUD) {
-            cloud_action(cs);
-        } else if (tapped == ROW_CLOUD_OUT) {
-            cloud::disconnect();
-        } else if (tapped == ROW_RESET) {
-            settings_defaults(&s);
-        } else if (tapped == ROW_BACK) {
-            settings_save(s);
-            return true;
-        } else {
-            capture_ = tapped - ROW_FIRST_ACTION;
-        }
-    }
-    return false;
 }
 
 }  // namespace solo

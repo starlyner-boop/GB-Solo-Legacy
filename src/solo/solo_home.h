@@ -57,6 +57,11 @@ struct Source {
  * génération ; 412 = Œuf, 0 si inconnue. */
 uint16_t icon_species(const Slot& s, const RomSet& roms);
 
+/* Chromatique ? En Gen 1, les jeux ne le montrent pas, mais un Pokémon qui a les
+ * gènes d'un chromatique (règle de la Gen 2) le devient en arrivant dans un jeu
+ * de 2e ou 3e génération. */
+bool mon_shiny(const Slot& s);
+
 /* Fiche d'un Pokémon (écran « résumé »). */
 struct MonInfo {
     std::string species, nick, ot, ability, nature;

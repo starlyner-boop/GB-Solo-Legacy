@@ -16,6 +16,8 @@ folder and **trading between your own save files**:
 
 ![Launcher](docs/launcher.png)
 
+![Legacy Home](docs/legacy-home.png)
+
 ## Features
 
 ### Games
@@ -31,16 +33,19 @@ folder and **trading between your own save files**:
   games' own save.
 
 ### Launcher
-- One tile per game, grouped by generation, plus the **Exchange Room** and
-  **Options**. Keyboard, controller, mouse and touch navigation, with a neon
-  highlight.
-- Game panel with **play time, badges, Pokédex progress and number of trades**,
-  trainer name and ID, and trade notifications ("Trade ready: PIDGEY is waiting!").
-- **Delete a save**: in a game's panel, *Delete save*, then type the game's name
-  to confirm. **Options > Delete all saves** erases every save (type `DELETE ALL`).
-- **Sync Pokédex**: the *Sync Pokédex* tile (next to the Exchange Room) shares what you caught and saw
-  between all your existing saves (each game up to its own Pokédex: 151, 251 or
-  386). It cannot be undone, so you type `SYNC` to confirm.
+- Four tabs: **Library**, **Exchange**, **Boxes** and **Options**. Keyboard,
+  controller, mouse and touch all work everywhere.
+- **Library**: every game is a cartridge on a shelf, and the screen takes the
+  color of the one you pick. It shows your **play time, badges, Pokédex
+  progress and number of trades**, trainer name and ID, and the Pokémon waiting
+  at the trade counter.
+- **Light or dark** like your system, with a layout made for phones on Android.
+- **Delete a save**: the **...** button next to *Continue*, then type the
+  game's name to confirm. **Options > Saves > Delete All Saves** erases every
+  save (type `DELETE ALL`).
+- **Sync Pokédex** (top right) shares what you caught and saw between all your
+  existing saves (each game up to its own Pokédex: 151, 251 or 386). It cannot
+  be undone, so you type `SYNC` to confirm.
 
 ### Trading between your saves
 1. **Deposit**: talk to the trade receptionist and pick a Pokémon from your
@@ -69,9 +74,9 @@ folder and **trading between your own save files**:
   never a lost Pokémon.
 
 ### Legacy Home
-- A **Legacy Home** screen in the launcher shows two panels side by side: on
+- The **Boxes** tab (**Legacy Home**) shows two panels side by side: on
   each side, pick the storage or one of your saves, then its party or one of
-  its boxes. Move Pokémon one by one (A to pick, A to drop) or a **whole box**
+  its boxes. Move Pokémon one by one (pick, then drop) or a **whole box**
   at once (X / R), in both directions.
 - **100 storage boxes** of 30 outside the games (`saves/home.dat`), shared by
   all generations: each Pokémon keeps its own format and is only converted
@@ -80,13 +85,14 @@ folder and **trading between your own save files**:
   evolution** here. A Pokémon that enters a game counts as caught in its
   Pokédex. Every save is backed up before its first change
   (`saves/backup/legacy-home-...`).
-- Each Pokémon is shown with its box icon, and the selected one with a
-  **summary card** (front sprite, shiny colors, level, stats, experience,
-  ability and nature in Gen 3), read at runtime from your own FireRed ROM
+- Each Pokémon is shown with its box icon, **in its shiny colors and with a
+  star when it is shiny**, and the selected one with a **summary card** (front
+  sprite, level, stats, experience, ability and nature in Gen 3), read at
+  runtime from your own FireRed ROM
   (or Ruby / LeafGreen / Sapphire / Emerald).
-- Changes are kept until you press **Save** (you are asked when leaving).
-  **Back**, **Save** and **Move box...** buttons work with touch: *Move box*
-  lets you pick the destination save and box (another box of the same save
+- Nothing is written until you press **Save Changes** (you are asked when
+  leaving), and **Undo** takes back your last moves. **Move Box...** lets you
+  pick the destination save and box (another box of the same save
   works too).
 - Controls: arrows to move, L1/R1 (Q/E) to change box, L2/R2 (Z/C) to change
   save, X (R) to move a whole box, B to go back.
@@ -173,7 +179,7 @@ folder and **trading between your own save files**:
 ### Cloud saves (WebDAV)
 - Sync your saves between PC and phone with **your own WebDAV server**:
   Nextcloud, ownCloud, a Synology/QNAP NAS, Koofr, Yandex Disk...
-- Options > *Cloud saves (WebDAV)*: address, user name and password (an app
+- Options > *Cloud > Set Up a Server*: address, user name and password (an app
   password is best). Saves go to a `GBSoloLegacy` folder there.
 - Automatic sync at startup, after each game and whenever a save changes; only
   uploads while a game is running. Deleted saves are deleted online too (queued
@@ -182,7 +188,7 @@ folder and **trading between your own save files**:
   e-mail, and an app password (Preferences > Password > App passwords).
 
 ### Auto-save
-- Optional **save on every map change** in all 11 games: Options > *Auto-save*,
+- Optional **save on every map change** in all 11 games: Options > *Game > Auto-Save*,
   the game's settings menu (Game Boy) or the pause menu (GBA). Silent: a small
   Poké Ball shows at the bottom left, without slowing you down.
 - Never over another adventure's save (start a new game? save once by hand),
@@ -190,7 +196,7 @@ folder and **trading between your own save files**:
   Battle Frontier challenges.
 
 ### RetroArch shaders
-- Options > *Shader* opens a shader menu with a **live preview** on the last
+- Options > *Display > Shader* opens a shader menu with a **live preview** on the last
   frame of your last Game Boy game. It offers 14 of the most popular GLSL presets of
   [libretro/glsl-shaders](https://github.com/libretro/glsl-shaders), for every
   game on PC and Android: CRT (zfast, Easymode, Geom, Lottes, Guest, Royale),
@@ -249,7 +255,9 @@ from the cartridge header and are playable, but without trading.
 
 Requirements: [Git for Windows](https://git-scm.com/) (for Git Bash), an
 internet connection for the first build, and [Rust](https://rustup.rs) for the
-GBA games (they are skipped if Rust is missing).
+GBA games (they are skipped if Rust is missing). Visual Studio is not needed:
+the build installs Rust's `windows-gnu` toolchain next to the default one
+(about 300 MB, once).
 
 1. Put your ROMs (.gb, .gbc, .gba) in a folder named `Roms`.
 2. Double-click **`Install.cmd`**. Choose the **install folder** (the game and

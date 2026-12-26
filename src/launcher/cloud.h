@@ -49,6 +49,7 @@ struct Status {
 
 void init(const std::string& save_dir);
 Status status();
+int downloads(); /* fichiers reçus du serveur depuis le démarrage : relire les sauvegardes */
 bool busy();  /* première synchronisation en cours (ne pas lancer de jeu) */
 
 /* Configuration actuelle (mot de passe compris, pour préremplir le formulaire). */

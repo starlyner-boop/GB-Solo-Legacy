@@ -52,6 +52,7 @@ bool g_first_done = false; /* première synchro de la session terminée */
 constexpr int kAutoSyncGapSec = 60;   /* entre deux synchros automatiques */
 constexpr int kRateLimitWaitSec = 300; /* après un 429 */
 std::atomic<bool> g_rate_limited{false};
+std::atomic<int> g_downloads{0}; /* fichiers reçus du serveur */
 
 std::string state_path() { return (fs::path(g_dir) / "cloud.ini").string(); }
 std::string pending_path() { return (fs::path(g_dir) / "cloud_delete.ini").string(); }
@@ -450,6 +451,7 @@ void sync_thread() {
             }
             g_base[n] = h;
             n_down++;
+            g_downloads++;
         }
     }
     save_state();
@@ -561,6 +563,8 @@ Status status() {
     std::lock_guard<std::mutex> lk(g_mu);
     return g_status;
 }
+
+int downloads() { return g_downloads; }
 
 bool busy() {
     std::lock_guard<std::mutex> lk(g_mu);

@@ -1,5 +1,5 @@
 /* GB Solo Legacy — réglages globaux (touches, taille de fenêtre, volume) et
- * écran Options. Les réglages sont enregistrés dans saves/settings.ini puis
+ * onglet Options. Les réglages sont enregistrés dans saves/settings.ini puis
  * appliqués à chaque lancement : préférences du moteur Game Boy
  * (runtime_prefs.ini), input.cfg de gba-recomp et variables d'environnement. */
 #pragma once
@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "ui.h"
 #include "cloud.h"
-#include "confirm.h"
+#include "dialog.h"
+#include "look.h"
 
 struct SDL_Renderer;
 struct SDL_Texture;
@@ -49,63 +49,74 @@ void settings_apply(const Settings& s, bool gba);
 /* Supprime toutes les sauvegardes de cet appareil (et en ligne si connecté). */
 void delete_all_saves();
 
+/* État de la sauvegarde en ligne, en deux mots ("" si aucun serveur). */
+std::string cloud_label();
+
 class OptionsScreen {
 public:
+    enum Category { CAT_GAME, CAT_DISPLAY, CAT_CONTROLS, CAT_CLOUD, CAT_SAVES, CATEGORY_COUNT };
     ~OptionsScreen();
-    void open();
+    void open(); /* on arrive sur l'onglet */
+    void show(Category c);
     /* renderer du lanceur : image d'aperçu des shaders */
     void set_renderer(SDL_Renderer* renderer) { renderer_ = renderer; }
-    /* Aperçu du shader surligné dans la liste (à dessiner par le lanceur après
-     * l'interface, avec shader::present). false si la liste n'est pas ouverte. */
+    void release(); /* avant de détruire le renderer */
+    /* Dessine l'onglet (look.h) ; les réglages changent tout de suite dans s. */
+    void draw(Settings& s);
+    /* Ferme la page des shaders ; false s'il n'y a rien à fermer. */
+    bool back();
+    look::Id category_id() const;
+
+    /* Fenêtres, dessinées par-dessus n'importe quel onglet. */
+    void windows(Settings& s);
+    void open_dex_sync();
+    void open_delete_all();
+    void open_form(); /* serveur WebDAV */
+    void open_browser(const Settings& s);
+
+    /* Aperçu du shader surligné dans la liste, en pixels réels (à dessiner par
+     * le lanceur après l'interface, avec shader::present). */
     bool shader_preview(std::string* preset, int rect[4], const void** pixels, int* w, int* h) const;
-    /* captures automatisées : « shaders » (liste), « delete-all » (confirmation) */
-    void debug_open(const std::string& what);
-    /* Renvoie true quand l'utilisateur quitte l'écran (réglages enregistrés). */
-    bool draw(Settings& s, const NavInput& nav, float title_scale);
+    /* Choix d'une touche : clavier, bouton ou gâchette de manette. */
     bool capturing() const { return capture_ >= 0; }
-    /* Une saisie de texte (confirmation) est ouverte. */
-    bool typing() const { return confirm_.active() || form_; }
-    /* Les sauvegardes ont été supprimées depuis l'ouverture (accueil à rafraîchir). */
-    bool saves_changed() const { return saves_changed_; }
-    /* Fin de capture : touche clavier ou bouton/gâchette de manette. */
     void capture_key(Settings& s, int scancode);
     void capture_pad(Settings& s, PadBind pad);
     void cancel_capture() { capture_ = -1; }
+    /* Des sauvegardes ont été modifiées ou supprimées (une seule fois). */
+    bool take_saves_changed() {
+        const bool c = saves_changed_;
+        saves_changed_ = false;
+        return c;
+    }
 
 private:
-    void cloud_action(const cloud::Status& cs);
-    void draw_webdav(const NavInput& nav, float title_scale);
-    bool form_ = false;     /* formulaire WebDAV ouvert */
-    int form_row_ = 0;      /* 0 adresse, 1 utilisateur, 2 mot de passe, 3 Connect, 4 Cancel */
-    cloud::Config form_cfg_;
-    bool form_wait_ = false; /* connexion lancée depuis le formulaire */
-    void draw_picker(Settings& s, const NavInput& nav, float title_scale);
-    void cycle_shader(Settings& s, int dir);
-    void open_picker(const Settings& s);
-    void open_delete_all(const cloud::Status& cs);
-    void open_dex_sync();
-    enum { CONFIRM_DELETE, CONFIRM_DEX } confirm_what_ = CONFIRM_DELETE;
-    std::string notice_dex_;
-    TypedConfirm confirm_;
-    /* aperçu des shaders : dernière image d'un jeu Game Boy (saves/shader_preview.bin), sinon une image de test */
+    void draw_form();
+    void draw_browser(Settings& s);
+    /* aperçu : dernière image d'un jeu Game Boy (saves/shader_preview.bin), sinon une image de test */
     void load_preview_frame();
+
+    Category cat_ = CAT_GAME;
+    look::Scroll scroll_, list_;
+    float content_h_ = 0; /* hauteur de la page, mesurée à l'image précédente */
+    int capture_ = -1;    /* action en cours de capture */
+    enum { ASK_DELETE, ASK_DEX, ASK_DISCONNECT } what_ = ASK_DELETE;
+    Dialog confirm_;
+    bool saves_changed_ = false;
+
+    bool form_ = false;      /* fenêtre WebDAV ouverte */
+    bool form_wait_ = false; /* connexion lancée depuis la fenêtre */
+    cloud::Config form_cfg_;
+
+    bool browser_ = false; /* page des shaders */
+    std::vector<std::string> presets_;
+    int pick_ = 0;
     SDL_Renderer* renderer_ = nullptr;
     SDL_Texture* frame_tex_ = nullptr;
     std::vector<uint32_t> frame_;
     int frame_w_ = 0, frame_h_ = 0;
-    bool frame_real_ = false;
-    bool preview_on_ = false;
+    bool frame_real_ = false, preview_on_ = false;
     std::string preview_preset_;
     int preview_rect_[4] = {};
-    bool saves_changed_ = false;
-    std::string notice_;
-    bool picker_ = false;
-    std::vector<std::string> presets_;
-    int pick_ = 0;
-    double pick_scroll_ = 0.0;
-    int row_ = 0;
-    int capture_ = -1; /* action en cours de capture */
-    double scroll_ = 0.0;
 };
 
 }  // namespace solo

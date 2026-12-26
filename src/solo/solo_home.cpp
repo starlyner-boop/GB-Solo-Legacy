@@ -301,6 +301,13 @@ size_t team_off(int game) { return game_frlg(game) ? 0x34 : 0x234; }
 size_t sb1_at(const Source& s, size_t off) { return s.sec_off[1 + off / 3968] + off % 3968; }
 size_t pc_at(const Source& s, size_t off) { return s.sec_off[5 + off / 3968] + off % 3968; }
 
+/* Pokédex National obtenu (FLAG_SYS_NATIONAL_DEX, dans SaveBlock1) */
+bool national_dex(const Source& s) {
+    const bool frlg = game_frlg(s.game), em = s.game == GAME_EMERALD;
+    const size_t flags = frlg ? 0xEE0 : em ? 0x1270 : 0x1220, flag = frlg ? 0x840 : em ? 0x896 : 0x836;
+    return (s.raw[sb1_at(s, flags + flag / 8)] >> (flag % 8)) & 1;
+}
+
 bool load_gen3(Source& s, const RomSet& roms) {
     const int g = s.game;
     if (s.raw.size() < 0x1C000) return false;
@@ -521,9 +528,21 @@ int gen3_rom_game(const RomSet& roms) {
 }
 }  // namespace
 
+bool mon_shiny(const Slot& s) {
+    if (!s.used || s.egg) return false;
+    const uint8_t* d = s.mon.data;
+    if (s.mon.gen == 3) {
+        const uint32_t x = Mon3::rd32(d) ^ Mon3::rd32(d + 4); /* personnalité et ID complet du dresseur */
+        return ((x >> 16) ^ (x & 0xFFFF)) < 8;
+    }
+    const uint8_t* dv = d + (s.mon.gen == 2 ? MON2_DVS : MON_DVS);
+    return (dv[0] & 0x2F) == 0x2A && dv[1] == 0xAA; /* Déf., Vit., Spé. = 10 et Att. = 2, 3, 6, 7, 10, 11, 14 ou 15 */
+}
+
 bool mon_info(const Slot& s, const RomSet& roms, MonInfo* o) {
     if (!s.used) return false;
     *o = MonInfo();
+    o->shiny = mon_shiny(s);
     o->gen = s.mon.gen;
     o->egg = s.egg;
     std::string label = mon_label(s, roms);
@@ -548,8 +567,6 @@ bool mon_info(const Slot& s, const RomSet& roms, MonInfo* o) {
         o->spd = Mon3::rd16(n.tail + 18);
         o->exp = n.exp();
         o->nature = kNatures[n.pid() % 25];
-        const uint32_t x = (n.otid() >> 16) ^ (n.otid() & 0xFFFF) ^ (n.pid() >> 16) ^ (n.pid() & 0xFFFF);
-        o->shiny = x < 8;
         const int game = s.fmt_game >= GAME_RUBY && roms.rom[s.fmt_game] ? s.fmt_game : g3;
         if (game >= 0) {
             const Gen3Rom* r = gen3_rom(game, roms.rom[game], roms.size[game]);
@@ -585,8 +602,6 @@ bool mon_info(const Slot& s, const RomSet& roms, MonInfo* o) {
             o->spa = be16(d + 44);
             o->spd = be16(d + 46);
             o->exp = be24(d + 8);
-            const uint8_t a = d[MON2_DVS] >> 4, df = d[MON2_DVS] & 15, sp = d[MON2_DVS + 1] >> 4, sc = d[MON2_DVS + 1] & 15;
-            o->shiny = df == 10 && sp == 10 && sc == 10 && (a & 2);
         }
     }
     /* expérience pour le niveau suivant : tables de croissance Gen 3 (les mêmes en Gen 1 / 2) */
@@ -771,6 +786,7 @@ bool Manager::move(int src_game, int src_box, int src_slot, int dst_game, int ds
         Record r;
         r.mon = orig.mon;
         Record dummy;
+        if (game_gen(dst_game) == 3) dummy.natdex = national_dex(b);
         if (!can_trade(r, orig.fmt_game, dummy, dst_game, roms_, &why) ||
             !convert_mon(orig.mon, orig.fmt_game, dst_game, roms_, &out, &why, false)) {
             *msg = "can't go to " + std::string(game_display_name(dst_game)) + ": " + why;

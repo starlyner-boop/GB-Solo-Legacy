@@ -57,7 +57,10 @@ add_library(gbrt STATIC
     ${GBRT_DIR}/vendor/imgui/backends/imgui_impl_sdl2.cpp
     ${GBRT_DIR}/vendor/imgui/backends/imgui_impl_sdlrenderer2.cpp
 )
-target_include_directories(gbrt PUBLIC ${GBRT_DIR}/include ${GBRT_DIR}/vendor/imgui)
+target_include_directories(gbrt PUBLIC ${GBRT_DIR}/include)
+# SYSTEM : les en-têtes Dear ImGui (code tiers) n'émettent pas d'avertissements
+# non plus dans les cibles qui les incluent (ex. -Wnontrivial-memcall).
+target_include_directories(gbrt SYSTEM PUBLIC ${GBRT_DIR}/vendor/imgui)
 target_link_libraries(gbrt PUBLIC SDL2::SDL2)
 target_compile_definitions(gbrt PUBLIC GB_HAS_SDL2 GBRT_ENABLE_NATIVE_PATCHES)
 # Code tiers (runtime, Dear ImGui) : pas d'avertissements dans la sortie du build
@@ -73,15 +76,19 @@ else()
 endif()
 target_sources(GBSoloLegacy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/launcher_main.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/look.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/look_draw.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/library.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/exchange_room.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/legacy_home.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/mon_icons.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/process_win.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/settings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/gba_player.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/cloud.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/http.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/http_win.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/confirm.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/launcher/dialog.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/launcher/shader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_gen1.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/solo/solo_store.cpp
